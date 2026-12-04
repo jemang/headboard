@@ -8,6 +8,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"os"
@@ -91,7 +92,31 @@ type Config struct {
 
 	// AgentDir is where the image bundles headboard-agent binaries.
 	AgentDir string
+
+	// KeyReminder configures the SMTP relay for notification e-mail (off
+	// unless HEADBOARD_SMTP_HOST is set) and the API key expiry check.
+	KeyReminder KeyReminder
 }
+
+// KeyReminder is the SMTP relay for notification e-mail and the schedule of
+// the API key expiry check.
+type KeyReminder struct {
+	SMTPHost     string
+	SMTPPort     int
+	SMTPUsername string
+	// SMTPPassword is a secret: environment only, never logged or shown.
+	SMTPPassword string
+	SMTPFrom     string
+	// SMTPTLS is starttls (default), implicit, or none (HEADBOARD_DEV only).
+	SMTPTLS string
+	// AllKeys also watches API keys other than Headboard's own.
+	AllKeys bool
+	// Interval is how often the keys are checked.
+	Interval time.Duration
+}
+
+// Enabled reports whether notification e-mail is configured.
+func (k KeyReminder) Enabled() bool { return k.SMTPHost != "" }
 
 // OIDCConfigured reports whether login is available. Headboard starts without
 // it so an operator can reach the console and read the configuration error,
@@ -174,7 +199,42 @@ func Load() (Config, error) {
 		c.HeadscalePublicURL = c.HeadscaleURL
 	}
 
+	reminder, err := loadKeyReminder()
+	if err != nil {
+		return Config{}, err
+	}
+	c.KeyReminder = reminder
+
 	return c, c.validate()
+}
+
+func loadKeyReminder() (KeyReminder, error) {
+	k := KeyReminder{
+		SMTPHost:     strings.TrimSpace(os.Getenv("HEADBOARD_SMTP_HOST")),
+		SMTPUsername: os.Getenv("HEADBOARD_SMTP_USERNAME"),
+		SMTPPassword: os.Getenv("HEADBOARD_SMTP_PASSWORD"),
+		SMTPFrom:     strings.TrimSpace(os.Getenv("HEADBOARD_SMTP_FROM")),
+		SMTPTLS:      strings.ToLower(env("HEADBOARD_SMTP_TLS", "starttls")),
+		AllKeys:      envBool("HEADBOARD_KEY_REMINDER_ALL_KEYS", false),
+	}
+
+	defaultPort := "587"
+	if k.SMTPTLS == "implicit" {
+		defaultPort = "465"
+	}
+	port, err := strconv.Atoi(env("HEADBOARD_SMTP_PORT", defaultPort))
+	if err != nil {
+		return KeyReminder{}, fmt.Errorf("HEADBOARD_SMTP_PORT: %w", err)
+	}
+	k.SMTPPort = port
+
+	interval, err := time.ParseDuration(env("HEADBOARD_KEY_REMINDER_INTERVAL", "1h"))
+	if err != nil {
+		return KeyReminder{}, fmt.Errorf("HEADBOARD_KEY_REMINDER_INTERVAL: %w", err)
+	}
+	k.Interval = interval
+
+	return k, nil
 }
 
 func devUIProxy() string {
@@ -222,7 +282,47 @@ func (c Config) validate() error {
 		}
 	}
 
+	errs = append(errs, c.KeyReminder.validate(c.Dev)...)
+
 	return errors.Join(errs...)
+}
+
+func (k KeyReminder) validate(dev bool) []error {
+	var errs []error
+
+	// The key check runs with or without e-mail: its reminders are in-app
+	// notifications either way.
+	if k.Interval != 0 && k.Interval < time.Minute {
+		errs = append(errs, fmt.Errorf("HEADBOARD_KEY_REMINDER_INTERVAL: %s is too short, minimum 1m", k.Interval))
+	}
+
+	if !k.Enabled() {
+		return errs
+	}
+
+	if k.SMTPPort < 1 || k.SMTPPort > 65535 {
+		errs = append(errs, fmt.Errorf("HEADBOARD_SMTP_PORT: %d is not a port", k.SMTPPort))
+	}
+
+	switch k.SMTPTLS {
+	case "starttls", "implicit":
+	case "none":
+		if !dev {
+			errs = append(errs, errors.New("HEADBOARD_SMTP_TLS=none is allowed only with HEADBOARD_DEV=true"))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("HEADBOARD_SMTP_TLS: want starttls or implicit, got %q", k.SMTPTLS))
+	}
+
+	if _, err := mail.ParseAddress(k.SMTPFrom); err != nil {
+		errs = append(errs, errors.New("HEADBOARD_SMTP_FROM is required when HEADBOARD_SMTP_HOST is set (e.g. Headboard <headboard@example.com>)"))
+	}
+
+	if k.SMTPPassword != "" && k.SMTPUsername == "" {
+		errs = append(errs, errors.New("HEADBOARD_SMTP_USERNAME is required when HEADBOARD_SMTP_PASSWORD is set"))
+	}
+
+	return errs
 }
 
 func env(key, fallback string) string {

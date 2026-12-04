@@ -2,12 +2,14 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/jemang/headboard/internal/auth"
+	"github.com/jemang/headboard/internal/hs"
 )
 
 // Pending node registrations.
@@ -92,13 +94,13 @@ func init() {
 			if in.Body.User != "" {
 				node, err := deps.Mutator.RegisterNode(ctx, in.Body.AuthID, in.Body.User)
 				if err != nil {
-					return nil, upstream(err, "could not register the device")
+					return nil, registrationUpstream(err, "could not register the device", notPendingApprove)
 				}
 
 				device := toDevice(node, p)
 				out.Body.Device = &device
 			} else if err := deps.Mutator.ApproveRegistration(ctx, in.Body.AuthID); err != nil {
-				return nil, upstream(err, "could not approve the registration")
+				return nil, registrationUpstream(err, "could not approve the registration", notPendingApprove)
 			}
 
 			finish(ctx, deps, p, "registration.approve", "registration", 0, in.Body.User,
@@ -124,7 +126,7 @@ func init() {
 			}
 
 			if err := deps.Mutator.RejectRegistration(ctx, in.Body.AuthID); err != nil {
-				return nil, upstream(err, "could not reject the registration")
+				return nil, registrationUpstream(err, "could not reject the registration", notPendingReject)
 			}
 
 			finish(ctx, deps, p, "registration.reject", "registration", 0, "",
@@ -173,4 +175,24 @@ func redactAuthID(id string) string {
 	}
 
 	return id[:len(authIDPrefix)+6] + "…"
+}
+
+// What Keys says when Headscale no longer knows the registration id: it was
+// approved or rejected already, it expired, or the id is wrong. Headscale's
+// own text ("registration not found") is lower case and says none of that.
+const (
+	notPendingApprove = "That registration is no longer pending. Check the ID, or the device may already be approved."
+	notPendingReject  = "That registration is no longer pending. Check the ID, or it may already be approved or rejected."
+)
+
+// registrationUpstream is upstream with one case named: an unknown or used
+// registration id reads as a sentence a person can act on.
+func registrationUpstream(err error, msg, notPending string) error {
+	var apiErr *hs.APIError
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound ||
+		strings.Contains(strings.ToLower(apiErr.Body), "not found")) {
+		return huma.Error404NotFound(notPending)
+	}
+
+	return upstream(err, msg)
 }

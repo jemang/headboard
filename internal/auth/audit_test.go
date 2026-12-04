@@ -226,3 +226,74 @@ func TestGrantingSudoLeavesTheSessionUntouched(t *testing.T) {
 		t.Errorf("granting sudo left the session %v, want unmodified", status)
 	}
 }
+
+// Retest 3: the local password sign-in and sign-out flow end to end, and the
+// sign-in error as a sentence (item 36: it read "email or password is
+// incorrect").
+func TestPasswordSignInAndSignOutFlow(t *testing.T) {
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "h.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	hash, _ := HashPassword("correct horse battery")
+	if _, err := st.CreateLocalOwner(t.Context(), "ops@example.com", hash); err != nil {
+		t.Fatal(err)
+	}
+
+	a := New(Config{}, st)
+	mux := http.NewServeMux()
+	a.Routes(mux, nil, slog.New(slog.DiscardHandler))
+	mux.HandleFunc("GET /whoami", func(w http.ResponseWriter, r *http.Request) {
+		if p, ok := PrincipalFrom(r.Context()); ok {
+			_, _ = w.Write([]byte(p.User.Email))
+		}
+	})
+	h := a.Sessions().LoadAndSave(a.Middleware(mux))
+
+	do := func(method, path, body string, cookies []*http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		for _, c := range cookies {
+			r.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+
+	bad := do(http.MethodPost, "/auth/login", `{"email":"ops@example.com","password":"wrong"}`, nil)
+	if bad.Code != http.StatusUnauthorized || !strings.Contains(bad.Body.String(), `"detail":"Email or password is incorrect."`) {
+		t.Errorf("wrong password: %d %s", bad.Code, bad.Body)
+	}
+
+	ok := do(http.MethodPost, "/auth/login", `{"email":"ops@example.com","password":"correct horse battery"}`, nil)
+	if ok.Code != http.StatusNoContent || len(ok.Result().Cookies()) == 0 {
+		t.Fatalf("sign-in: %d, cookies %v", ok.Code, ok.Result().Cookies())
+	}
+	session := ok.Result().Cookies()
+
+	if got := do(http.MethodGet, "/whoami", "", session).Body.String(); got != "ops@example.com" {
+		t.Fatalf("signed in as %q", got)
+	}
+
+	out := do(http.MethodPost, "/auth/logout", "", session)
+	if out.Code != http.StatusSeeOther || out.Header().Get("Location") != "/login" {
+		t.Errorf("sign-out: %d → %q", out.Code, out.Header().Get("Location"))
+	}
+
+	if got := do(http.MethodGet, "/whoami", "", session).Body.String(); got != "" {
+		t.Errorf("the old session cookie still signs in as %q", got)
+	}
+}
+
+func TestSignInErrorsAreSentences(t *testing.T) {
+	for in, want := range map[string]string{
+		"email or password is incorrect":         "Email or password is incorrect.",
+		"too many attempts: try again in 14m59s": "Too many attempts: try again in 14m59s.",
+		"Already a sentence.":                    "Already a sentence.",
+	} {
+		if got := sentence(in); got != want {
+			t.Errorf("sentence(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

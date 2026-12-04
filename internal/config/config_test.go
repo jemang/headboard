@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -91,5 +92,65 @@ func TestTrustedProxies(t *testing.T) {
 	t.Setenv("HEADBOARD_TRUSTED_PROXIES", "proxy.example")
 	if _, err := Load(); err == nil {
 		t.Error("a hostname was accepted; it must fail at startup, not trust nothing silently")
+	}
+}
+
+func TestKeyReminderOffByDefault(t *testing.T) {
+	t.Setenv("HEADSCALE_URL", "https://headscale.example")
+	t.Setenv("HEADSCALE_API_KEY", "test-key")
+	t.Setenv("HEADBOARD_PUBLIC_URL", "https://headboard.example")
+
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.KeyReminder.Enabled() {
+		t.Error("key reminders enabled without HEADBOARD_SMTP_HOST")
+	}
+}
+
+func TestKeyReminderConfig(t *testing.T) {
+	t.Setenv("HEADSCALE_URL", "https://headscale.example")
+	t.Setenv("HEADSCALE_API_KEY", "test-key")
+	t.Setenv("HEADBOARD_PUBLIC_URL", "https://headboard.example")
+	t.Setenv("HEADBOARD_SMTP_HOST", "smtp.example.com")
+	t.Setenv("HEADBOARD_SMTP_FROM", "Headboard <headboard@example.com>")
+	t.Setenv("HEADBOARD_SMTP_USERNAME", "headboard")
+	t.Setenv("HEADBOARD_SMTP_PASSWORD", "not-a-real-password")
+
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := c.KeyReminder
+	if !k.Enabled() || k.SMTPPort != 587 || k.SMTPTLS != "starttls" || k.Interval != time.Hour || k.AllKeys {
+		t.Errorf("defaults = %+v", k)
+	}
+
+	t.Setenv("HEADBOARD_SMTP_TLS", "implicit")
+	if c, err = Load(); err != nil || c.KeyReminder.SMTPPort != 465 {
+		t.Errorf("implicit TLS default port = %d, err %v", c.KeyReminder.SMTPPort, err)
+	}
+}
+
+func TestKeyReminderValidation(t *testing.T) {
+	t.Setenv("HEADSCALE_URL", "https://headscale.example")
+	t.Setenv("HEADSCALE_API_KEY", "test-key")
+	t.Setenv("HEADBOARD_PUBLIC_URL", "https://headboard.example")
+	t.Setenv("HEADBOARD_SMTP_HOST", "smtp.example.com")
+	t.Setenv("HEADBOARD_SMTP_PASSWORD", "not-a-real-password")
+	t.Setenv("HEADBOARD_SMTP_TLS", "none")
+
+	_, err := Load()
+	if err == nil {
+		t.Fatal("want errors")
+	}
+	for _, want := range []string{"HEADBOARD_SMTP_FROM", "HEADBOARD_SMTP_USERNAME", "HEADBOARD_SMTP_TLS=none"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %s", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "not-a-real-password") {
+		t.Error("the SMTP password leaked into an error")
 	}
 }

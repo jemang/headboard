@@ -7,6 +7,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/juanfont/headscale/hscontrol/types"
+	"github.com/juanfont/headscale/hscontrol/util"
 
 	"github.com/jemang/headboard/internal/auth"
 )
@@ -164,6 +165,10 @@ func init() {
 				return nil, err
 			}
 
+			if problem := userNameProblem(in.Body.Name); problem != "" {
+				return nil, huma.Error422UnprocessableEntity(problem)
+			}
+
 			snap, err := currentSnapshot(deps)
 			if err != nil {
 				return nil, err
@@ -171,8 +176,8 @@ func init() {
 
 			if duplicateUserName(snap.Users, in.Body.Name) {
 				return nil, huma.Error409Conflict(
-					"a Headscale user named " + in.Body.Name + " already exists; " +
-						"pick a different name or link the existing one from the accounts table")
+					"There is already a user named " + in.Body.Name + ". Pick another name, " +
+						"or link the existing user to a sign-in under Headboard accounts on this page.")
 			}
 
 			user, err := deps.Mutator.CreateUser(ctx, in.Body.Name, in.Body.DisplayName, in.Body.Email)
@@ -198,6 +203,10 @@ func init() {
 			p, err := requireSudo(ctx, auth.CapManageUsers)
 			if err != nil {
 				return nil, err
+			}
+
+			if problem := userNameProblem(in.Body.Name); problem != "" {
+				return nil, huma.Error422UnprocessableEntity(problem)
 			}
 
 			// Best effort: without a snapshot the rename still happens, the
@@ -271,4 +280,19 @@ func init() {
 			return nil, nil
 		})
 	})
+}
+
+// userNameRule is Headscale's rule for user names, in words. The UI shows the
+// same sentence (ui/src/lib/userName.ts).
+const userNameRule = "A user name is 2 to 63 characters, starts with a letter, and has only letters, digits, '-', '.', '_' and at most one '@'."
+
+// userNameProblem checks a name with the function Headscale itself runs on
+// create and rename (util.ValidateUsername in the pinned v0.29.3), so a bad
+// name gets a reason here instead of a generic upstream failure.
+func userNameProblem(name string) string {
+	if err := util.ValidateUsername(name); err != nil {
+		return "This user name cannot be used (" + err.Error() + "). " + userNameRule
+	}
+
+	return ""
 }

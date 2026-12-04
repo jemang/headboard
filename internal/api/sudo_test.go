@@ -141,6 +141,8 @@ func TestDangerousActionsNeedSudo(t *testing.T) {
 		{http.MethodPost, "/api/me/password", map[string]any{"current": "correct horse battery", "new": "another long password"}},
 		{http.MethodPost, "/api/registrations/reject", map[string]any{"authId": "abcdefghijklmnop"}},
 		{http.MethodPost, "/api/users/1/rename", map[string]any{"name": "carol"}},
+		{http.MethodPost, "/api/key-reminders/test", nil},
+		{http.MethodPut, "/api/me/notifications", map[string]any{"email": "", "critical": false, "important": true, "info": false}},
 	}
 
 	for _, c := range calls {
@@ -298,5 +300,30 @@ func TestSudoStorageFailuresAreReported(t *testing.T) {
 	}
 	if resp := api.DoCtx(ctx, http.MethodDelete, "/api/me/sudo"); resp.Code != http.StatusInternalServerError {
 		t.Errorf("end failure: %d, want 500", resp.Code)
+	}
+}
+
+// QA finding 10: "1 more tries".
+func TestMoreTriesIsPluralisedProperly(t *testing.T) {
+	for n, want := range map[int]string{1: "1 more try", 2: "2 more tries", 4: "4 more tries"} {
+		if got := moreTries(n); got != want {
+			t.Errorf("moreTries(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+// The rule is deliberately light (the user asked for a PIN that is easy to
+// set): only one repeated digit and straight runs are refused. The UI
+// mirrors this table (ui/src/lib/sudo.test.ts).
+func TestWeakPinRefusesOnlyRepeatsAndRuns(t *testing.T) {
+	for _, pin := range []string{"000000", "111111", "123456", "654321", "987654", "345678"} {
+		if !weakPin(pin) {
+			t.Errorf("%s accepted", pin)
+		}
+	}
+	for _, pin := range []string{"111222", "121212", "123123", "112233", "246813", "482915", "135792"} {
+		if weakPin(pin) {
+			t.Errorf("%s refused", pin)
+		}
 	}
 }

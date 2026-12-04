@@ -117,3 +117,19 @@ func TestAnUnbuiltUIReportsItself(t *testing.T) {
 		t.Errorf("body does not say how to fix it: %s", rec.Body.String())
 	}
 }
+
+// Retest 3 item 33: the served index carried a developer note naming an
+// internal package path.
+func TestServedIndexCarriesNoSourceComments(t *testing.T) {
+	html := `<!doctype html><html><head><!--
+  note about internal/web and the build
+--><base href="/" /><title>Headboard</title></head><body><!-- x --></body></html>`
+	rec := serve(t, testDist(html), "", "/devices")
+	body := rec.Body.String()
+	if strings.Contains(body, "<!--") || strings.Contains(body, "internal/") {
+		t.Errorf("served index leaks a comment:\n%s", body)
+	}
+	if !strings.Contains(body, `<base href="/"`) || !strings.Contains(body, "<title>Headboard</title>") {
+		t.Errorf("index damaged:\n%s", body)
+	}
+}

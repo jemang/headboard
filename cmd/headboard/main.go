@@ -20,10 +20,13 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/rs/zerolog"
 
+	"github.com/jemang/headboard/internal/alerts"
 	"github.com/jemang/headboard/internal/api"
 	"github.com/jemang/headboard/internal/auth"
 	"github.com/jemang/headboard/internal/config"
 	"github.com/jemang/headboard/internal/hs"
+	"github.com/jemang/headboard/internal/keyreminder"
+	"github.com/jemang/headboard/internal/notify"
 	"github.com/jemang/headboard/internal/realip"
 	"github.com/jemang/headboard/internal/store"
 	"github.com/jemang/headboard/internal/tailnet"
@@ -35,6 +38,11 @@ import (
 // shorter than this, so a hung request must not outlive the interval that
 // scheduled it.
 const headscaleTimeout = 10 * time.Second
+
+// versionProbeEvery is how often the Headscale version is checked again after
+// startup. A version changes only on an upgrade, so a minute is quick enough
+// for the banner and cheap for Headscale.
+const versionProbeEvery = time.Minute
 
 // version is the Headboard build version, overridden at release time with
 // -ldflags "-X main.version=…".
@@ -73,6 +81,10 @@ func servedUnder(basePath string, next http.Handler) http.Handler {
 		stripped.ServeHTTP(w, r)
 	})
 }
+
+// notifyInterval is the longest a queued notification e-mail waits; a new
+// notification wakes the sender at once.
+const notifyInterval = 30 * time.Second
 
 // eventStreamPath is exempt from the request timeout.
 const eventStreamPath = "/api/events"
@@ -120,11 +132,11 @@ func run() error {
 	// first thing in the log, not something discovered later from wrong
 	// answers. A probe failure is not fatal: Headscale may simply be starting
 	// up alongside us, and the poller retries.
-	probeCtx, cancelProbe := context.WithTimeout(context.Background(), headscaleTimeout)
-	probe, err := hs.CheckVersion(probeCtx, headscale, headscaleVersion, log)
-	cancelProbe()
-
-	if err != nil {
+	//
+	// The probe then re-runs every versionProbeEvery (started below), so an
+	// upgrade or a /version outage clears from the banner on its own.
+	versions := hs.NewVersionWatch(headscale, headscaleVersion, headscaleTimeout, log)
+	if err := versions.Check(context.Background()); err != nil {
 		log.Warn("could not reach headscale at startup",
 			"url", cfg.HeadscaleURL,
 			"err", err,
@@ -216,6 +228,57 @@ func run() error {
 	go watcher.Run(ctx)
 	go st.Sessions().Cleanup(ctx, time.Hour)
 
+	// Notifications: always in-app; by e-mail too once SMTP is set.
+	notes := &notify.Service{Store: st, Log: log, PublicURL: cfg.PublicURL}
+	rc := cfg.KeyReminder
+	if rc.Enabled() {
+		notes.Mailer = notify.SMTP{
+			Host: rc.SMTPHost, Port: rc.SMTPPort, Username: rc.SMTPUsername, Password: rc.SMTPPassword,
+			From: rc.SMTPFrom, TLS: rc.SMTPTLS,
+		}
+		log.Info("notification e-mail enabled", "smtp", rc.SMTPHost, "port", rc.SMTPPort, "tls", rc.SMTPTLS)
+	} else {
+		log.Info("notification e-mail off; set HEADBOARD_SMTP_HOST and HEADBOARD_SMTP_FROM to mail admins")
+	}
+
+	go notes.Run(ctx, notifyInterval)
+
+	// API key expiry reminders, raised as notifications.
+	checker := &keyreminder.Checker{
+		Keys:      headscale,
+		Store:     st,
+		Notify:    notes,
+		Log:       log,
+		OwnPrefix: hs.APIKeyPrefix(cfg.HeadscaleAPIKey),
+		AllKeys:   rc.AllKeys,
+	}
+
+	go checker.Run(ctx, rc.Interval)
+
+	// Security and maintenance notifications: the audit log through the
+	// store's hook, the rest from the watcher's snapshot and status.
+	sources := &alerts.Sources{
+		Notify:  notes,
+		Store:   st,
+		Log:     log,
+		Tailnet: watcher,
+		PreAuth: headscale,
+		DatabaseSize: func() (int64, error) {
+			return databaseSize(store.Path(cfg.DatabaseURL))
+		},
+	}
+	sources.Versions = versions
+
+	go versions.Run(ctx, versionProbeEvery)
+	st.OnAudit(sources.Observe)
+
+	go sources.Run(ctx, time.Minute)
+
+	var reminder api.KeyReminderSender = notes
+	if !rc.Enabled() {
+		reminder = nil
+	}
+
 	api.Mount(router, api.Deps{
 		Version:               version,
 		HeadscaleVersion:      headscaleVersion,
@@ -224,7 +287,7 @@ func run() error {
 		HeadscaleAPIKeyPrefix: hs.APIKeyPrefix(cfg.HeadscaleAPIKey),
 		HeadscalePublicURL:    cfg.HeadscalePublicURL,
 		Mutator:               headscale,
-		Probe:                 probe,
+		Versions:              versions,
 		Store:                 st,
 		Tailnet:               watcher,
 		OIDCEnabled:           authn.OIDCEnabled(),
@@ -232,6 +295,8 @@ func run() error {
 		BasePath:              cfg.BasePath(),
 		AgentDir:              cfg.AgentDir,
 		Sessions:              authn,
+		KeyReminder:           reminder,
+		Notify:                notes,
 		Log:                   log,
 	})
 
@@ -355,4 +420,19 @@ func announce(headline, email, password string) {
 	fmt.Fprintf(os.Stderr, "\n%s\n%s\n  email:    %s\n  password: %s\n%s\n%s\n\n",
 		rule, headline, email, password,
 		"Shown once — change it after signing in.", rule)
+}
+
+// databaseSize is the database file plus its write-ahead log on disk.
+func databaseSize(path string) (int64, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0, err
+	}
+
+	size := fi.Size()
+	if wal, err := os.Stat(path + "-wal"); err == nil {
+		size += wal.Size()
+	}
+
+	return size, nil
 }

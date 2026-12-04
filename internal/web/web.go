@@ -54,6 +54,11 @@ func Handler(dist fs.FS, devProxy, basePath string, log *slog.Logger) (http.Hand
 // href is rewritten, because the tag's exact spelling is the bundler's business
 // (it currently emits the self-closing form). A build with no tag at all fails
 // here rather than shipping an app whose assets 404, and only under a prefix.
+//
+// ui/index.html keeps that tag as `<base href="/">` for a site root; this
+// function is why it must stay. (The note lives here, not in the HTML: served
+// pages carry no source comments.) HTML comments are also stripped from what
+// is served, so a note added to the template later cannot leak either.
 func indexWithBase(dist fs.FS, basePath string) ([]byte, error) {
 	raw, err := fs.ReadFile(dist, "index.html")
 	if err != nil {
@@ -66,10 +71,15 @@ func indexWithBase(dist fs.FS, basePath string) ([]byte, error) {
 		return nil, fmt.Errorf("ui/index.html has no <base href> tag to rewrite")
 	}
 
+	raw = htmlComment.ReplaceAll(raw, nil)
+
 	return baseTag.ReplaceAll(raw, []byte(`<base href="`+basePath+`/"`)), nil
 }
 
-var baseTag = regexp.MustCompile(`(?i)<base\s+href="[^"]*"`)
+var (
+	baseTag     = regexp.MustCompile(`(?i)<base\s+href="[^"]*"`)
+	htmlComment = regexp.MustCompile(`(?s)\s*<!--.*?-->`)
+)
 
 // spa serves static assets, falling back to index.html so client-side routes
 // survive a page reload. The fallback is deliberately not applied to /api or

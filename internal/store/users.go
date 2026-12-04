@@ -96,6 +96,15 @@ type User struct {
 	CreatedAt   time.Time  `json:"createdAt"`
 	LastLoginAt *time.Time `json:"lastLoginAt,omitempty"`
 
+	// NotifyEmail is where notification e-mails go instead of Email; empty
+	// means Email.
+	NotifyEmail string `json:"notifyEmail,omitempty"`
+	// EmailCritical, EmailImportant and EmailInfo choose which notifications
+	// this account also gets by e-mail. In-app notifications are always on.
+	EmailCritical  bool `json:"emailCritical"`
+	EmailImportant bool `json:"emailImportant"`
+	EmailInfo      bool `json:"emailInfo"`
+
 	// PasswordHash is never serialised. Empty for accounts that sign in
 	// through an identity provider.
 	PasswordHash string `json:"-"`
@@ -122,7 +131,8 @@ func (u User) Active() bool { return u.Admission == AdmissionActive }
 const userColumns = `
 	id, oidc_iss, oidc_sub, email, display_name, avatar_url,
 	headscale_user_id, role, admission, created_at, last_login_at, password_hash,
-	pin_hash, pin_failures, pin_locked_until, cred_version`
+	pin_hash, pin_failures, pin_locked_until, cred_version,
+	notify_email, email_critical, email_important, email_info`
 
 // scanner is the shared shape of *sql.Row and *sql.Rows.
 type scanner interface{ Scan(dest ...any) error }
@@ -136,6 +146,7 @@ func scanUser(row scanner) (User, error) {
 		&u.Admission,
 		intoTime(&u.CreatedAt), intoNullTime(&u.LastLoginAt), &u.PasswordHash,
 		&u.PinHash, &u.PinFailures, intoNullTime(&u.PinLockedUntil), &u.CredVersion,
+		&u.NotifyEmail, &u.EmailCritical, &u.EmailImportant, &u.EmailInfo,
 	)
 	if err != nil {
 		return User{}, err
@@ -369,6 +380,25 @@ func normaliseEmail(email string) string {
 }
 
 var _ = sql.ErrNoRows
+
+// NotifyPrefs is an account's own choice of notification e-mails.
+type NotifyPrefs struct {
+	// Email is where they go; empty means the sign-in address.
+	Email     string
+	Critical  bool
+	Important bool
+	Info      bool
+}
+
+// SetNotifyPrefs records an account's own notification e-mail choices.
+func (s *Store) SetNotifyPrefs(ctx context.Context, id int64, p NotifyPrefs) (User, error) {
+	row := s.db.QueryRowContext(ctx,
+		`UPDATE users SET notify_email = ?, email_critical = ?, email_important = ?, email_info = ?
+		 WHERE id = ? RETURNING`+userColumns,
+		strings.TrimSpace(p.Email), p.Critical, p.Important, p.Info, id)
+
+	return scanUser(row)
+}
 
 // SetPin stores a new sudo PIN hash and forgets earlier failures.
 func (s *Store) SetPin(ctx context.Context, id int64, hash string) error {

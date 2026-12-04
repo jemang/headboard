@@ -77,8 +77,10 @@ func reauthFresh(p auth.Principal) bool {
 	return !p.ReauthAt.IsZero() && time.Since(p.ReauthAt) < reauthWindow
 }
 
-// weakPin refuses the PINs people pick first: one digit repeated, or a run
-// up or down (123456, 987654).
+// weakPin refuses the two PINs people pick first: one digit repeated
+// (000000) and a straight run up or down (123456, 654321). Everything else is
+// accepted on purpose, so a PIN stays easy to set. The UI mirrors it
+// (ui/src/lib/sudo.ts weakPin); keep the two and pinRuleText in step.
 func weakPin(pin string) bool {
 	same, up, down := true, true, true
 	for i := 1; i < len(pin); i++ {
@@ -91,6 +93,9 @@ func weakPin(pin string) bool {
 	return same || up || down
 }
 
+// pinRuleText says exactly what weakPin refuses.
+const pinRuleText = "That PIN is too easy to guess: one digit repeated (000000) or a straight run (123456, 654321) is not allowed."
+
 func validPin(pin string) error {
 	if len(pin) != 6 {
 		return huma.Error422UnprocessableEntity("the PIN is exactly six digits")
@@ -101,7 +106,7 @@ func validPin(pin string) error {
 		}
 	}
 	if weakPin(pin) {
-		return huma.Error422UnprocessableEntity("that PIN is too easy to guess; avoid repeated digits and runs like 123456")
+		return huma.Error422UnprocessableEntity(pinRuleText)
 	}
 
 	return nil
@@ -238,11 +243,11 @@ func init() {
 
 			if kind == "password" {
 				return p, coded(http.StatusUnauthorized, "password_wrong",
-					fmt.Sprintf("that is not your password; %d more tries before this locks for 15 minutes", pinMaxFailures-n))
+					"that is not your password; "+moreTries(pinMaxFailures-n)+" before this locks for 15 minutes")
 			}
 
 			return p, coded(http.StatusUnauthorized, "pin_wrong",
-				fmt.Sprintf("wrong PIN; %d more tries before sudo locks for 15 minutes", pinMaxFailures-n))
+				"wrong PIN; "+moreTries(pinMaxFailures-n)+" before sudo locks for 15 minutes")
 		}
 
 		// grant opens sudo and says until when.
@@ -370,4 +375,13 @@ func locked(until, now time.Time) error {
 
 	return coded(http.StatusTooManyRequests, "pin_locked",
 		fmt.Sprintf("too many wrong PINs; sudo is locked for %d more minute%s", mins, map[bool]string{true: "", false: "s"}[mins == 1]))
+}
+
+// moreTries is "1 more try" or "3 more tries".
+func moreTries(n int) string {
+	if n == 1 {
+		return "1 more try"
+	}
+
+	return fmt.Sprintf("%d more tries", n)
 }

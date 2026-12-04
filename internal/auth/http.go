@@ -36,7 +36,7 @@ func (a *Auth) Routes(mux *http.ServeMux, users UserLister, log *slog.Logger) {
 		}
 
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
-			writeError(w, http.StatusBadRequest, "could not read the request")
+			writeError(w, http.StatusBadRequest, "Could not read the request.")
 
 			return
 		}
@@ -56,7 +56,7 @@ func (a *Auth) Routes(mux *http.ServeMux, users UserLister, log *slog.Logger) {
 				reason = "too many attempts"
 			}
 			a.record(r, nil, attemptedLabel(body.Email), "auth.login_failed", map[string]string{"method": "password", "reason": reason}, log)
-			writeError(w, status, err.Error())
+			writeError(w, status, sentence(err.Error()))
 
 			return
 		}
@@ -187,6 +187,23 @@ func clientKey(r *http.Request) string {
 	}
 
 	return host
+}
+
+// sentence turns an error's text into what the sign-in form shows: Go error
+// strings are lower case without a stop ("email or password is incorrect"),
+// the form shows "Email or password is incorrect." like every other message.
+func sentence(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+
+	s = strings.ToUpper(s[:1]) + s[1:]
+	if !strings.ContainsAny(s[len(s)-1:], ".!?") {
+		s += "."
+	}
+
+	return s
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {

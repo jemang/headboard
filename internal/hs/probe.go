@@ -41,13 +41,20 @@ func CheckVersion(ctx context.Context, c Client, compiledAgainst string, log *sl
 		Match:           sameMinor(v.Version, compiledAgainst),
 	}
 
+	logProbe(log, p)
+
+	return p, nil
+}
+
+// logProbe writes the outcome of one probe.
+func logProbe(log *slog.Logger, p Probe) {
 	if p.Match {
 		log.Info("headscale version verified",
 			"server", p.Server,
 			"compiledAgainst", p.CompiledAgainst,
 		)
 
-		return p, nil
+		return
 	}
 
 	log.Warn("headscale version mismatch — effective rules may not match what this server enforces",
@@ -55,8 +62,6 @@ func CheckVersion(ctx context.Context, c Client, compiledAgainst string, log *sl
 		"compiledAgainst", p.CompiledAgainst,
 		"fix", "rebuild Headboard against "+p.Server+", or run Headscale "+p.CompiledAgainst,
 	)
-
-	return p, nil
 }
 
 // sameMinor compares vMAJOR.MINOR, ignoring the patch component and any

@@ -123,8 +123,10 @@ func init() {
 func currentSnapshot(deps Deps) (*tailnet.Snapshot, error) {
 	snap, err := deps.Tailnet.Current()
 	if err != nil {
+		// The cause names Headscale's internal address; serverErrors logs
+		// it and keeps it out of the response.
 		return nil, huma.Error503ServiceUnavailable(
-			"headscale is unreachable and no snapshot has been taken yet", err)
+			"Headscale has not answered yet. The list will appear after the first successful check.", err)
 	}
 
 	if snap == nil {

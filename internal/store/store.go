@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -34,6 +35,10 @@ var migrations embed.FS
 // Store holds the database handle.
 type Store struct {
 	db *sql.DB
+
+	// onAudit, when set, sees every audit entry written through Audit. The
+	// notification sources use it; it must return quickly.
+	onAudit atomic.Pointer[func(AuditEntry)]
 }
 
 // Open connects, verifies the connection and applies pending migrations.

@@ -107,7 +107,7 @@ func (h sshAgentAPI) sync(ctx context.Context, in *agentSyncInput) (*agentSyncOu
 		return nil, huma.Error503ServiceUnavailable("could not read the policy hosts", err)
 	}
 	if err := s.implausible(); err != nil {
-		return nil, huma.Error503ServiceUnavailable("refusing to revoke every server", err)
+		return nil, huma.Error503ServiceUnavailable("refusing to revoke every server: " + err.Error()) // fixed local text, safe to show
 	}
 
 	out := &agentSyncOutput{ETag: etag, CacheControl: "no-store"}

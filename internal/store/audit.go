@@ -37,7 +37,27 @@ func (s *Store) Audit(ctx context.Context, e AuditEntry) error {
 		return fmt.Errorf("writing audit entry: %w", err)
 	}
 
+	if hook := s.onAudit.Load(); hook != nil {
+		if e.CreatedAt.IsZero() {
+			e.CreatedAt = time.Now().UTC()
+		}
+		(*hook)(e)
+	}
+
 	return nil
+}
+
+// OnAudit registers fn to see every audit entry after it is written. Only one
+// observer is kept; nil removes it. fn runs on the writer's goroutine and must
+// not block.
+func (s *Store) OnAudit(fn func(AuditEntry)) {
+	if fn == nil {
+		s.onAudit.Store(nil)
+
+		return
+	}
+
+	s.onAudit.Store(&fn)
 }
 
 // AuditFilter narrows a log query. Zero values mean "no constraint".

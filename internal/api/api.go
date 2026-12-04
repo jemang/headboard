@@ -7,6 +7,7 @@
 package api
 
 import (
+	"context"
 	"log/slog"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -14,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/jemang/headboard/internal/hs"
+	"github.com/jemang/headboard/internal/notify"
 	"github.com/jemang/headboard/internal/store"
 	"github.com/jemang/headboard/internal/tailnet"
 )
@@ -49,8 +51,9 @@ type Deps struct {
 	// that only reads cannot accidentally write.
 	Mutator hs.Mutator
 
-	// Probe is the result of the startup version check.
-	Probe hs.Probe
+	// Versions is the Headscale version probe, re-run on an interval so the
+	// banner clears after an upgrade without a restart. Nil reads as unknown.
+	Versions VersionSource
 
 	// Store is Headboard's own database.
 	Store *store.Store
@@ -81,7 +84,26 @@ type Deps struct {
 	// that never reach a sudo grant.
 	Sessions SudoSessions
 
+	// KeyReminder sends the test e-mail and counts e-mail recipients for the
+	// Keys page. Nil when SMTP is not configured.
+	KeyReminder KeyReminderSender
+
+	// Notify is the notification system. Nil in tests that do not use it.
+	Notify *notify.Service
+
 	Log *slog.Logger
+}
+
+// VersionSource is the latest Headscale version probe.
+type VersionSource interface {
+	Current() (p hs.Probe, known bool)
+}
+
+// KeyReminderSender is the part of the notification e-mail the API uses.
+type KeyReminderSender interface {
+	SendTest(ctx context.Context) (int, error)
+	// Recipients is how many addresses the e-mails would go to now.
+	Recipients(ctx context.Context) (int, error)
 }
 
 // registrations is populated by each resource file's init, so adding a resource
@@ -111,6 +133,10 @@ func Config(version string) huma.Config {
 
 // Mount builds the Huma API on router and registers every operation.
 func Mount(router chi.Router, deps Deps) huma.API {
+	if deps.Log != nil {
+		errorLog.Store(deps.Log)
+	}
+
 	api := humachi.New(router, Config(deps.Version))
 
 	for _, fn := range registrations {
@@ -121,7 +147,7 @@ func Mount(router chi.Router, deps Deps) huma.API {
 	// open stream, not a body, and OpenAPI has nothing useful to say about
 	// it. The chi timeout middleware is skipped for the same reason.
 	if deps.Tailnet != nil {
-		router.Get("/api/events", EventsHandler(deps.Tailnet))
+		router.Get("/api/events", EventsHandler(deps.Tailnet, deps.Notify))
 	}
 
 	// The installer and agent binary are files, not JSON, and must be

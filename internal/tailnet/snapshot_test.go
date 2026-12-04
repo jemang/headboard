@@ -3,9 +3,12 @@ package tailnet
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -522,5 +525,47 @@ func TestRefreshIsVisibleWhenItReturns(t *testing.T) {
 	w.Refresh(gone)
 	if st := w.ConnectionStatus(); st.State != "connected" {
 		t.Errorf("a cancelled caller left the status %q", st.State)
+	}
+}
+
+// A rejected key and an outage need different actions, so the status names
+// which one it is, as a word, never the error text.
+func TestConnectionStatusNamesTheCause(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{nil, ""},
+		{&hs.APIError{Status: 401, Method: "GET", Path: "/api/v1/node", Body: "Unauthorized"}, ReasonUnauthorized},
+		{fmt.Errorf("listing nodes: %w", &hs.APIError{Status: 403}), ReasonUnauthorized},
+		{&hs.APIError{Status: 502}, ReasonUnreachable},
+		{&url.Error{Op: "Get", URL: "https://hs.example", Err: &net.OpError{Op: "dial", Err: errors.New("connection refused")}}, ReasonUnreachable},
+		{context.DeadlineExceeded, ReasonUnreachable},
+		{&hs.APIError{Status: 500}, ReasonError},
+		{errors.New("decoding nodes: bad json"), ReasonError},
+	} {
+		if got := FailureReason(c.err); got != c.want {
+			t.Errorf("FailureReason(%v) = %q, want %q", c.err, got, c.want)
+		}
+	}
+
+	f := newFake()
+	w := New(f, time.Hour, quiet())
+	f.set(func(c *fakeClient) { c.err = &hs.APIError{Status: 401, Body: "Unauthorized"} })
+	w.Refresh(t.Context())
+	if st := w.ConnectionStatus(); st.State != "unavailable" || st.Reason != ReasonUnauthorized {
+		t.Errorf("before any snapshot: %+v", st)
+	}
+
+	f.set(func(c *fakeClient) { c.err = nil })
+	w.Refresh(t.Context())
+	if st := w.ConnectionStatus(); st.State != "connected" || st.Reason != "" {
+		t.Errorf("connected: %+v", st)
+	}
+
+	f.set(func(c *fakeClient) { c.err = &hs.APIError{Status: 401, Body: "Unauthorized"} })
+	w.Refresh(t.Context())
+	if st := w.ConnectionStatus(); st.State != "stale" || st.Reason != ReasonUnauthorized || st.LastSynced == nil {
+		t.Errorf("key rejected: %+v", st)
 	}
 }

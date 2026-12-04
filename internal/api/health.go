@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/jemang/headboard/internal/auth"
 )
 
 // HealthBody is the payload of GET /api/health.
@@ -35,6 +37,12 @@ type HealthBody struct {
 
 	// HeadscaleLastSynced is the most recent successful authenticated poll.
 	HeadscaleLastSynced *time.Time `json:"headscaleLastSynced,omitempty" doc:"Most recent successful Headscale sync."`
+
+	// HeadscaleReason is why the last poll failed: unauthorized (Headscale
+	// rejected Headboard's API key), unreachable or error. Only signed-in
+	// owners and admins get it; this endpoint is public, and "the key is
+	// dead" is not something to tell anyone who asks.
+	HeadscaleReason string `json:"headscaleReason,omitempty" doc:"Why the last Headscale poll failed; signed-in admins only."`
 }
 
 type healthOutput struct {
@@ -50,19 +58,29 @@ func init() {
 			Summary:     "Liveness and build information",
 			Tags:        []string{"meta"},
 		}, func(ctx context.Context, _ *struct{}) (*healthOutput, error) {
-			return &healthOutput{Body: healthBodyFor(deps)}, nil
+			body := healthBodyFor(deps)
+			if p, ok := auth.PrincipalFrom(ctx); !ok || !p.User.Active() || !p.Can(auth.CapManageKeys) {
+				body.HeadscaleReason = ""
+			}
+
+			return &healthOutput{Body: body}, nil
 		})
 	})
 }
 
 func healthBodyFor(deps Deps) HealthBody {
 	body := HealthBody{
-		Status:                 "ok",
-		Version:                deps.Version,
-		HeadscaleVersion:       deps.HeadscaleVersion,
-		HeadscaleServerVersion: deps.Probe.Server,
-		HeadscaleVersionMatch:  deps.Probe.Match,
-		HeadscaleState:         "unavailable",
+		Status:           "ok",
+		Version:          deps.Version,
+		HeadscaleVersion: deps.HeadscaleVersion,
+		HeadscaleState:   "unavailable",
+	}
+
+	if deps.Versions != nil {
+		if p, known := deps.Versions.Current(); known {
+			body.HeadscaleServerVersion = p.Server
+			body.HeadscaleVersionMatch = p.Match
+		}
 	}
 
 	if deps.Tailnet == nil {
@@ -72,6 +90,7 @@ func healthBodyFor(deps Deps) HealthBody {
 	connection := deps.Tailnet.ConnectionStatus()
 	body.HeadscaleState = connection.State
 	body.HeadscaleLastSynced = connection.LastSynced
+	body.HeadscaleReason = connection.Reason
 
 	return body
 }

@@ -10,7 +10,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"log/slog"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -48,12 +50,57 @@ type Snapshot struct {
 	FetchedAt time.Time
 }
 
-// ConnectionStatus is the safe, public summary of the authenticated poller.
-// It intentionally omits the upstream error, which could contain internal
+// ConnectionStatus is the safe summary of the authenticated poller. It
+// intentionally omits the upstream error, which could contain internal
 // connection details and is not useful in the browser.
 type ConnectionStatus struct {
 	State      string
 	LastSynced *time.Time
+
+	// Reason is why the last poll failed, as one coarse word (see the
+	// Reason* constants); empty while connected. "unauthorized" tells an
+	// attacker that the key is dead, so it is shown to signed-in admins
+	// only, never on the anonymous health endpoint.
+	Reason string
+}
+
+// Why the last poll failed.
+const (
+	// ReasonUnauthorized: Headscale answered 401 or 403. Headboard's API key
+	// was rejected, usually because it expired or was revoked. Waiting does
+	// not fix it; replacing the key does.
+	ReasonUnauthorized = "unauthorized"
+	// ReasonUnreachable: no answer (refused, DNS, timeout) or a proxy in
+	// front of Headscale reporting that it is down (502, 503, 504).
+	ReasonUnreachable = "unreachable"
+	// ReasonError: Headscale answered, with some other failure.
+	ReasonError = "error"
+)
+
+// FailureReason classifies a poll error. It never returns the error text.
+func FailureReason(err error) string {
+	if err == nil {
+		return ""
+	}
+
+	var api *hs.APIError
+	if errors.As(err, &api) {
+		switch api.Status {
+		case 401, 403:
+			return ReasonUnauthorized
+		case 502, 503, 504:
+			return ReasonUnreachable
+		}
+
+		return ReasonError
+	}
+
+	var netErr net.Error
+	if errors.As(err, &netErr) || errors.Is(err, context.DeadlineExceeded) {
+		return ReasonUnreachable
+	}
+
+	return ReasonError
 }
 
 // Watcher polls Headscale and fans changes out to subscribers.
@@ -153,12 +200,12 @@ func (w *Watcher) ConnectionStatus() ConnectionStatus {
 	defer w.mu.RUnlock()
 
 	if w.snap == nil {
-		return ConnectionStatus{State: "unavailable"}
+		return ConnectionStatus{State: "unavailable", Reason: FailureReason(w.err)}
 	}
 
 	lastSynced := w.snap.FetchedAt
 	if w.err != nil {
-		return ConnectionStatus{State: "stale", LastSynced: &lastSynced}
+		return ConnectionStatus{State: "stale", LastSynced: &lastSynced, Reason: FailureReason(w.err)}
 	}
 
 	return ConnectionStatus{State: "connected", LastSynced: &lastSynced}

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/tailscale/hujson"
 )
@@ -32,6 +33,15 @@ func Parse(text string) (*Doc, error) {
 	}
 
 	v, err := hujson.Parse([]byte(text))
+	if err != nil && !strings.HasSuffix(text, "\n") {
+		// The hujson parser ends a // comment only at a newline, so a file
+		// whose last line is a comment and has no final newline fails with
+		// "parsing comment: unexpected EOF". It is valid HuJSON to anyone
+		// reading it; the newline is added and kept, and then it parses.
+		if v2, err2 := hujson.Parse([]byte(text + "\n")); err2 == nil {
+			v, err, text = v2, nil, text+"\n"
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("parsing policy: %w", err)
 	}
