@@ -32,6 +32,16 @@ services:
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      # API key expiry e-mails; off unless HEADBOARD_SMTP_HOST is set. Put
+      # HEADBOARD_SMTP_PASSWORD in .env, not here.
+      HEADBOARD_SMTP_HOST: ${HEADBOARD_SMTP_HOST:-}
+      HEADBOARD_SMTP_PORT: ${HEADBOARD_SMTP_PORT:-}
+      HEADBOARD_SMTP_TLS: ${HEADBOARD_SMTP_TLS:-starttls}
+      HEADBOARD_SMTP_USERNAME: ${HEADBOARD_SMTP_USERNAME:-}
+      HEADBOARD_SMTP_PASSWORD: ${HEADBOARD_SMTP_PASSWORD:-}
+      HEADBOARD_SMTP_FROM: ${HEADBOARD_SMTP_FROM:-}
+      HEADBOARD_KEY_REMINDER_ALL_KEYS: ${HEADBOARD_KEY_REMINDER_ALL_KEYS:-false}
+      HEADBOARD_KEY_REMINDER_INTERVAL: ${HEADBOARD_KEY_REMINDER_INTERVAL:-1h}
     volumes:
       # Accounts, sessions, audit log and policy history. Losing this means a
       # new owner password and an empty audit trail; the tailnet itself is

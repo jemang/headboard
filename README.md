@@ -221,6 +221,84 @@ Everything is environment variables. The ones without a default must be set.
 | `HEADBOARD_SESSION_LIFETIME` | `12h` | How long a login lasts |
 | `HEADBOARD_TRUSTED_PROXIES` | none | Comma-separated CIDRs or addresses of your reverse proxies. Only requests from these may set the client address with `X-Forwarded-For` / `X-Real-IP` |
 | `HEADBOARD_ADDR` | `:3000` | Listen address |
+| `HEADBOARD_SMTP_HOST` | — | Turns on API key expiry e-mails — see below |
+
+### Notifications
+
+Headboard raises a notification for every active owner and admin when something needs attention.
+They appear under the bell in the header and on the *Notifications* page, where each admin has their
+own read state; the *Waiting on you* list stays as it is, for pending work. Each notification has a
+severity — **critical**, **important** or **info** — and repeats of the same event are merged into
+one notification with a count rather than piling up. Notifications never carry a key, a secret or
+policy text.
+
+When the condition behind a notification is over (Headscale answers again, the versions match, the
+account is approved), Headboard marks it *resolved*. A resolved notification no longer counts: it
+does not light or redden the bell and is left out of the *Unread* filter, so the badge and that
+filter always show the same notifications. It stays in the *All* and severity lists, marked
+resolved, as a record of what happened.
+
+With an SMTP relay configured, each notification is also e-mailed. On their *Account* page every
+admin chooses which severities they get by e-mail (critical and important by default, info off) and
+may give an address other than their sign-in address; an address that cannot receive mail, such as
+the default `admin@headboard.local`, is skipped. In-app notifications are always on. A failed
+e-mail is retried with backoff (1 min, 5 min, 30 min, 2 h, 6 h) and never holds up a request; after
+three failures in a row Headboard raises an in-app-only notification about it, so a broken relay
+cannot cause mail about mail. Read info notifications are deleted after 90 days, everything else
+after a year.
+
+**API key expiry.** When the Headscale API key Headboard uses expires, every poll fails and the
+console shows *Headscale reconnecting*. Headboard raises a notification 14 and 7 days before
+(important), and 3 and 1 days before and once after it has expired (critical), each at most once per
+key: what was raised is kept in Headboard's database, so a restart neither repeats nor skips one,
+and a new key starts a fresh schedule. The *Keys* page says how many admins get these by e-mail and
+can send a test message, which creates no notification.
+
+**What raises a notification.** Only changes and conditions, never reads. An admin is not e-mailed
+about their own action (it arrives already read) unless it is critical; that includes their own
+sign-in from a new address. Saving something without changing it raises nothing. Notifications are
+for owners and admins only: anyone else gets 403 from the notification routes. *Merge* is how long repeats
+land on the same notification; *until resolved* means it stays open, counting repeats, until the
+condition clears. Every kind also has an hourly cap: beyond it, further events of that kind collect
+on one in-app-only *More of: …* notification.
+
+| Kind | Severity | Trigger | Merge / repeat e-mail | Cap / h |
+| --- | --- | --- | --- | --- |
+| `auth.failed_logins` | critical | 5 failed sign-ins within 10 min from one address or for one account; its count is the number of attempts | 1 h, e-mailed again hourly | 10 |
+| `auth.sudo_locked` | critical | Sudo locked after repeated wrong PINs | 1 h, e-mailed again hourly | 10 |
+| `auth.new_source` | important | Active owner/admin signs in from an address not seen for them (the first one is learnt silently; last 20 kept) | until resolved | 10 |
+| `account.pending` | important | An account signs in and waits for approval; resolved when its access is set | until resolved | 10 |
+| `account.changed` | important | Role changed (*New admin* when promoted), access set, or Headscale-user link changed | 10 min | 20 |
+| `apikey.changed` | important | Headscale API key created, expired or deleted | 10 min | 20 |
+| `preauthkey.changed` | important | Pre-auth key created or expired, or all active ones revoked | 10 min | 20 |
+| `policy.saved` | important | Access policy saved (who, never the content) | 10 min | 10 |
+| `policy.broken` | critical | The live policy does not compile | until resolved, e-mailed again daily | 5 |
+| `policy.tests_failing` | critical | Policy `tests`/`sshTests` fail against the live tailnet (checked once per policy version) | until resolved, e-mailed again daily | 5 |
+| `device.changed` | info | Device deleted or reassigned | 10 min | 20 |
+| `routes.pending` | important | Device advertises subnet routes or an exit node that are not approved | until resolved | 20 |
+| `headscale.down` | critical | Headboard's polls of Headscale fail for 5 min. The title names the cause: Headscale rejected Headboard's API key (401/403; links to *Keys*), unreachable, or failing | until resolved, e-mailed again every 6 h | 5 |
+| `headscale.recovered` | info | Headscale reachable again after a `headscale.down` | 10 min | 5 |
+| `headscale.version` | important | Headscale's version differs from the one Headboard was built for (startup check) | until resolved | 5 |
+| `node.expiring` | important | A device's node key expires within 7 days | until resolved | 20 |
+| `node.offline` | important | A tagged (server) device offline for 30 min | until resolved | 20 |
+| `preauthkey.expiring` | info | Pre-auth key expires within 3 days, or expired in the last day (used single-use keys skipped; checked hourly) | until resolved | 20 |
+| `database.size` | info | Headboard's database and its WAL above 512 MB (checked hourly) | until resolved | 2 |
+| `apikey.expiry` | important / critical | Headscale API key expiry schedule, above | until resolved | 20 |
+| `mail.failing` | important | Three e-mail failures in a row; in-app only | until resolved | 5 |
+
+Failed-sign-in counts and which conditions were already raised are kept in memory: a restart starts
+the counts again and counts a condition that is still true once more on its open notification.
+Devices waiting to register are not visible to Headboard, so only pending accounts are reported.
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `HEADBOARD_SMTP_HOST` | — | SMTP relay. Unset means notifications are in-app only |
+| `HEADBOARD_SMTP_PORT` | `587` (`465` with `implicit`) | |
+| `HEADBOARD_SMTP_TLS` | `starttls` | `starttls` (required, not opportunistic) or `implicit` |
+| `HEADBOARD_SMTP_USERNAME` / `HEADBOARD_SMTP_PASSWORD` | — | Optional AUTH PLAIN. The password is read from the environment only and never logged |
+| `HEADBOARD_SMTP_FROM` | — | Required with a host, e.g. `Headboard <headboard@example.com>` |
+| `HEADBOARD_KEY_REMINDER_ALL_KEYS` | `false` | Also watch API keys other than Headboard's own |
+| `HEADBOARD_KEY_REMINDER_INTERVAL` | `1h` | How often the keys are checked |
 
 ### Adding an identity provider
 
@@ -272,7 +350,8 @@ tailnet's shape is not leaked by the error.
 Owners, admins and network-admins set a six-digit PIN the first time they sign in; Headboard will
 not let them do anything else until they have. Dangerous actions — removing devices or users,
 changing tags, routes, roles or the policy, keys, SSH access — then ask for the PIN, and stay
-unlocked for five minutes. Five wrong PINs lock it for fifteen minutes. An account that signs in
+unlocked for five minutes. Five wrong PINs lock it for fifteen minutes. Any six digits work except one
+digit repeated (000000) and a straight run up or down (123456, 654321). An account that signs in
 through an identity provider confirms itself by signing in there again before setting its PIN.
 
 Forgotten PIN: clear it from inside the container, and the person sets a new one at their next
@@ -390,6 +469,20 @@ go test ./...
 ```
 
 Toolchain versions are pinned in `.tool-versions`; run through `mise exec --`.
+
+### Testing from a clean machine
+
+Go, Node and pnpm do not need to be on `PATH`: [mise](https://mise.jdx.dev) installs the pinned
+versions and `mise exec --` runs a command with them.
+
+```sh
+mise install                                   # once: the versions in .tool-versions
+mise exec -- go test -race ./... && mise exec -- go vet ./...
+mise exec -- gofmt -l internal cmd             # prints nothing when formatted
+cd ui && mise exec -- pnpm install
+mise exec -- pnpm vitest run && mise exec -- pnpm lint && mise exec -- pnpm build   # build runs tsc -b
+cd .. && mise exec -- go build -o /tmp/headboard ./cmd/headboard   # embeds the fresh ui/dist
+```
 
 ### A Headscale to develop against
 
