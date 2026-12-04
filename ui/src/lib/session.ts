@@ -27,3 +27,34 @@ export function onQueryError(qc: QueryClient, error: unknown, queryKey: readonly
 export function onMutationError(error: unknown) {
   connectivity.report(error)
 }
+
+/**
+ * Whether this browser had a session that ended without the person signing
+ * out: the sign-in screen then says so instead of silently showing the form.
+ * A first visit has no mark, and an explicit sign-out clears it before the
+ * form posts, so neither shows the notice.
+ */
+const SIGNED_IN = 'headboard.signedIn'
+
+type Marks = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+
+function marks(): Marks | undefined {
+  try {
+    return globalThis.localStorage
+  } catch {
+    // Storage can be blocked (private mode, policy); the notice is a nicety.
+    return undefined
+  }
+}
+
+export function markSignedIn(store: Marks | undefined = marks()) {
+  store?.setItem(SIGNED_IN, '1')
+}
+
+export function markSignedOut(store: Marks | undefined = marks()) {
+  store?.removeItem(SIGNED_IN)
+}
+
+export function sessionEnded(unauthenticated: boolean, store: Marks | undefined = marks()) {
+  return unauthenticated && store?.getItem(SIGNED_IN) === '1'
+}

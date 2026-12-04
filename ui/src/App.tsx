@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
 import { withBase } from './lib/basePath'
+import { liveStream } from './lib/liveStream'
+import { versionNotice } from './lib/versionNotice'
+import { markSignedIn, markSignedOut, sessionEnded } from './lib/session'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from './lib/api'
 import { admissionPresentation } from './lib/accountAdmission'
@@ -17,6 +20,7 @@ import { TopBar } from './components/shell/TopBar'
 import { BottomNav } from './components/shell/BottomNav'
 import { MoreSheet } from './components/shell/MoreSheet'
 import { HealthWord } from './components/shell/HealthWord'
+import { MAIN_ID, SkipLink } from './components/shell/SkipLink'
 import { useTheme } from './lib/theme'
 import { Palette } from './components/Palette'
 import { Button, ErrorNote } from './components/ui'
@@ -27,7 +31,11 @@ import { Acl } from './routes/Acl'
 import { Keys, People } from './routes/Admin'
 import { Account } from './routes/Account'
 import { Help } from './routes/Help'
+import { NotFound } from './routes/NotFound'
 import { Activity } from './routes/Activity'
+import { Notifications } from './routes/Notifications'
+import { Bell } from './components/shell/Bell'
+import { useUnread } from './lib/useUnread'
 import { PinSetupScreen, SudoChip, SudoPromptHost } from './components/Sudo'
 import { SshRoute } from './routes/SshAccess'
 import { BrandMark } from './components/BrandMark'
@@ -72,6 +80,9 @@ function Shell() {
   const health = needs.health
 
   useLiveUpdates(me.data?.user.admission === 'active')
+  const notified = me.data?.capabilities.includes('manage:keys') ?? false
+  const unread = useUnread(notified && me.data?.user.admission === 'active' && !me.data.needsPin)
+  const unreadCounts = notified ? (unread.data ?? { unread: 0, critical: 0 }) : undefined
 
   // Resolved before the early returns below so the redirect effect always
   // runs in the same hook order. /login after a successful sign-in, an
@@ -79,8 +90,15 @@ function Shell() {
   const resolved = me.data ? resolveRoute(path, me.data.capabilities) : null
   const redirect = resolved && 'redirect' in resolved ? resolved.redirect : null
   const route = resolved && 'route' in resolved ? resolved.route : null
+  const notFound = resolved !== null && 'notFound' in resolved
 
   useEffect(() => setMoreOpen(false), [path])
+
+  // Remembered so a later 401 can say the session ended (lib/session.ts).
+  const signedIn = me.data !== undefined
+  useEffect(() => {
+    if (signedIn) markSignedIn()
+  }, [signedIn])
 
   useEffect(() => {
     if (redirect && me.data?.user.admission === 'active') navigate(redirect, { replace: true })
@@ -109,6 +127,7 @@ function Shell() {
 
   return (
     <div className="min-h-dvh">
+      <SkipLink />
       {wide ? (
         <Rail
           me={user}
@@ -124,15 +143,21 @@ function Shell() {
         <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-rail-border bg-rail/95 px-4 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur">
           <Link to="/devices" className="flex min-h-11 items-center gap-2 font-semibold tracking-tight text-rail-fg">
             <BrandMark className="size-7" />
-            Headboard
+            {/* The mark alone on a narrow phone, so the bell and search still fit beside the sudo chip. */}
+            <span className="max-[420px]:sr-only">Headboard</span>
           </Link>
           <HealthWord health={health.data} unavailable={health.isError} compact onRail />
           <SudoChip until={user.sudoUntil} onRail />
+          {unreadCounts && (
+            <span className="ml-auto">
+              <Bell unread={unreadCounts.unread} critical={unreadCounts.critical} onRail />
+            </span>
+          )}
           <button
             type="button"
             aria-label="Search pages and devices"
             onClick={() => setPaletteOpen(true)}
-            className="ml-auto grid size-11 place-items-center rounded-lg text-rail-muted hover:bg-white/10 hover:text-rail-fg"
+            className={`${unreadCounts ? '' : 'ml-auto '}grid size-11 place-items-center rounded-lg text-rail-muted hover:bg-white/10 hover:text-rail-fg`}
           >
             <Search aria-hidden className="size-5" strokeWidth={1.5} />
           </button>
@@ -147,18 +172,20 @@ function Shell() {
         onOpenChange={setPaletteOpen}
         onDevice={(id) => navigate(`/devices?device=${id}`)}
       />
-      <main className="min-h-dvh pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0 lg:pl-64">
+      <main id={MAIN_ID} tabIndex={-1} className="min-h-dvh outline-none pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0 lg:pl-64">
         {wide && (
-          <TopBar onSearch={() => setPaletteOpen(true)} sudoUntil={user.sudoUntil} />
+          <TopBar onSearch={() => setPaletteOpen(true)} sudoUntil={user.sudoUntil} unread={unreadCounts} />
         )}
         <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
           {/* On Devices the needs list already carries a version mismatch. */}
           {route !== 'devices' && <VersionBanner />}
+          {notFound && <NotFound path={path} />}
           {route === 'acl' && <Acl />}
           {route === 'people' && <People me={user} />}
           {route === 'ssh' && <SshRoute capabilities={user.capabilities} />}
           {route === 'keys' && <Keys me={user} />}
           {route === 'activity' && <Activity />}
+          {route === 'notifications' && <Notifications />}
           {route === 'help' && <Help />}
           {route === 'account' && <Account me={user} />}
           {route === 'devices' && (
@@ -184,7 +211,7 @@ function AdmissionScreen({ email, title, detail }: { email: string; title: strin
         <h1 className="text-display font-semibold">{title}</h1>
         <p className="mt-3 text-sm text-muted-foreground">{detail}</p>
         <p className="mt-5 text-xs text-muted-foreground">Signed in as {email}</p>
-        <form method="post" action={withBase('/auth/logout')} className="mt-5"><Button type="submit" variant="ghost" icon={LogOut}>Sign out</Button></form>
+        <form method="post" action={withBase('/auth/logout')} onSubmit={() => markSignedOut()} className="mt-5"><Button type="submit" variant="ghost" icon={LogOut}>Sign out</Button></form>
       </section>
     </main>
   )
@@ -203,16 +230,36 @@ function useLiveUpdates(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return
 
-    const source = new EventSource(withBase('/api/events'))
+    const refetchShown = () => {
+      for (const key of ['devices', 'device', 'device-rules', 'tailnet-users', 'notifications', 'notifications-unread']) {
+        void qc.invalidateQueries({ queryKey: [key] })
+      }
+    }
 
-    source.addEventListener('tailnet', () => {
-      void qc.invalidateQueries({ queryKey: ['devices'] })
-      void qc.invalidateQueries({ queryKey: ['device'] })
-      void qc.invalidateQueries({ queryKey: ['device-rules'] })
-      void qc.invalidateQueries({ queryKey: ['tailnet-users'] })
+    return liveStream({
+      open: () => {
+        const source = new EventSource(withBase('/api/events'))
+
+        source.addEventListener('tailnet', () => {
+          void qc.invalidateQueries({ queryKey: ['devices'] })
+          void qc.invalidateQueries({ queryKey: ['device'] })
+          void qc.invalidateQueries({ queryKey: ['device-rules'] })
+          void qc.invalidateQueries({ queryKey: ['tailnet-users'] })
+        })
+
+        // Sent only to admins: something was raised, merged, resolved or read.
+        source.addEventListener('notifications', () => {
+          void qc.invalidateQueries({ queryKey: ['notifications'] })
+          void qc.invalidateQueries({ queryKey: ['notifications-unread'] })
+        })
+
+        return source
+      },
+      // whatever changed while the page was hidden
+      onReopen: refetchShown,
+      doc: document,
+      win: window,
     })
-
-    return () => source.close()
   }, [enabled, qc])
 }
 
@@ -224,15 +271,10 @@ function useLiveUpdates(enabled: boolean) {
 function VersionBanner() {
   const health = useQuery({ queryKey: ['health'], queryFn: api.health })
 
-  if (!health.data || health.data.headscaleVersionMatch) return null
+  const notice = health.data ? versionNotice(health.data) : null
+  if (!notice) return null
 
-  return (
-    <div className="mb-6 rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm">
-      This Headscale runs <code>{health.data.headscaleServerVersion}</code>, but Headboard was built
-      against <code>{health.data.headscaleVersion}</code>. Effective rules may not match what the
-      server actually enforces.
-    </div>
-  )
+  return <div className="mb-6 rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm">{notice.detail}</div>
 }
 
 function Login({ error }: { error: unknown }) {
@@ -250,6 +292,8 @@ function Login({ error }: { error: unknown }) {
   })
 
   const unauthenticated = error instanceof ApiError && error.status === 401
+  // Read once: the notice stays while the person types, not only until a re-render.
+  const [ended] = useState(() => sessionEnded(unauthenticated))
 
   return (
     <Centered>
@@ -275,6 +319,11 @@ function Login({ error }: { error: unknown }) {
             <h2 className="text-display font-semibold">Sign in to Headboard</h2>
           </div>
 
+        {ended && (
+          <p role="status" className="rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+            Your session ended. Sign in again to continue.
+          </p>
+        )}
         {!unauthenticated && <ErrorNote error={error} />}
         {signIn.error && <ErrorNote error={signIn.error} />}
 

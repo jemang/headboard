@@ -1,6 +1,7 @@
 import { ChevronRight, LogOut, Moon, Sun } from 'lucide-react'
 import type { Health, Me } from '../../lib/api'
 import { withBase } from '../../lib/basePath'
+import { markSignedOut } from '../../lib/session'
 import { Link } from '../../lib/router'
 import { navItems, type RouteId } from '../../lib/routes'
 import type { Theme } from '../../lib/theme'
@@ -92,7 +93,7 @@ export function Rail({
             >
               {theme === 'dark' ? <Sun aria-hidden className="size-4" strokeWidth={1.5} /> : <Moon aria-hidden className="size-4" strokeWidth={1.5} />}
             </button>
-            <form method="post" action={withBase('/auth/logout')}>
+            <form method="post" action={withBase('/auth/logout')} onSubmit={() => markSignedOut()}>
               <Button type="submit" variant="ghost" icon={LogOut} title="Sign out" className="px-2 text-side-muted hover:bg-side-hover hover:text-side-fg">
                 <span className="sr-only">Sign out</span>
               </Button>

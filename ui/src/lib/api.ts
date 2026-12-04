@@ -1,3 +1,4 @@
+import { describeRule } from './ruleText'
 /**
  * Thin client for Headboard's own API.
  *
@@ -11,12 +12,15 @@ export class ApiError extends Error {
   readonly status: number
   /** The server's machine-readable reason, e.g. "sudo_required". */
   readonly code?: string
+  /** Huma's per-field schema failures, for forms that show them under the field. */
+  readonly fields: FieldError[]
 
-  constructor(status: number, message: string, code?: string) {
+  constructor(status: number, message: string, code?: string, fields: FieldError[] = []) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.fields = fields
   }
 }
 
@@ -76,15 +80,74 @@ async function requestOnce<T>(path: string, init?: RequestInit): Promise<T> {
     // line when the body is not JSON (a proxy error page, say).
     const body = await res
       .json()
-      .then((b: { detail?: string; title?: string; code?: string }) => b)
+      .then((b: ProblemBody) => b)
       .catch(() => undefined)
 
-    throw new ApiError(res.status, body?.detail ?? body?.title ?? `${res.status} ${res.statusText}`, body?.code)
+    const fields = (body?.errors ?? []).filter((e) => e.message).map((e) => ({ field: (e.location ?? '').replace(/^(body|path|query)\./, ''), message: e.message ?? '' }))
+    throw new ApiError(res.status, problemMessage(body) ?? `${res.status} ${res.statusText}`, body?.code, fields)
   }
 
   if (res.status === 204) return undefined as T
 
   return res.json() as Promise<T>
+}
+
+export interface FieldError {
+  /** "name", "publicKey", "targetRef": the request field, without huma's body. prefix. */
+  field: string
+  message: string
+}
+
+interface ProblemBody {
+  detail?: string
+  title?: string
+  code?: string
+  /** Huma's schema failures: which field and which rule. */
+  errors?: { message?: string; location?: string; value?: unknown }[]
+}
+
+/**
+ * The message to show for a problem+json body. Huma's own schema checks say
+ * only "validation failed" in detail; the field and rule are in errors[], so
+ * they are turned into a sentence about the value that was sent:
+ * "The name is not accepted (too long: 70 characters, at most 63)."
+ */
+export function problemMessage(body?: ProblemBody): string | undefined {
+  const text = rawProblemMessage(body)
+
+  return text === undefined ? undefined : asSentence(text)
+}
+
+/**
+ * Server and Headscale texts are often lower case without a full stop
+ * ("registration not found", "no such account"). Shown as they are, they read
+ * like log lines; this starts them with a capital and ends them with a stop.
+ * A first word that is a value (tag:prod, alice@example.com, hskey-…, a path)
+ * is left alone.
+ */
+export function asSentence(text: string): string {
+  const t = text.trim()
+  if (t === '') return t
+  const first = t.split(/\s/, 1)[0]
+  const start = /^[a-z]/.test(t) && !/[:@/._]|^hskey-/.test(first) ? t[0].toUpperCase() + t.slice(1) : t
+
+  return /[.!?]$/.test(start) ? start : `${start}.`
+}
+
+function rawProblemMessage(body?: ProblemBody): string | undefined {
+  const base = body?.detail ?? body?.title
+  const first = body?.errors?.find((e) => e.message)
+  if (!first?.message) return base
+  const field = first.location?.replace(/^(body|path|query)\./, '')
+  const why = describeRule(first.message, typeof first.value === 'string' ? first.value : undefined)
+  // Without a field the error is not about the input (an upstream failure
+  // carries its cause in errors[] too), so it is not called "not accepted".
+  if (!field) return base ? `${base} (${why})` : why
+  const sentence = `The ${field} is not accepted (${why}).`
+  // A generic "validation failed" adds nothing once the reason is spelled out.
+  if (!base || /^validation failed$/i.test(base)) return sentence
+
+  return `${base}. ${sentence}`
 }
 
 function send<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -122,6 +185,8 @@ export interface Health {
   headscaleVersionMatch: boolean
   headscaleState: 'connected' | 'stale' | 'unavailable'
   headscaleLastSynced?: string
+  /** Why polls fail: unauthorized (key rejected), unreachable or error. Signed-in admins only. */
+  headscaleReason?: 'unauthorized' | 'unreachable' | 'error'
 }
 
 export type Role = 'owner' | 'admin' | 'network-admin' | 'auditor' | 'member'
@@ -137,6 +202,45 @@ export interface Account {
   headscaleUserId?: number
   createdAt: string
   lastLoginAt?: string
+  /** Where notification e-mails go instead of the sign-in address. */
+  notifyEmail?: string
+  /** Which notifications this account also gets by e-mail; in-app is always on. */
+  emailCritical?: boolean
+  emailImportant?: boolean
+  emailInfo?: boolean
+}
+
+export type Severity = 'critical' | 'important' | 'info'
+
+export interface AppNotification {
+  id: number
+  kind: string
+  severity: Severity
+  title: string
+  body: string
+  /** A path inside Headboard, or empty. */
+  link: string
+  occurrences: number
+  firstSeen: string
+  lastSeen: string
+  createdAt: string
+  resolvedAt?: string
+  readAt?: string
+  emailState: 'none' | 'pending' | 'sent' | 'skipped' | 'failed'
+  emailError?: string
+}
+
+export interface NotificationQuery {
+  unread?: boolean
+  severity?: Severity
+  before?: number
+}
+
+export interface NotifyPrefs {
+  email: string
+  critical: boolean
+  important: boolean
+  info: boolean
 }
 
 export interface Me {
@@ -501,6 +605,21 @@ export const api = {
     send<{ key: string; warning: string }>('POST', '/api/headscale-keys', { expiresIn }),
   expireApiKey: (prefix: string) =>
     send<void>('POST', `/api/headscale-keys/${encodeURIComponent(prefix)}/expire`),
+  keyReminder: () => request<{ enabled: boolean; recipients: number }>('/api/key-reminders'),
+  notifications: (q: NotificationQuery = {}) => {
+    const params = new URLSearchParams()
+    if (q.unread) params.set('unread', 'true')
+    if (q.severity) params.set('severity', q.severity)
+    if (q.before) params.set('before', String(q.before))
+    const qs = params.toString()
+
+    return request<{ notifications: AppNotification[]; next?: number }>(`/api/notifications${qs ? `?${qs}` : ''}`)
+  },
+  unreadNotifications: () => request<{ unread: number; critical: number }>('/api/notifications/unread'),
+  readNotification: (id: number) => send<{ unread: number; critical: number }>('POST', `/api/notifications/${id}/read`),
+  readAllNotifications: () => send<{ unread: number; critical: number }>('POST', '/api/notifications/read-all'),
+  setNotifyPrefs: (prefs: NotifyPrefs) => send<Me>('PUT', '/api/me/notifications', prefs),
+  testKeyReminder: () => send<{ recipients: number }>('POST', '/api/key-reminders/test'),
 
   approveRegistration: (authId: string, user?: string) =>
     send<{ approved: boolean; device?: Device }>('POST', '/api/registrations/approve', {

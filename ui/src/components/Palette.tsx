@@ -131,6 +131,7 @@ export function Palette({
         onClick={(e) => e.stopPropagation()}
       >
         <input
+          aria-label="Search pages and devices"
           ref={inputRef}
           value={query}
           placeholder="Search pages and devices…"

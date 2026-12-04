@@ -18,11 +18,24 @@ function bypass(request) {
   return /^(api|auth)(\/|$)/.test(url.pathname.slice(scope.pathname.length))
 }
 
-// internal/web answers an unknown path with index.html and a 200, so a
+// The Go server answers an unknown path with index.html and a 200, so a
 // missing asset must not be cached as if it were one.
 const isHtml = (res) => (res.headers.get('content-type') || '').includes('text/html')
 
 self.addEventListener('install', (event) => {
+  // Where the browser supports it (Chromium's static routing API), /api and
+  // /auth never wake this worker: they go straight to the network. A request
+  // dispatched to a worker waits for it to start, and in testing a cold worker
+  // left a page's first API call pending: "Loading…" with no error. The fetch
+  // handler's bypass below covers browsers without routes.
+  if (typeof event.addRoutes === 'function' && typeof URLPattern === 'function') {
+    const at = (rest) => new URLPattern({ pathname: scope.pathname + rest })
+    event.addRoutes([
+      { condition: { urlPattern: at('api{/*}?') }, source: 'network' },
+      { condition: { urlPattern: at('auth{/*}?') }, source: 'network' },
+    ]).catch(() => {})
+  }
+
   event.waitUntil((async () => {
     // All or nothing: a worker that activates without its shell or assets
     // would serve an offline page that cannot start.
@@ -76,14 +89,25 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (path.startsWith('assets/')) {
+    // Network first: the server marks hashed assets immutable for a year, so
+    // the browser's HTTP cache answers at once without a round trip. Serving
+    // them cache-first from Cache Storage sometimes handed the page an empty
+    // bundle (body size 0), which left a blank page with no error. The cache
+    // stays the offline fallback.
     event.respondWith((async () => {
-      const hit = await caches.match(request)
-      if (hit) return hit
+      try {
+        const res = await fetch(request)
+        if (res.ok && !isHtml(res)) {
+          const copy = res.clone()
+          event.waitUntil(caches.open(CACHE).then((c) => c.put(request, copy)))
+        }
 
-      const res = await fetch(request)
-      if (res.ok && !isHtml(res)) (await caches.open(CACHE)).put(request, res.clone())
-
-      return res
+        return res
+      } catch (err) {
+        const hit = await caches.match(request, { cacheName: CACHE })
+        if (hit) return hit
+        throw err
+      }
     })())
   }
 })

@@ -35,3 +35,13 @@ describe('TagSelector', () => {
     expect(markup).toContain('Find Headscale users')
   })
 })
+
+describe('TagSelector target size', () => {
+  // Retest 1 item 25: the search input was 20px tall at 768px
+  it('keeps the search input and remove buttons at least 24px to tap', () => {
+    const html = renderToStaticMarkup(<TagSelector tags={['tag:prod']} value={['tag:prod']} onChange={() => {}} searchLabel="Find tags" />)
+    expect(html).toMatch(/<input[^>]*class="[^"]*min-h-6/)
+    // Retest 2 item 30: the remove button itself measured 12 x 12
+    expect(html).toMatch(/<button[^>]*aria-label="Remove tag:prod"[^>]*class="[^"]*\bsize-6\b/)
+  })
+})

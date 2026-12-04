@@ -4,9 +4,10 @@ import { useQueryClient } from '@tanstack/react-query'
 import { LockKeyhole, LogOut, ShieldCheck, X } from 'lucide-react'
 import { api, ApiError, setSudoPrompt, type Me } from '../lib/api'
 import { withBase } from '../lib/basePath'
+import { markSignedOut } from '../lib/session'
 import { cn } from '../lib/cn'
 import { useModal } from '../lib/modal'
-import { countdown, eraseDigit, pinProblem, typeDigit } from '../lib/sudo'
+import { countdown, eraseDigit, pinSetupStatus, typeDigit } from '../lib/sudo'
 import { Button, IconButton } from './ui'
 
 /**
@@ -239,8 +240,8 @@ export function PinSetupScreen({ me }: { me: Me }) {
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const problem = confirm.length === 6 ? pinProblem(pin, confirm) : pin.length === 6 ? pinProblem(pin, pin) : null
-  const ready = pin.length === 6 && confirm.length === 6 && !problem && (!me.local || password !== '')
+  const { problem, hint } = pinSetupStatus(pin, confirm, me.local && password === '')
+  const ready = pin.length === 6 && confirm === pin && !problem && (!me.local || password !== '')
   const identityFirst = !me.local && !me.reauthFresh
 
   const submit = async (e: FormEvent) => {
@@ -298,6 +299,7 @@ export function PinSetupScreen({ me }: { me: Me }) {
             <PinField label="New PIN" value={pin} onChange={setPin} autoFocus={!me.local} center />
             <PinField label="Same PIN again" value={confirm} onChange={setConfirm} center />
             {(error || problem) && <p role="alert" className="text-sm text-danger">{error ?? problem}</p>}
+            {!error && !problem && hint && <p className="text-sm text-muted-foreground">{hint}</p>}
             <Button type="submit" variant="primary" disabled={!ready || busy} className="min-w-40">
               {busy ? 'Saving…' : 'Save PIN'}
             </Button>
@@ -306,7 +308,7 @@ export function PinSetupScreen({ me }: { me: Me }) {
 
         <div className="flex items-center justify-between border-t border-border pt-4 text-left text-xs text-muted-foreground">
           <span>Signed in as {me.user.email}</span>
-          <form method="post" action={withBase('/auth/logout')}>
+          <form method="post" action={withBase('/auth/logout')} onSubmit={() => markSignedOut()}>
             <Button type="submit" variant="ghost" icon={LogOut}>Sign out</Button>
           </form>
         </div>

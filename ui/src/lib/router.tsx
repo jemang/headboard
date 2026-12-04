@@ -48,11 +48,16 @@ export function Link({
   className,
   children,
   onClick,
+  'aria-label': ariaLabel,
+  title,
 }: {
   to: string
   className?: string
   children: ReactNode
   onClick?: () => void
+  /** For a link whose content is an icon. */
+  'aria-label'?: string
+  title?: string
 }) {
   const { navigate } = useRouter()
 
@@ -60,6 +65,8 @@ export function Link({
     <a
       href={withBase(to)}
       className={className}
+      aria-label={ariaLabel}
+      title={title}
       onClick={(e) => {
         // Let modified clicks open a new tab, as any link should.
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return

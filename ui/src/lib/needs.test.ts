@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Account, Device, Health, SshAccess } from './api'
+import type { Account, ApiKey, Device, Health, SshAccess } from './api'
 import { deriveNeeds } from './needs'
 
 const all = ['view:all', 'manage:devices', 'manage:users', 'manage:ssh']
@@ -62,5 +62,49 @@ describe('deriveNeeds', () => {
       accounts: [account({})],
     })
     expect(items).toEqual([])
+  })
+
+  describe("Headboard's own API key", () => {
+    const now = Date.parse('2026-12-01T12:00:00Z')
+    const D = 86_400_000
+    const key = (days: number | undefined, over: Partial<ApiKey> = {}): ApiKey => ({
+      id: '1', prefix: 'hbAbc', protected: true, expiration: days === undefined ? undefined : new Date(now + days * D).toISOString(), ...over,
+    })
+    const admin = [...all, 'manage:keys']
+
+    it('warns an admin when it expires in under 14 days', () => {
+      const [item] = deriveNeeds({ capabilities: admin, health, apiKeys: [key(5)], now })
+      expect(item).toMatchObject({ id: 'apikey:hbAbc', kind: 'apikey', to: '/keys#apikeys', label: "Headboard's Headscale API key: 5 days left" })
+    })
+
+    it('reports it once expired', () => {
+      expect(deriveNeeds({ capabilities: admin, health, apiKeys: [key(-2)], now })[0]?.label).toBe("Headboard's Headscale API key expired")
+    })
+
+    it('stays quiet at 14 days or more, with no expiry, and for other keys', () => {
+      expect(deriveNeeds({ capabilities: admin, health, apiKeys: [key(14), key(undefined), key(1, { protected: false, prefix: 'other' })], now })).toEqual([])
+    })
+
+    it('is admin only', () => {
+      expect(deriveNeeds({ capabilities: all, health, apiKeys: [key(1)], now })).toEqual([])
+    })
+  })
+})
+
+describe('a rejected API key', () => {
+  it('is its own item pointing at the keys, not "reconnecting"', () => {
+    const items = deriveNeeds({ capabilities: ['manage:keys'], health: { ...health, headscaleState: 'stale', headscaleReason: 'unauthorized' } })
+    expect(items[0]).toMatchObject({ id: 'headscale:key-rejected', label: "Headscale rejected Headboard's API key", to: '/keys#apikeys' })
+    expect(items.some((i) => i.label === 'Headscale reconnecting')).toBe(false)
+  })
+
+  it('stays the coarse state when the server gives no reason (non-admins)', () => {
+    const items = deriveNeeds({ capabilities: [], health: { ...health, headscaleState: 'stale' } })
+    expect(items[0]).toMatchObject({ id: 'headscale:stale', label: 'Headscale reconnecting' })
+  })
+
+  it('an error answer (HTTP 500) is not called reconnecting either', () => {
+    const items = deriveNeeds({ capabilities: ['manage:keys'], health: { ...health, headscaleState: 'stale', headscaleReason: 'error' } })
+    expect(items[0]).toMatchObject({ id: 'headscale:error', label: 'Headscale is answering with errors' })
   })
 })

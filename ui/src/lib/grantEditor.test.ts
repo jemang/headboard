@@ -28,6 +28,8 @@ describe('policyStateNotice', () => {
     expect(policyStateNotice(['acls'], schema)).toMatchObject({
       tone: 'warn',
       rawPointer: '/acls',
+      // QA finding 6: the button read "Open Raw HuJSON (/acls)", which looks like a page address
+      rawLabel: 'Edit the acls section in Raw HuJSON',
     })
   })
 })

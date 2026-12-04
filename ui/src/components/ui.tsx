@@ -99,7 +99,8 @@ export function Mono({
         void copyText(value).then(setCopied)
       }}
       className={cn(
-        'group inline-flex items-center gap-1 rounded px-1 font-mono text-xs transition-colors hover:bg-surface-2',
+        // min-h-6: at least 24px tall to tap (WCAG 2.2 target size) without loosening a list of addresses.
+        'group inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-1 font-mono text-xs transition-colors hover:bg-surface-2',
         // Standalone copy buttons are controls and share the control size.
         compact && 'size-10 justify-center rounded-lg border border-border px-0 md:size-9',
         copied && 'bg-ok/15 text-ok',
@@ -306,6 +307,10 @@ export function Input({
   type = 'text',
   onKeyDown,
   autoFocus,
+  id,
+  'aria-label': ariaLabel,
+  'aria-describedby': describedBy,
+  invalid,
 }: {
   value: string
   onChange: (v: string) => void
@@ -314,9 +319,19 @@ export function Input({
   type?: string
   onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void
   autoFocus?: boolean
+  id?: string
+  /** For an input with no visible <label> around it. A placeholder is not a name. */
+  'aria-label'?: string
+  'aria-describedby'?: string
+  /** Marks the value as refused, for screen readers and with the danger border. */
+  invalid?: boolean
 }) {
   return (
     <input
+      id={id}
+      aria-label={ariaLabel}
+      aria-describedby={describedBy}
+      aria-invalid={invalid || undefined}
       type={type}
       value={value}
       placeholder={placeholder}
@@ -328,6 +343,7 @@ export function Input({
         'input h-10 min-h-0 rounded-lg border border-border bg-surface-1 px-3 text-sm shadow-none md:h-9',
         'transition-colors placeholder:text-muted-foreground',
         'focus:border-accent-500 focus:outline-none',
+        invalid && 'border-danger focus:border-danger',
         className,
       )}
     />

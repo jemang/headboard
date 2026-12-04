@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { ChevronRight, LogOut, Moon, Sun } from 'lucide-react'
 import type { Me } from '../../lib/api'
 import { withBase } from '../../lib/basePath'
+import { markSignedOut } from '../../lib/session'
 import { useModal } from '../../lib/modal'
 import { Link } from '../../lib/router'
 import type { NavItem } from '../../lib/routes'
@@ -69,7 +70,7 @@ export function MoreSheet({
             <span className="block truncate text-sm font-medium">{me.user.email}</span>
             <span className="font-mono text-xs text-muted-foreground">{me.user.role}</span>
           </span>
-          <form method="post" action={withBase('/auth/logout')}>
+          <form method="post" action={withBase('/auth/logout')} onSubmit={() => markSignedOut()}>
             <button type="submit" className="inline-flex h-10 items-center gap-1.5 rounded-lg px-3 text-sm text-muted-foreground hover:bg-surface-2 hover:text-foreground">
               <LogOut aria-hidden className="size-4" strokeWidth={1.5} />
               Sign out

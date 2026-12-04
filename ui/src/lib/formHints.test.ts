@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hostEntryProblem, registrationIdHint, unixUserProblem } from './formHints'
+import { hostEntryProblem, registrationDoneMessage, registrationIdHint, unixUserProblem } from './formHints'
 
 describe('registrationIdHint', () => {
   it('says nothing while empty or well formed', () => {
@@ -13,6 +13,12 @@ describe('registrationIdHint', () => {
 
   it('explains an id that is cut short', () => {
     expect(registrationIdHint('hskey-authreq-')).toMatch(/incomplete/)
+    // the server refuses anything but 38 characters, so the form does too
+    expect(registrationIdHint('hskey-authreq-abc123')).toMatch(/38 characters, this one has 20/)
+  })
+
+  it('explains an id with extra text', () => {
+    expect(registrationIdHint('hskey-authreq-abc123def456ghi789jkl012x')).toMatch(/too long.*has 39/)
   })
 })
 
@@ -54,5 +60,20 @@ describe('unixUserProblem', () => {
 
   it('explains a duplicate', () => {
     expect(unixUserProblem('deploy', ['deploy'])).toMatch(/already/i)
+  })
+})
+
+describe('registrationDoneMessage', () => {
+  const id = 'hskey-authreq-abc123def456ghi789jkl012'
+
+  it('confirms an approve, with or without the device the server returned', () => {
+    expect(registrationDoneMessage('approved', id, { name: 'web-1' })).toBe('Approved web-1. It is in Devices now.')
+    expect(registrationDoneMessage('approved', id)).toMatch(/^Approved hskey-authreq-abc123…: /)
+  })
+
+  it('confirms a reject without echoing the whole id', () => {
+    const msg = registrationDoneMessage('rejected', id)
+    expect(msg).toMatch(/^Rejected hskey-authreq-abc123…/)
+    expect(msg).not.toContain(id)
   })
 })

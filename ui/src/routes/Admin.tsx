@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { registrationIdHint } from '../lib/formHints'
+import { registrationDoneMessage, registrationIdHint } from '../lib/formHints'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type Account, type Device, type Me, type Role, type TailnetUser } from '../lib/api'
 import { Badge, Button, Confirm, Drawer, Empty, ErrorNote, Input, Mono, Section, Status, IconButton } from '../components/ui'
@@ -9,7 +9,9 @@ import { useToast } from '../components/toastContext'
 import { Check, KeyRound, Pencil, ShieldCheck, Trash2, UserPlus, UserRound, Users, X } from 'lucide-react'
 import { SshKeysSection } from '../components/SshKeysSection'
 import { duplicateAccountEmails } from '../lib/duplicateAccountEmails'
-import { expiryFromDays, isExpired } from '../lib/apiKeyControls'
+import { apiKeyLifetime as keyLifetime, expiryFromDays, lifetimeTone } from '../lib/apiKeyControls'
+import { reminderStatusLine } from '../lib/notifyPrefs'
+import { cn } from '../lib/cn'
 import { preAuthHardening } from '../lib/preAuthHardening'
 import { serverRegistrationCommand, type ServerRegistrationKind } from '../lib/serverRegistrationCommand'
 import { Link } from '../lib/router'
@@ -20,6 +22,8 @@ import { CardList, ListRow } from '../components/ListRow'
 import { devicesForOwner } from '../lib/ownerDevices'
 import { duplicateUserNames } from '../lib/duplicateUserNames'
 import { TagSelector } from '../components/TagSelector'
+import { USER_NAME_MAX, USER_NAME_RULE, userNameProblem } from '../lib/userName'
+import { preAuthRevokeMessage, testEmailMessage } from '../lib/keyMessages'
 
 const roles: Role[] = ['owner', 'admin', 'network-admin', 'auditor', 'member']
 
@@ -179,7 +183,7 @@ export function People({ me }: { me: Me }) {
             settled.map((a) => (
                   <Row key={a.id}>
                     <Cell>
-                      <button type="button" onClick={() => openAccount(a.id)} className="text-left font-medium underline-offset-4 hover:underline">
+                      <button type="button" onClick={() => openAccount(a.id)} className="inline-flex min-h-6 items-center text-left font-medium underline-offset-4 hover:underline">
                         {a.displayName || a.email}
                       </button>
                       <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -263,12 +267,7 @@ export function People({ me }: { me: Me }) {
         </Table>
         )}
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <Input value={newUser} onChange={setNewUser} placeholder="new username" className="w-full sm:w-56" />
-          <Button icon={UserPlus} disabled={newUser === ''} onClick={() => create.mutate(newUser)}>
-            Create user
-          </Button>
-        </div>
+        <NewUserForm value={newUser} onChange={setNewUser} busy={create.isPending} onCreate={() => create.mutate(newUser)} />
       </Section>
 
       <AccountDrawer
@@ -485,6 +484,7 @@ function UserDrawer({
             </Field>
             <Field label="Linked Headboard account" wide>
               <select
+                aria-label="Linked Headboard account"
                 value={linkedAccount?.id ?? ''}
                 onChange={(e) => {
                   if (!user) return
@@ -509,23 +509,35 @@ function UserDrawer({
 
           {renaming !== null && (
           <Section title="Rename">
-            <div className="flex flex-wrap gap-2">
-              {(
-                <div className="flex w-full flex-col gap-2 sm:flex-row">
-                  <Input value={renaming} onChange={setRenaming} autoFocus className="flex-1" />
-                  <Button
-                    variant="primary"
-                    icon={Check}
-                    onClick={() => { rename.mutate({ id: user.id, name: renaming }); setRenaming(null) }}
-                  >
-                    Save
-                  </Button>
-                  <Button variant="ghost" icon={X} onClick={() => setRenaming(null)}>
-                    Cancel
-                  </Button>
-                </div>
-              )}
-            </div>
+            <form
+              className="space-y-1"
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (renaming === '' || userNameProblem(renaming)) return
+                rename.mutate({ id: user.id, name: renaming })
+                setRenaming(null)
+              }}
+            >
+              <div className="flex w-full flex-col gap-2 sm:flex-row">
+                <Input
+                  value={renaming}
+                  onChange={setRenaming}
+                  autoFocus
+                  className="flex-1"
+                  aria-label={`New name for ${user.name}`}
+                  aria-describedby="rename-user-problem rename-user-rule"
+                  invalid={userNameProblem(renaming) !== null}
+                />
+                <Button type="submit" variant="primary" icon={Check} disabled={renaming === '' || userNameProblem(renaming) !== null}>
+                  Save
+                </Button>
+                <Button variant="ghost" icon={X} onClick={() => setRenaming(null)}>
+                  Cancel
+                </Button>
+              </div>
+              <NameRule id="rename-user-rule" name={renaming} />
+              <NameProblem id="rename-user-problem" problem={userNameProblem(renaming)} />
+            </form>
           </Section>
           )}
 
@@ -537,6 +549,69 @@ function UserDrawer({
         </div>
       )}
     </Drawer>
+  )
+}
+
+/** Create a Headscale user, with Headscale's name rule checked as you type. */
+function NewUserForm({ value, onChange, busy, onCreate }: { value: string; onChange: (v: string) => void; busy: boolean; onCreate: () => void }) {
+  const problem = userNameProblem(value)
+
+  return (
+    <form
+      className="space-y-1"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (value !== '' && !problem) onCreate()
+      }}
+    >
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <Input
+          value={value}
+          onChange={onChange}
+          placeholder="new username"
+          className="w-full sm:w-56"
+          aria-label="New Headscale user name"
+          aria-describedby="new-user-problem new-user-rule"
+          invalid={problem !== null}
+        />
+        <Button type="submit" icon={UserPlus} disabled={value === '' || problem !== null || busy}>
+          Create user
+        </Button>
+      </div>
+      <NameRule id="new-user-rule" name={value} />
+      <NameProblem id="new-user-problem" problem={problem} />
+    </form>
+  )
+}
+
+/** The rule always, and what is wrong with the name when something is. */
+function NameRule({ id, name }: { id: string; name: string }) {
+  const length = [...name].length
+
+  return (
+    <p id={id} className="flex gap-2 text-xs text-muted-foreground">
+      <span className="min-w-0 flex-1">{USER_NAME_RULE}</span>
+      {/* A counter only once the cap is in sight. */}
+      {length > USER_NAME_MAX - 20 && (
+        <span className={cn('shrink-0 font-mono tabular-nums', length > USER_NAME_MAX && 'text-danger')}>
+          {length}/{USER_NAME_MAX}
+        </span>
+      )}
+    </p>
+  )
+}
+
+/**
+ * The one reason a name is refused, under the help line. Only the reason: the
+ * rule is already the help line above it (Retest 2 item 32).
+ */
+function NameProblem({ id, problem }: { id: string; problem: string | null }) {
+  if (!problem) return null
+
+  return (
+    <p id={id} role="alert" className="text-xs text-danger">
+      {problem}
+    </p>
   )
 }
 
@@ -616,6 +691,7 @@ export function Keys({ me }: { me: Me }) {
   const keys = useQuery({ queryKey: ['preauth-keys'], queryFn: api.preAuthKeys, enabled: admin })
   const users = useQuery({ queryKey: ['tailnet-users'], queryFn: api.tailnetUsers, enabled: admin })
   const headscaleKeys = useQuery({ queryKey: ['api-keys'], queryFn: api.apiKeys, enabled: admin })
+  const keyReminder = useQuery({ queryKey: ['key-reminder'], queryFn: api.keyReminder, enabled: admin })
 
   const apiKeyDays = apiKeyLifetime === 'custom' ? customApiKeyDays : apiKeyLifetime
   const apiKeyExpiry = expiryFromDays(apiKeyDays)
@@ -638,13 +714,19 @@ export function Keys({ me }: { me: Me }) {
     },
     onError: toast.error,
   })
+  const testReminder = useMutation({
+    mutationFn: api.testKeyReminder,
+    onSuccess: (res) => toast.ok(testEmailMessage(res.recipients)),
+    onError: toast.error,
+  })
   const revokePreAuth = useMutation({
     mutationFn: api.revokeActivePreAuthKeys,
     onSuccess: (result) => {
       setConfirmRevokeKeys(false)
       void qc.invalidateQueries({ queryKey: ['preauth-keys'] })
-      if (result.failed.length) toast.error(`${result.failed.length} key revocations failed`)
-      else toast.ok(`${result.expired.length} active pre-auth keys revoked`)
+      const msg = preAuthRevokeMessage(result)
+      if (msg.ok) toast.ok(msg.text)
+      else toast.error(msg.text)
     },
     onError: toast.error,
   })
@@ -797,7 +879,7 @@ export function Keys({ me }: { me: Me }) {
           {confirmApiKey && apiKeyExpiry && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm">
               <p className="flex-1">
-                This will create a full-access API key that expires in <strong>{apiKeyDays} days</strong>.
+                This will create a full-access API key that expires in <strong>{apiKeyDays} day{Number(apiKeyDays) === 1 ? '' : 's'}</strong>.
                 It is shown once and cannot be retrieved again.
               </p>
               <Button variant="primary" icon={KeyRound} disabled={createApi.isPending} onClick={() => createApi.mutate()}>
@@ -827,24 +909,55 @@ export function Keys({ me }: { me: Me }) {
             </div>
           )}
 
+          {keyReminder.data && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span className={cn('flex-1', reminderStatusLine(keyReminder.data).tone === 'warn' && 'text-warn')} data-testid="reminder-status">
+                {reminderStatusLine(keyReminder.data).text}
+              </span>
+              {keyReminder.data.enabled && (
+                <Button
+                  variant="ghost"
+                  disabled={testReminder.isPending || keyReminder.data.recipients === 0}
+                  onClick={() => testReminder.mutate()}
+                >
+                  {testReminder.isPending ? 'Sending…' : 'Send test e-mail'}
+                </Button>
+              )}
+            </div>
+          )}
+
           <ul className="space-y-1">
             {headscaleKeys.data?.keys.map((k) => {
-              const expired = isExpired(k.expiration)
+              const life = keyLifetime(k.expiration, Date.now())
+              const expired = life.state === 'expired'
+              const lifeTone = lifetimeTone(life.state)
 
               return (
                 <li
                   key={k.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-surface-1 px-3 py-2"
+                  className={cn(
+                    'flex flex-wrap items-center justify-between gap-3 rounded-md border bg-surface-1 px-3 py-2',
+                    k.protected && lifeTone === 'danger' ? 'border-danger/40' : k.protected && lifeTone === 'warn' ? 'border-warn/40' : 'border-border',
+                  )}
                 >
-                  <code className="font-mono text-xs">{k.prefix}…</code>
+                  <div className="min-w-0">
+                    <code className="font-mono text-xs">{k.prefix}…</code>
+                    {k.protected && (
+                      <p className="text-xs text-muted-foreground">
+                        Headboard uses this key to reach Headscale. When it expires, Headboard stops syncing.
+                      </p>
+                    )}
+                  </div>
                   <div className="ml-auto flex items-center gap-2">
-                    {k.protected ? (
-                      <Badge tone="accent">used by Headboard</Badge>
-                    ) : expired ? (
-                      <Badge tone="warn">expired</Badge>
+                    {k.protected && <Badge tone="accent">used by Headboard</Badge>}
+                    {lifeTone ? (
+                      <Badge tone={lifeTone}>{life.label}</Badge>
                     ) : (
-                      <span className="text-xs text-muted-foreground">
-                        {k.expiration ? `expires ${new Date(k.expiration).toLocaleDateString()}` : 'no expiry'}
+                      <span
+                        className="text-xs text-muted-foreground"
+                        title={k.expiration ? new Date(k.expiration).toLocaleString() : undefined}
+                      >
+                        {life.label}
                       </span>
                     )}
                     {!expired && !k.protected && (
@@ -906,7 +1019,8 @@ function ApproveRegistration({ users }: { users: TailnetUser[] }) {
   const qc = useQueryClient()
   const [authId, setAuthId] = useState('')
   const [user, setUser] = useState('')
-  const [approved, setApproved] = useState<Device | null>(null)
+  const [done, setDone] = useState<string | null>(null)
+  const toast = useToast()
   const [serverKind, setServerKind] = useState<ServerRegistrationKind>('tagged')
   const [serverValue, setServerValue] = useState('')
   const [selectedTags, setSelectedTags] = useState<string[]>([])
@@ -921,7 +1035,9 @@ function ApproveRegistration({ users }: { users: TailnetUser[] }) {
   const approve = useMutation({
     mutationFn: () => api.approveRegistration(authId.trim(), user || undefined),
     onSuccess: (res) => {
-      setApproved(res.device ?? null)
+      const msg = registrationDoneMessage('approved', authId, res.device)
+      setDone(msg)
+      toast.ok(msg)
       invalidate()
     },
   })
@@ -929,11 +1045,15 @@ function ApproveRegistration({ users }: { users: TailnetUser[] }) {
   const reject = useMutation({
     mutationFn: () => api.rejectRegistration(authId.trim()),
     onSuccess: () => {
-      setApproved(null)
+      const msg = registrationDoneMessage('rejected', authId)
+      setDone(msg)
+      toast.ok(msg)
       invalidate()
     },
   })
 
+  // Approve and Reject share one error slot. Each button clears the other's
+  // old error, so the slot shows what the last click returned.
   const idHint = registrationIdHint(authId)
   const ready = authId.trim().length > 13 && idHint === null
   const needsServerValue = serverKind === 'tagged' || serverKind === 'subnet'
@@ -999,22 +1119,34 @@ function ApproveRegistration({ users }: { users: TailnetUser[] }) {
         )}
       </div>
 
-      {approved && (
-        <div className="rounded-md border border-ok/40 bg-ok/10 px-3 py-2 text-sm">
-          Approved <span className="font-medium">{approved.name}</span> — it is in Devices now.
-        </div>
+      {done && (
+        <p role="status" className="rounded-md border border-ok/40 bg-ok/10 px-3 py-2 text-sm">
+          {done}
+        </p>
       )}
 
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-72 flex-1">
           <span className="text-xs text-muted-foreground">Registration id</span>
-          <Input value={authId} onChange={setAuthId} placeholder="hskey-authreq-…" className="w-full" />
-          {idHint && <p className="mt-1 text-xs text-danger">{idHint}</p>}
+          <Input
+            aria-label="Registration id"
+            aria-describedby={idHint ? 'registration-id-hint' : undefined}
+            invalid={idHint !== null}
+            value={authId}
+            onChange={(v) => {
+              setAuthId(v)
+              setDone(null)
+            }}
+            placeholder="hskey-authreq-…"
+            className="w-full"
+          />
+          {idHint && <p id="registration-id-hint" className="mt-1 text-xs text-danger">{idHint}</p>}
         </div>
 
         <div>
           <span className="text-xs text-muted-foreground">Assign to</span>
           <select
+            aria-label="Assign to user"
             value={user}
             onChange={(e) => setUser(e.target.value)}
             className="block h-10 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
@@ -1033,13 +1165,13 @@ function ApproveRegistration({ users }: { users: TailnetUser[] }) {
             variant="primary"
             icon={ShieldCheck}
             disabled={!ready || approve.isPending}
-            onClick={() => approve.mutate()}
+            onClick={() => { reject.reset(); approve.mutate() }}
             className="flex-1 justify-center sm:flex-none"
           >
             {approve.isPending ? 'Approving…' : 'Approve'}
           </Button>
 
-          <Button variant="ghost" disabled={!ready || reject.isPending} onClick={() => reject.mutate()} className="flex-1 justify-center sm:flex-none">
+          <Button variant="ghost" disabled={!ready || reject.isPending} onClick={() => { approve.reset(); reject.mutate() }} className="flex-1 justify-center sm:flex-none">
             Reject
           </Button>
         </div>

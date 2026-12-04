@@ -11,7 +11,7 @@ export function isRunningBuild(workerPrecache: string[], pageScripts: string[]):
 }
 
 /** Asks a worker which assets its build precaches. */
-function workerPrecache(worker: ServiceWorker): Promise<string[]> {
+function workerPrecache(worker: WorkerLike): Promise<string[]> {
   return new Promise((resolve) => {
     const channel = new MessageChannel()
     const timer = setTimeout(() => resolve([]), 2000)
@@ -38,24 +38,14 @@ export function registerServiceWorker(onUpdate: (apply: () => void) => void) {
   const pageScripts = [...document.querySelectorAll<HTMLScriptElement>('script[src]')].map((s) => s.src)
 
   void navigator.serviceWorker.register(url, { scope, updateViaCache: 'none' }).then((reg) => {
-    const offer = async (worker: ServiceWorker) => {
-      if (isRunningBuild(await workerPrecache(worker), pageScripts)) return
-
-      onUpdate(() => {
-        navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload(), { once: true })
-        worker.postMessage({ type: 'SKIP_WAITING' })
-      })
-    }
-
-    const watch = (worker: ServiceWorker | null) => {
-      worker?.addEventListener('statechange', () => {
-        if (worker.state === 'installed' && navigator.serviceWorker.controller) void offer(worker)
-      })
-    }
-
-    if (reg.waiting && navigator.serviceWorker.controller) void offer(reg.waiting)
-    watch(reg.installing)
-    reg.addEventListener('updatefound', () => watch(reg.installing))
+    watchForUpdate(reg, {
+      hasController: () => navigator.serviceWorker.controller !== null,
+      precache: workerPrecache,
+      pageScripts,
+      onUpdate,
+      onApplied: (done) => navigator.serviceWorker.addEventListener('controllerchange', done, { once: true }),
+      reload: () => window.location.reload(),
+    })
 
     const check = () => {
       if (document.visibilityState === 'visible') void reg.update().catch(() => {})
@@ -64,4 +54,55 @@ export function registerServiceWorker(onUpdate: (apply: () => void) => void) {
     window.addEventListener('online', check)
     setInterval(check, 30 * 60_000)
   })
+}
+
+/** The parts of a ServiceWorkerRegistration the update check uses. */
+export interface RegistrationLike {
+  waiting: WorkerLike | null
+  installing: WorkerLike | null
+  addEventListener(type: 'updatefound', listener: () => void): void
+}
+
+/** The parts of a ServiceWorker the update check uses. */
+export interface WorkerLike {
+  state: string
+  addEventListener(type: 'statechange', listener: () => void): void
+  postMessage(message: unknown, transfer?: Transferable[]): void
+}
+
+/**
+ * Offers a waiting worker as an update, once per worker, and only when the
+ * page is already controlled (the very first install is not an "update") and
+ * the worker carries a different build than the page runs. Applying it tells
+ * the worker to take over and reloads once it has.
+ */
+export function watchForUpdate(
+  reg: RegistrationLike,
+  deps: {
+    hasController: () => boolean
+    precache: (worker: WorkerLike) => Promise<string[]>
+    pageScripts: string[]
+    onUpdate: (apply: () => void) => void
+    onApplied: (done: () => void) => void
+    reload: () => void
+  },
+) {
+  const offer = async (worker: WorkerLike) => {
+    if (isRunningBuild(await deps.precache(worker), deps.pageScripts)) return
+
+    deps.onUpdate(() => {
+      deps.onApplied(deps.reload)
+      worker.postMessage({ type: 'SKIP_WAITING' })
+    })
+  }
+
+  const watch = (worker: WorkerLike | null) => {
+    worker?.addEventListener('statechange', () => {
+      if (worker.state === 'installed' && deps.hasController()) void offer(worker)
+    })
+  }
+
+  if (reg.waiting && deps.hasController()) void offer(reg.waiting)
+  watch(reg.installing)
+  reg.addEventListener('updatefound', () => watch(reg.installing))
 }

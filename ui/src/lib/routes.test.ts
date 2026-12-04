@@ -25,8 +25,15 @@ describe('resolveRoute', () => {
     expect(resolveRoute('/login', owner)).toEqual({ redirect: '/devices' })
   })
 
-  it('sends an unknown path to devices', () => {
-    expect(resolveRoute('/nope', owner)).toEqual({ redirect: '/devices' })
+  // QA finding 7: an unknown URL silently became /devices
+  it('says an unknown path is not a page', () => {
+    expect(resolveRoute('/nope', owner)).toEqual({ notFound: true })
+    expect(resolveRoute('/acls', owner)).toEqual({ notFound: true })
+    expect(resolveRoute('/nope-does-not-exist', member)).toEqual({ notFound: true })
+  })
+
+  it('ignores a trailing slash', () => {
+    expect(resolveRoute('/acl/', owner)).toEqual({ route: 'acl' })
   })
 
   it('renders devices at / and /devices', () => {
@@ -54,7 +61,7 @@ describe('navItems', () => {
   it('gives an owner four primary tabs plus more', () => {
     const n = navItems(owner)
     expect(n.primary.map((i) => i.short)).toEqual(['Devices', 'Access', 'SSH', 'People'])
-    expect(n.more.map((i) => i.id)).toEqual(['keys', 'activity', 'help', 'account'])
+    expect(n.more.map((i) => i.id)).toEqual(['keys', 'activity', 'notifications', 'help', 'account'])
   })
 
   it('gives a network admin devices and access', () => {
@@ -69,6 +76,6 @@ describe('navItems', () => {
   })
 
   it('keeps the desktop rail order', () => {
-    expect(navItems(owner).all.map((i) => i.id)).toEqual(['devices', 'acl', 'people', 'ssh', 'keys', 'activity', 'help', 'account'])
+    expect(navItems(owner).all.map((i) => i.id)).toEqual(['devices', 'acl', 'people', 'ssh', 'keys', 'activity', 'notifications', 'help', 'account'])
   })
 })

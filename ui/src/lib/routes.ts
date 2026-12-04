@@ -6,7 +6,7 @@ export interface AppLocation {
   hash: string
 }
 
-export type RouteId = 'devices' | 'acl' | 'people' | 'ssh' | 'keys' | 'activity' | 'help' | 'account'
+export type RouteId = 'devices' | 'acl' | 'people' | 'ssh' | 'keys' | 'activity' | 'notifications' | 'help' | 'account'
 
 export interface NavItem {
   id: RouteId
@@ -32,12 +32,21 @@ function allowed(capabilities: string[]): NavItem[] {
   return [...pages, { id: 'account', label: 'Account', short: 'Account', to: '/account' }]
 }
 
-export function resolveRoute(path: string, capabilities: string[]): { route: RouteId } | { redirect: string } {
-  if (path === '/' || path === '/devices') return { route: 'devices' }
+// Every page path, whatever the role. A path in here that the role cannot
+// open goes to Devices, as before; a path not in here is not a page at all.
+const PAGE_PATHS = new Set([...paletteDestinations(['view:all', 'manage:policy', 'manage:users', 'manage:ssh', 'view:audit', 'manage:keys', 'manage:devices']).map((d) => d.to), '/account'])
 
-  const hit = allowed(capabilities).find((i) => i.to === path)
+export function resolveRoute(path: string, capabilities: string[]): { route: RouteId } | { redirect: string } | { notFound: true } {
+  const p = path.length > 1 ? path.replace(/\/+$/, '') : path
+  if (p === '/' || p === '/devices') return { route: 'devices' }
 
-  return hit ? { route: hit.id } : { redirect: '/devices' }
+  const hit = allowed(capabilities).find((i) => i.to === p)
+  if (hit) return { route: hit.id }
+
+  // /login after a successful sign-in, or a page this role cannot open
+  if (p === '/login' || PAGE_PATHS.has(p)) return { redirect: '/devices' }
+
+  return { notFound: true }
 }
 
 const PRIMARY: RouteId[] = ['devices', 'acl', 'ssh', 'people']

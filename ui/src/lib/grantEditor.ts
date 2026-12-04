@@ -6,6 +6,8 @@ export type PolicyNotice = {
   tone: 'info' | 'warn'
   message: string
   rawPointer?: string
+  /** The button that opens the Raw HuJSON tab. It names the section, not a URL: /acls is a JSON pointer, not a page. */
+  rawLabel?: string
 }
 
 export function policyStateNotice(sections: string[], schema: AclSchema): PolicyNotice {
@@ -14,6 +16,7 @@ export function policyStateNotice(sections: string[], schema: AclSchema): Policy
       tone: 'warn',
       message: 'Legacy ACLs are enforced. Edit them only in Raw HuJSON.',
       rawPointer: '/acls',
+      rawLabel: 'Edit the acls section in Raw HuJSON',
     }
   }
 

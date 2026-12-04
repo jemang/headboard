@@ -5,14 +5,32 @@
  */
 
 const PREFIX = 'hskey-authreq-'
+/** The server's rule (internal/api/registrations.go validAuthID): the prefix plus 24 characters. */
+export const REGISTRATION_ID_LENGTH = 38
 
 export function registrationIdHint(id: string): string | null {
   const v = id.trim()
   if (v === '') return null
   if (!v.startsWith(PREFIX)) return `Registration ids start with ${PREFIX} — copy the whole id the device printed.`
-  if (v.length <= PREFIX.length + 4) return 'That id looks incomplete — copy the whole id the device printed.'
+  if (v.length < REGISTRATION_ID_LENGTH) return `That id looks incomplete: a registration id is ${REGISTRATION_ID_LENGTH} characters, this one has ${v.length}. Copy the whole id the device printed.`
+  if (v.length > REGISTRATION_ID_LENGTH) return `That id is too long: a registration id is ${REGISTRATION_ID_LENGTH} characters, this one has ${v.length}. Copy only the id, not the text around it.`
 
   return null
+}
+
+/** The start of an id, enough to tell which one was handled without repeating it whole. */
+export function shortRegistrationId(id: string): string {
+  const v = id.trim()
+  return v.length > PREFIX.length + 6 ? `${v.slice(0, PREFIX.length + 6)}…` : v
+}
+
+/** What the form says after the server accepted an approve or a reject. */
+export function registrationDoneMessage(kind: 'approved' | 'rejected', id: string, device?: { name: string }): string {
+  const short = shortRegistrationId(id)
+  if (kind === 'rejected') return `Rejected ${short}: that device cannot join with this request.`
+  if (device) return `Approved ${device.name}. It is in Devices now.`
+
+  return `Approved ${short}: the device joins when it next checks in, then appears in Devices.`
 }
 
 const octet = '(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)'

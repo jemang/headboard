@@ -1,18 +1,152 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { api, type Me } from '../lib/api'
-import { Button, ErrorNote, Section, Status } from '../components/ui'
+import { Badge, Button, ErrorNote, Section, Status } from '../components/ui'
+import { Tabs } from '../components/Tabs'
 import { useToast } from '../components/toastContext'
 import { KeyRound, LockKeyhole } from 'lucide-react'
 import { PinField } from '../components/Sudo'
-import { pinProblem } from '../lib/sudo'
+import { pinSetupStatus } from '../lib/sudo'
+import { useRouter } from '../lib/routerContext'
+import { accountTabs, initials, pickAccountTab, signInMethod, type AccountTab } from '../lib/accountTabs'
+import { mailTarget } from '../lib/notifyPrefs'
+import { NotifySection } from './NotifySection'
 
 /**
- * Your own account. Small on purpose — its reason to exist is the password
- * form: the first owner's password is generated and printed to a log, which is
- * fine for getting in once and no way to leave a deployment.
+ * Your own account: who you are, how you sign in, and your notification
+ * e-mail. The page is split into tabs so each one stays short. The tab lives
+ * in the URL (#security, #notifications, or ?tab=), so links open the right
+ * one and nothing is stored in the browser. Every panel stays mounted, only
+ * hidden, so a half-filled form survives a tab switch.
  */
 export function Account({ me }: { me: Me }) {
+  const { hash, search, navigate } = useRouter()
+  const tabs = accountTabs(me)
+  const tab = pickAccountTab(hash, search, tabs)
+
+  return (
+    <div className="space-y-6">
+      <h1 className="sr-only">Account</h1>
+      <ProfileHeader me={me} />
+
+      <div className="space-y-5">
+        <Tabs
+          items={tabs}
+          value={tab}
+          onChange={(id) => navigate(`/account#${id}`, { replace: true })}
+          label="Account sections"
+          idBase="account"
+        />
+
+        <Panel id="profile" tab={tab}>
+          <ProfileTab me={me} />
+        </Panel>
+        <Panel id="security" tab={tab}>
+          <SecurityTab me={me} />
+        </Panel>
+        {tabs.some((t) => t.id === 'notifications') && (
+          <Panel id="notifications" tab={tab}>
+            <NotifySection me={me} />
+          </Panel>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Panel({ id, tab, children }: { id: AccountTab; tab: AccountTab; children: ReactNode }) {
+  return (
+    <div role="tabpanel" id={`account-panel-${id}`} aria-labelledby={`account-tab-${id}`} hidden={tab !== id} className="space-y-8">
+      {children}
+    </div>
+  )
+}
+
+/** Who is signed in, at a glance. Only what the server already reports. */
+function ProfileHeader({ me }: { me: Me }) {
+  const name = me.user.displayName.trim()
+
+  return (
+    <header className="flex min-w-0 items-center gap-4">
+      <span
+        aria-hidden
+        className="grid size-14 shrink-0 place-items-center rounded-full bg-accent-500/15 text-lg font-semibold text-accent-700 dark:text-accent-400"
+      >
+        {initials(name, me.user.email)}
+      </span>
+      <div className="min-w-0 space-y-1">
+        <p className="truncate text-display font-semibold lg:text-page" data-testid="profile-name">
+          {name || me.user.email}
+        </p>
+        {name && name !== me.user.email && <p className="truncate text-sm text-muted-foreground">{me.user.email}</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone="accent">{me.user.role}</Badge>
+          <span className="text-xs text-muted-foreground">{me.local ? 'Local account' : 'Signs in with your identity provider'}</span>
+        </div>
+      </div>
+    </header>
+  )
+}
+
+function formatWhen(iso?: string): string | null {
+  if (!iso) return null
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime()) || d.getFullYear() < 2000) return null
+
+  return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+function ProfileTab({ me }: { me: Me }) {
+  const admin = me.capabilities.includes('manage:keys')
+  const target = admin
+    ? mailTarget(me.user, { critical: me.user.emailCritical ?? true, important: me.user.emailImportant ?? true, info: me.user.emailInfo ?? false })
+    : null
+  const since = formatWhen(me.user.createdAt)
+  const last = formatWhen(me.user.lastLoginAt)
+
+  return (
+    <Section title="Details">
+      <p className="text-sm text-muted-foreground">What Headboard knows about this account. An owner or admin changes your role and Headscale link on the People page.</p>
+      <dl className="max-w-2xl divide-y divide-border rounded-xl border border-border bg-surface-1 text-sm">
+        <Row term="Role">
+          <span className="font-mono text-xs">{me.user.role}</span>
+        </Row>
+        <Row term="Headscale user">
+          <Status
+            ok={me.linked}
+            warn={!me.linked}
+            label={me.linked ? 'linked to a Headscale user' : 'not linked to a Headscale user — an admin has to link it'}
+          />
+        </Row>
+        <Row term="Sign-in">{signInMethod(me)}</Row>
+        {target && (
+          <Row term="Notification e-mail">
+            {target.address ? (
+              <span className="break-all">{target.address}</span>
+            ) : target.reason === 'all-off' ? (
+              <span className="text-muted-foreground">none: all e-mail is off</span>
+            ) : (
+              <span className="text-warn">none: {target.tried} cannot receive mail</span>
+            )}
+          </Row>
+        )}
+        {since && <Row term="Account created">{since}</Row>}
+        {last && <Row term="Last sign-in">{last}</Row>}
+      </dl>
+    </Section>
+  )
+}
+
+function Row({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-1 px-3 py-2.5 sm:grid-cols-[11rem_1fr] sm:gap-3">
+      <dt className="text-xs text-muted-foreground sm:text-sm">{term}</dt>
+      <dd className="min-w-0">{children}</dd>
+    </div>
+  )
+}
+
+function SecurityTab({ me }: { me: Me }) {
   const toast = useToast()
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
@@ -35,30 +169,8 @@ export function Account({ me }: { me: Me }) {
   const ready = current !== '' && next !== '' && !mismatch && !tooShort
 
   return (
-    <div className="space-y-6">
-      <header>
-        <h1 className="text-display font-semibold lg:text-page">Account</h1>
-        <p className="text-sm text-muted-foreground">{me.user.email}</p>
-      </header>
-
-      <Section title="Role">
-        <div className="flex flex-wrap items-start gap-3 text-sm">
-          <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-xs">
-            {me.user.role}
-          </span>
-          <Status
-            ok={me.linked}
-            warn={!me.linked}
-            label={
-              me.linked
-                ? 'linked to a Headscale user'
-                : 'not linked to a Headscale user — an admin has to link it'
-            }
-          />
-        </div>
-      </Section>
-
-      <Section title="Password">
+    <>
+      <Section title="Password" id="password">
         {me.local ? (
           <form
             className="max-w-sm space-y-3"
@@ -67,6 +179,8 @@ export function Account({ me }: { me: Me }) {
               change.mutate()
             }}
           >
+            <p className="text-sm text-muted-foreground">The password this local account signs in with. Changing it asks for the current one.</p>
+
             {change.error && <ErrorNote error={change.error} />}
 
             {done && (
@@ -109,11 +223,11 @@ export function Account({ me }: { me: Me }) {
       </Section>
 
       {me.pinSet && <PinSection />}
-    </div>
+    </>
   )
 }
 
-/** Change the sudo PIN. The server asks for the current one first (sudo), which opens the PIN prompt. */
+/** Change the sudo PIN. The server needs sudo, not a current-PIN field: without an open sudo window the save opens the PIN prompt. */
 function PinSection() {
   const toast = useToast()
   const [pin, setPin] = useState('')
@@ -126,10 +240,10 @@ function PinSection() {
       toast.ok('PIN changed')
     },
   })
-  const problem = confirm.length === 6 ? pinProblem(pin, confirm) : pin.length === 6 ? pinProblem(pin, pin) : null
+  const { problem, hint } = pinSetupStatus(pin, confirm)
 
   return (
-    <Section title="Sudo PIN">
+    <Section title="Sudo PIN" id="pin">
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -138,13 +252,14 @@ function PinSection() {
         className="max-w-md space-y-4"
       >
         <p className="text-sm text-muted-foreground">
-          Dangerous actions ask for this PIN, then stay unlocked for 5 minutes. Changing it asks for the current one first.
+          Dangerous actions ask for this PIN, then stay unlocked for 5 minutes. Changing it needs sudo: if sudo is not already open, you are asked for the current PIN when you save.
         </p>
         <PinField label="New PIN" value={pin} onChange={setPin} />
         <PinField label="Same PIN again" value={confirm} onChange={setConfirm} />
-        {problem && <p className="text-sm text-danger">{problem}</p>}
+        {problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
+        {!problem && hint && <p className="text-sm text-muted-foreground">{hint}</p>}
         {change.error && <ErrorNote error={change.error} />}
-        <Button type="submit" variant="primary" icon={LockKeyhole} disabled={pin.length !== 6 || confirm.length !== 6 || problem !== null || change.isPending}>
+        <Button type="submit" variant="primary" icon={LockKeyhole} disabled={pin.length !== 6 || confirm !== pin || problem !== null || change.isPending}>
           {change.isPending ? 'Saving…' : 'Change PIN'}
         </Button>
         <p className="text-xs text-muted-foreground">

@@ -1,6 +1,8 @@
-import type { Account, Device, Health, SshAccess } from './api'
+import { versionNotice } from './versionNotice'
+import type { Account, ApiKey, Device, Health, SshAccess } from './api'
+import { apiKeyLifetime } from './apiKeyControls'
 
-export type NeedKind = 'headscale' | 'account' | 'route' | 'expired' | 'ssh'
+export type NeedKind = 'headscale' | 'apikey' | 'account' | 'route' | 'expired' | 'ssh'
 
 export interface NeedItem {
   id: string
@@ -17,6 +19,9 @@ export interface NeedsInput {
   devices?: Device[]
   accounts?: Account[]
   ssh?: SshAccess
+  apiKeys?: ApiKey[]
+  /** the time the expiry math uses; Date.now() when left out */
+  now?: number
 }
 
 /**
@@ -24,22 +29,42 @@ export interface NeedsInput {
  * already read. A missing input contributes nothing, so a query that is
  * still loading or failed never reads as "nothing to do" for its kind.
  */
-export function deriveNeeds({ capabilities, health, healthUnavailable, devices, accounts, ssh }: NeedsInput): NeedItem[] {
+export function deriveNeeds({ capabilities, health, healthUnavailable, devices, accounts, ssh, apiKeys, now = Date.now() }: NeedsInput): NeedItem[] {
   const can = (c: string) => capabilities.includes(c)
   const items: NeedItem[] = []
 
-  if (healthUnavailable || health?.headscaleState === 'unavailable') {
+  if (!healthUnavailable && health && health.headscaleState !== 'connected' && health.headscaleReason === 'unauthorized') {
+    items.push({
+      id: 'headscale:key-rejected',
+      kind: 'headscale',
+      label: "Headscale rejected Headboard's API key",
+      detail: 'It expired or was revoked, so nothing syncs until it is replaced. Mint a new key, set it as HEADSCALE_API_KEY and restart Headboard.',
+      to: '/keys#apikeys',
+    })
+  } else if (!healthUnavailable && health && health.headscaleState !== 'connected' && health.headscaleReason === 'error') {
+    items.push({ id: 'headscale:error', kind: 'headscale', label: 'Headscale is answering with errors', detail: "It is reachable but its API fails; data is from the last successful sync. Headboard's log has the error." })
+  } else if (healthUnavailable || health?.headscaleState === 'unavailable') {
     items.push({ id: 'headscale:down', kind: 'headscale', label: 'Headscale unavailable', detail: 'Device and policy data may be out of date.' })
   } else if (health?.headscaleState === 'stale') {
     items.push({ id: 'headscale:stale', kind: 'headscale', label: 'Headscale reconnecting', detail: 'Showing the last successful sync.' })
   }
-  if (health && !health.headscaleVersionMatch) {
-    items.push({
-      id: 'headscale:version',
-      kind: 'headscale',
-      label: 'Headscale version mismatch',
-      detail: `Server runs ${health.headscaleServerVersion}; Headboard was built for ${health.headscaleVersion}.`,
-    })
+  const version = health ? versionNotice(health) : null
+  if (version) items.push({ id: 'headscale:version', kind: 'headscale', label: version.label, detail: version.detail })
+
+  // The key Headboard itself uses: once it expires every poll fails, so warn ahead (admins only)
+  if (can('manage:keys')) {
+    for (const k of apiKeys ?? []) {
+      if (!k.protected) continue
+      const life = apiKeyLifetime(k.expiration, now)
+      if (life.state === 'ok' || life.state === 'none') continue
+      items.push({
+        id: `apikey:${k.prefix}`,
+        kind: 'apikey',
+        label: life.state === 'expired' ? "Headboard's Headscale API key expired" : `Headboard's Headscale API key: ${life.label}`,
+        detail: 'Mint a new API key, set it in Headboard\'s configuration and restart; then revoke the old one.',
+        to: '/keys#apikeys',
+      })
+    }
   }
 
   if (can('manage:users')) {

@@ -10,6 +10,8 @@ export function paletteDestinations(capabilities: string[]) {
     { id: 'ssh', label: 'SSH access', short: 'SSH', to: '/ssh', show: can('manage:ssh') },
     { id: 'keys', label: 'Keys', short: 'Keys', to: '/keys', show: true },
     { id: 'activity', label: 'Activity', short: 'Activity', to: '/activity', show: can('view:audit') },
+    // Owners and admins (the roles that manage keys) are the recipients.
+    { id: 'notifications', label: 'Notifications', short: 'Alerts', to: '/notifications', show: can('manage:keys') },
     { id: 'help', label: 'Help', short: 'Help', to: '/help', show: can('manage:devices') },
   ]
     .filter((d) => d.show)

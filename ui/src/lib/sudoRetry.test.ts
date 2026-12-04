@@ -23,6 +23,22 @@ describe('a request that needs sudo', () => {
     expect(fetch.mock.calls[1][1].method).toBe('DELETE')
   })
 
+  it('asks for the PIN when saving the notification e-mail settings', async () => {
+    const saved = { user: { notifyEmail: 'pager@example.net' } }
+    const fetch = vi.fn().mockResolvedValueOnce(problem(403, 'sudo_required')).mockResolvedValueOnce(new Response(JSON.stringify(saved), { status: 200 }))
+    vi.stubGlobal('fetch', fetch)
+    const prompt = vi.fn().mockResolvedValue(true)
+    setSudoPrompt(prompt)
+
+    await api.setNotifyPrefs({ email: 'pager@example.net', critical: true, important: true, info: false })
+
+    expect(prompt).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch.mock.calls[1][0]).toContain('/api/me/notifications')
+    expect(fetch.mock.calls[1][1].method).toBe('PUT')
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ email: 'pager@example.net', critical: true, important: true, info: false })
+  })
+
   it('gives up with the coded error when the PIN prompt is cancelled', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(problem(403, 'sudo_required')))
     setSudoPrompt(() => Promise.resolve(false))

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ChipRadios } from '../components/ChipRadios'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { History, KeyRound, KeySquare, Laptop, LogIn, ShieldCheck, Users, X } from 'lucide-react'
 import { api, type AuditCategory, type AuditEntry } from '../lib/api'
@@ -55,25 +56,7 @@ export function Activity() {
       </header>
 
       <div className="flex flex-wrap items-center gap-2">
-        <div role="radiogroup" aria-label="Show" className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:flex-wrap md:overflow-visible md:px-0 [&::-webkit-scrollbar]:hidden">
-          {CHIPS.map((c) => (
-            <button
-              key={c.id || 'all'}
-              type="button"
-              role="radio"
-              aria-checked={category === c.id}
-              onClick={() => setCategory(c.id)}
-              className={cn(
-                'h-10 shrink-0 whitespace-nowrap rounded-full border px-3 text-sm transition-colors md:h-9',
-                category === c.id
-                  ? 'border-accent-500/50 bg-accent-500/15 font-medium text-accent-700 dark:text-accent-400'
-                  : 'border-border text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {c.label}
-            </button>
-          ))}
-        </div>
+        <ChipRadios items={CHIPS} value={category} onChange={setCategory} />
         {actor && (
           <button
             type="button"

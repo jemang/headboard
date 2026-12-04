@@ -113,33 +113,36 @@ export function Acl() {
 
       <PolicyStateNotice policy={p} onRaw={() => setTab('raw')} />
 
-      <Tabs items={tabs} value={tab} onChange={setTab} label="Policy sections" />
+      <Tabs items={tabs} value={tab} onChange={setTab} label="Policy sections" idBase="acl" panels="active" />
 
-      {tab === 'grants' && <GrantsTab policy={p} pending={pending} queue={queue} highlight={highlight} />}
-      {tab === 'groups' && <MapListTab policy={p} pending={pending} section="groups" queue={queue} slot="src" />}
-      {tab === 'tags' && <MapListTab policy={p} pending={pending} section="tagOwners" queue={queue} slot="src" />}
-      {tab === 'hosts' && <HostsTab policy={p} pending={pending} queue={queue} />}
-      {tab === 'ssh' && <SshTab policy={p} pending={pending} queue={queue} />}
-      {tab === 'auto' && <AutoApproversTab policy={p} pending={pending} queue={queue} />}
-      {tab === 'tests' && (
-        <TestsTab policy={p} draft={change} queue={queue} onJump={jump} />
-      )}
-      {tab === 'raw' && !wide && (
-        <p className="text-sm text-muted-foreground">Long HuJSON edits are easier on a desktop.</p>
-      )}
-      {tab === 'raw' && (
-        <RawTab
-          text={rawDraft ?? p.hujson}
-          onChange={(v) => {
-            setRawDraft(v)
-            setPending([])
-            preview.reset()
-          }}
-          dirty={rawDraft !== null}
-          onReset={() => setRawDraft(null)}
-          location={tab === 'raw' ? highlight : null}
-        />
-      )}
+      <div role="tabpanel" id={`acl-panel-${tab}`} aria-labelledby={`acl-tab-${tab}`} className="space-y-4">
+
+        {tab === 'grants' && <GrantsTab policy={p} pending={pending} queue={queue} highlight={highlight} />}
+        {tab === 'groups' && <MapListTab policy={p} pending={pending} section="groups" queue={queue} slot="src" />}
+        {tab === 'tags' && <MapListTab policy={p} pending={pending} section="tagOwners" queue={queue} slot="src" />}
+        {tab === 'hosts' && <HostsTab policy={p} pending={pending} queue={queue} />}
+        {tab === 'ssh' && <SshTab policy={p} pending={pending} queue={queue} />}
+        {tab === 'auto' && <AutoApproversTab policy={p} pending={pending} queue={queue} />}
+        {tab === 'tests' && (
+          <TestsTab policy={p} draft={change} queue={queue} onJump={jump} />
+        )}
+        {tab === 'raw' && !wide && (
+          <p className="text-sm text-muted-foreground">Long HuJSON edits are easier on a desktop.</p>
+        )}
+        {tab === 'raw' && (
+          <RawTab
+            text={rawDraft ?? p.hujson}
+            onChange={(v) => {
+              setRawDraft(v)
+              setPending([])
+              preview.reset()
+            }}
+            dirty={rawDraft !== null}
+            onReset={() => setRawDraft(null)}
+            location={tab === 'raw' ? highlight : null}
+          />
+        )}
+      </div>
 
       {change && (
         // Sits above the phone's bottom bar; on desktop it keeps to the page bottom.
@@ -172,7 +175,7 @@ export function Acl() {
           {preview.data && (
             <>
             {/* Asked for here, with the diff in view, rather than taking a row of the bar on a phone. */}
-            <Input value={note} onChange={setNote} placeholder="Why? (saved with the revision)" className="w-full" />
+            <Input aria-label="Why this change (saved with the revision)" value={note} onChange={setNote} placeholder="Why? (saved with the revision)" className="w-full" />
             <PreviewPanel
               preview={preview.data}
               saving={save.isPending}
@@ -261,7 +264,7 @@ function PolicyStateNotice({ policy, onRaw }: { policy: Policy; onRaw: () => voi
   return (
     <div className={notice.tone === 'warn' ? 'rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm' : 'rounded-lg border border-accent-500/25 bg-accent-500/5 p-3 text-sm'}>
       <p>{notice.message}</p>
-      {notice.rawPointer && <Button variant="ghost" className="mt-1" onClick={onRaw}>Open Raw HuJSON ({notice.rawPointer})</Button>}
+      {notice.rawLabel && <Button variant="ghost" className="mt-1" onClick={onRaw}>{notice.rawLabel}</Button>}
     </div>
   )
 }
@@ -374,6 +377,7 @@ function GrantRow({
             onChange={setSrc}
             tokens={policy.tokens}
             slot="src"
+            label="Grant source"
             placeholder="alice@, group:eng, tag:prod…"
           />
         </div>
@@ -387,18 +391,19 @@ function GrantRow({
             onChange={setDst}
             tokens={policy.tokens}
             slot="grant-dst"
+            label="Grant destination"
             placeholder="tag:prod, 13.0.0.0/24…"
           />
         </div>
 
         <div className="flex min-w-40 flex-1 flex-col gap-1">
           <span className="text-xs text-muted-foreground">ports</span>
-          <TokenPicker values={ip} onChange={setIP} tokens={policy.tokens} slot="ip" placeholder="*, tcp:443…" />
+          <TokenPicker values={ip} onChange={setIP} tokens={policy.tokens} slot="ip" label="Grant ports" placeholder="*, tcp:443…" />
         </div>
 
         <div className="flex min-w-40 flex-1 flex-col gap-1">
           <span className="text-xs text-muted-foreground">via (optional)</span>
-          <TokenPicker values={via} onChange={setVia} tokens={policy.tokens} slot="via" placeholder="tag:router…" />
+          <TokenPicker values={via} onChange={setVia} tokens={policy.tokens} slot="via" label="Grant via (optional)" placeholder="tag:router…" />
         </div>
 
         <div className="mt-5 flex gap-1">
@@ -477,7 +482,7 @@ function MapListTab({
       </ul>
 
       <div className="flex items-center gap-2">
-        <Input value={name} onChange={setName} placeholder={`${prefix}name`} className="w-64" />
+        <Input aria-label={`New ${prefix}name`} value={name} onChange={setName} placeholder={`${prefix}name`} className="w-64" />
         <Button
           disabled={!name.startsWith(prefix) || name.length <= prefix.length}
           onClick={() => {
@@ -553,7 +558,7 @@ function MapListRow({
   return (
     <li className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface-1 shadow-card p-2.5">
       <code className="w-full break-all font-mono text-xs sm:w-48 sm:shrink-0">{name}</code>
-      <TokenPicker values={values} onChange={setValues} tokens={policy.tokens} slot={slot} />
+      <TokenPicker values={values} onChange={setValues} tokens={policy.tokens} slot={slot} label={`Members of ${name}`} />
       <div className="flex items-center gap-2">
         <Button disabled={!dirty || issues.length > 0} onClick={() => onStage(values)}>
           Stage
@@ -591,8 +596,8 @@ function HostsTab({ policy, pending, queue }: { policy: Policy; pending: PatchOp
       </ul>
 
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <Input value={name} onChange={setName} placeholder="office-lan" className="w-full sm:w-48" />
-        <Input value={cidr} onChange={setCidr} placeholder="10.0.0.0/24" className="w-full sm:w-48" />
+        <Input aria-label="Host name" value={name} onChange={setName} placeholder="office-lan" className="w-full sm:w-48" />
+        <Input aria-label="Host address or CIDR" value={cidr} onChange={setCidr} placeholder="10.0.0.0/24" className="w-full sm:w-48" />
         <Button
           disabled={name.trim() === '' || cidr.trim() === '' || hostProblem !== null}
           onClick={() => {
@@ -615,7 +620,7 @@ function HostRow({ host, value, queue }: { host: string; value: string; queue: (
   return (
     <li className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface-1 shadow-card p-2.5">
       <code className="w-full break-all font-mono text-xs sm:w-48">{host}</code>
-      <Input value={cidr} onChange={setCidr} className="min-w-0 flex-1 font-mono text-xs sm:min-w-48" />
+      <Input aria-label={`Address of ${host}`} value={cidr} onChange={setCidr} className="min-w-0 flex-1 font-mono text-xs sm:min-w-48" />
       <Button
         disabled={cidr.trim() === '' || cidr === value}
         onClick={() => queue({ op: 'replace', path: `/hosts/${escape(host)}`, value: cidr.trim() })}
@@ -685,6 +690,7 @@ function SshRow({
         <div>
           <span className="text-xs text-muted-foreground">action</span>
           <select
+            aria-label="SSH rule action"
             value={action}
             onChange={(event) => setAction(event.target.value)}
             className="block h-10 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
@@ -695,20 +701,20 @@ function SshRow({
         </div>
         <div className="min-w-56 flex-1">
           <span className="text-xs text-muted-foreground">from</span>
-          <TokenPicker values={src} onChange={setSrc} tokens={policy.tokens} slot="src" placeholder="group:eng…" />
+          <TokenPicker values={src} onChange={setSrc} tokens={policy.tokens} slot="src" label="SSH sources" placeholder="group:eng…" />
         </div>
         <div className="min-w-56 flex-1">
           <span className="text-xs text-muted-foreground">to</span>
-          <TokenPicker values={dst} onChange={setDst} tokens={policy.tokens} slot="src" placeholder="tag:prod…" />
+          <TokenPicker values={dst} onChange={setDst} tokens={policy.tokens} slot="src" label="SSH destinations" placeholder="tag:prod…" />
         </div>
         <div className="min-w-40 flex-1">
           <span className="text-xs text-muted-foreground">users</span>
-          <Input value={users} onChange={setUsers} placeholder="root, autogroup:nonroot" className="font-mono text-xs" />
+          <Input aria-label="SSH unix users" value={users} onChange={setUsers} placeholder="root, autogroup:nonroot" className="font-mono text-xs" />
         </div>
         {action === 'check' && (
           <div className="w-32">
             <span className="text-xs text-muted-foreground">check period</span>
-            <Input value={checkPeriod} onChange={setCheckPeriod} placeholder="12h" className="font-mono text-xs" />
+            <Input aria-label="SSH check period" value={checkPeriod} onChange={setCheckPeriod} placeholder="12h" className="font-mono text-xs" />
           </div>
         )}
         <Button disabled={!dirty || src.length === 0 || dst.length === 0 || nextUsers.length === 0 || issues.length > 0} onClick={() => queue({ op: 'replace', path: `/ssh/${index}`, value: next })}>
@@ -792,7 +798,7 @@ function AutoApproverMap({
         ))}
       </ul>
       <div className="flex items-center gap-2">
-        <Input value={name} onChange={setName} placeholder={placeholder} className="w-64 font-mono text-xs" />
+        <Input aria-label={placeholder ? `New entry, e.g. ${placeholder}` : "New entry"} value={name} onChange={setName} placeholder={placeholder} className="w-64 font-mono text-xs" />
         <Button disabled={name.trim() === ''} onClick={() => { onAdd(name.trim()); setName('') }}>
           Add
         </Button>
@@ -821,7 +827,7 @@ function ExitNodeApprovers({
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-64 flex-1">
           <span className="text-xs text-muted-foreground">approved for</span>
-          <TokenPicker values={values} onChange={setValues} tokens={policy.tokens} slot="src" placeholder="group:ops…" />
+          <TokenPicker values={values} onChange={setValues} tokens={policy.tokens} slot="src" label="Exit nodes approved for" placeholder="group:ops…" />
         </div>
         <Button
           disabled={!dirty || issues.length > 0}
@@ -881,6 +887,7 @@ function RawTab({
       </div>
       {location && <p className="text-xs text-muted-foreground">Policy location: <code>{location}</code></p>}
       <textarea
+        aria-label="Policy HuJSON"
         value={text}
         onChange={(e) => onChange(e.target.value)}
         spellCheck={false}

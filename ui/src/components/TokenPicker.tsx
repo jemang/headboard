@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from 'react'
 import { clsx } from 'clsx'
 import type { Tokens } from '../lib/api'
 import { validateToken, type Slot } from '../lib/tokenValidation'
+import { CHIP_REMOVE } from './chipRemove'
 
 /**
  * The token picker is the difference between a form and a textarea.
@@ -14,18 +15,29 @@ import { validateToken, type Slot } from '../lib/tokenValidation'
  * raw editor has.
  */
 
+const SLOT_LABEL: Record<Slot, string> = {
+  src: 'Add a source',
+  'acl-dst': 'Add a destination',
+  'grant-dst': 'Add a destination',
+  via: 'Add a via tag',
+  ip: 'Add a port or protocol',
+}
+
 export function TokenPicker({
   values,
   onChange,
   tokens,
   slot,
   placeholder,
+  label,
 }: {
   values: string[]
   onChange: (next: string[]) => void
   tokens: Tokens
   slot: Slot
   placeholder?: string
+  /** Accessible name of the text box; the visible caption next to it is not tied to it. */
+  label?: string
 }) {
   const [draft, setDraft] = useState('')
   const [open, setOpen] = useState(false)
@@ -81,7 +93,7 @@ export function TokenPicker({
             <button
               type="button"
               aria-label={`Remove ${v}`}
-              className="relative opacity-60 hover:opacity-100 after:absolute after:-inset-4 md:after:hidden"
+              className={CHIP_REMOVE}
               onClick={() => onChange(values.filter((_, j) => j !== i))}
             >
               <X aria-hidden className="size-3" strokeWidth={2} />
@@ -92,6 +104,7 @@ export function TokenPicker({
 
       <input
         ref={inputRef}
+        aria-label={label ?? SLOT_LABEL[slot]}
         value={draft}
         placeholder={values.length === 0 ? placeholder : ''}
         onChange={(e) => {

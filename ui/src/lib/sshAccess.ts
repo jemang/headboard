@@ -79,6 +79,16 @@ export function visibleRows(saved: Row[], pending: string[]): Row[] {
   return [...saved, ...extra]
 }
 
+/** Why a row save did not stick, said on the row itself: a cancelled PIN
+ *  prompt used to undo the pick silently, leaving "Not saved yet" and nothing
+ *  to say why. */
+export function rowSaveFailure(err: unknown): string {
+  if (err instanceof ApiError && err.code === 'sudo_required') return 'Not saved: the sudo PIN was not entered. Pick the person again to save it.'
+  const why = err instanceof Error ? err.message : String(err)
+
+  return `Not saved: ${why}`
+}
+
 /** The installer and agent refuse anything but https, so a command built from
  *  an http address would fail on the server; the page says so up front. */
 export function insecureInstallUrl(url: string) {
@@ -123,7 +133,7 @@ export function loadCleanup(): string[] {
 /** The access data as it will be once a row save lands. Applied to the query
  *  cache before the request, so a second pick in the same row builds on the
  *  first instead of on the copy the server last sent. */
-export function withRow(access: SshAccess, host: string, unixUser: string, ids: number[], people: { id: number; name: string }[]): SshAccess {
+export function withRow(access: SshAccess, host: string, unixUser: string, ids: number[], people: { id: number; name: string; keys?: number }[]): SshAccess {
   return {
     ...access,
     servers: access.servers.map((s) => {
@@ -131,7 +141,14 @@ export function withRow(access: SshAccess, host: string, unixUser: string, ids: 
 
       const old = s.rows.find((r) => r.unixUser === unixUser)
       const users = ids.map(
-        (id) => old?.users.find((u) => u.id === id) ?? { id, name: people.find((p) => p.id === id)?.name ?? `#${id}`, keys: 0, missing: false },
+        (id) => {
+          const known = old?.users.find((u) => u.id === id)
+          if (known) return known
+          const p = people.find((q) => q.id === id)
+          // The picker only offers people with a key; showing 0 here made a
+          // pick read "alice has no keys" until the server answered.
+          return { id, name: p?.name ?? `#${id}`, keys: p?.keys ?? 1, missing: false }
+        },
       )
       const rows = old
         ? s.rows.map((r) => (r.unixUser === unixUser ? { ...r, users } : r))

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { sshAgentInstallCommand, sshNewMachineCommand, tokenFor, userTokens, visibleRows, insecureInstallUrl, revokeRefusal, saveCleanup, loadCleanup, sshAgentOneLiner, withRow, idsFromTokens, pickableTokens, serverIssues, serverMatches, groupByAgent } from './sshAccess'
+import { sshAgentInstallCommand, sshNewMachineCommand, tokenFor, userTokens, visibleRows, insecureInstallUrl, revokeRefusal, saveCleanup, loadCleanup, sshAgentOneLiner, withRow, idsFromTokens, pickableTokens, serverIssues, serverMatches, groupByAgent, rowSaveFailure } from './sshAccess'
 import type { SshAccess as SshAccessData, SshServer } from './api'
 import { ApiError } from './api'
 
@@ -97,7 +97,8 @@ describe('withRow', () => {
     const next = withRow(access, 'app-1', 'deploy', [1, 2], people)
     expect(next.servers[0].rows[0].users).toEqual([
       { id: 1, name: 'alice', keys: 2, missing: false },
-      { id: 2, name: 'bob', keys: 0, missing: false },
+      // count unknown: treated like the picker does (able to log in), never a false "no keys"
+      { id: 2, name: 'bob', keys: 1, missing: false },
     ])
     expect(next.servers[0].rows[0].warnings).toEqual(['w'])
     expect(access.servers[0].rows[0].users).toHaveLength(1)
@@ -105,7 +106,7 @@ describe('withRow', () => {
 
   it('creates a row for a new unix user and drops a row emptied of people', () => {
     expect(withRow(access, 'web', 'ops', [2], people).servers[1].rows).toEqual([
-      { unixUser: 'ops', users: [{ id: 2, name: 'bob', keys: 0, missing: false }], warnings: [] },
+      { unixUser: 'ops', users: [{ id: 2, name: 'bob', keys: 1, missing: false }], warnings: [] },
     ])
     expect(withRow(access, 'app-1', 'deploy', [], people).servers[0].rows).toEqual([])
   })
@@ -184,5 +185,18 @@ describe('server finding', () => {
       ['pve2', ['a', 'z']],
       [null, ['loose']],
     ])
+  })
+})
+
+describe('SSH row saves (retest item 23)', () => {
+  it('says on the row that a cancelled PIN prompt left it unsaved', () => {
+    expect(rowSaveFailure(new ApiError(403, 'sudo required', 'sudo_required'))).toBe('Not saved: the sudo PIN was not entered. Pick the person again to save it.')
+    expect(rowSaveFailure(new ApiError(404, 'no such server in the policy hosts'))).toBe('Not saved: no such server in the policy hosts')
+  })
+
+  it('does not claim a just-picked person has no keys', () => {
+    const access = { servers: [{ name: 'qa-srv', rows: [] }], orphans: [] } as unknown as Parameters<typeof withRow>[0]
+    const next = withRow(access, 'qa-srv', 'deploy', [1], [{ id: 1, name: 'alice', keys: 1 }])
+    expect(next.servers[0].rows[0].users[0]).toMatchObject({ name: 'alice', keys: 1 })
   })
 })

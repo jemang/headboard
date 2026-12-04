@@ -5,6 +5,28 @@ import type { AuditEntry } from './api'
 const e = (over: Partial<AuditEntry>): AuditEntry => ({ id: 1, actorLabel: 'ops@example.com', action: 'x', targetType: 'x', createdAt: '2026-10-12T10:00:00Z', ...over })
 
 describe('describeEntry', () => {
+  it('reads an API key expiry reminder as a keys event', () => {
+    const d = describeEntry(e({ action: 'apikey.reminder', actorLabel: 'headboard:key-reminder', targetType: 'apikey', targetLabel: 'hbAbc', after: { threshold: '3d' } }))
+    expect(d.text).toBe('e-mailed an expiry reminder (3d) for API key hbAbc')
+    expect(d.category).toBe('keys')
+  })
+
+  it('reads turning off the key-expiry e-mails as a warning', () => {
+    const off = describeEntry(e({ action: 'account.key_reminders', targetType: 'account', before: { optOut: false }, after: { optOut: true } }))
+    expect(off.text).toBe('turned off their key-expiry e-mails')
+    expect(off.tone).toBe('warn')
+    expect(describeEntry(e({ action: 'account.key_reminders', targetType: 'account', after: { optOut: false, email: 'pager@example.net' } })).text).toBe('changed their key-expiry e-mail settings')
+  })
+
+  it('warns when an admin turns critical e-mail off', () => {
+    const off = describeEntry(e({ action: 'account.notify_prefs', targetType: 'account', before: { critical: true }, after: { critical: false } }))
+    expect(off.text).toBe('turned off their critical notification e-mails')
+    expect(off.tone).toBe('warn')
+    expect(describeEntry(e({ action: 'account.notify_prefs', targetType: 'account', before: { critical: true, info: false }, after: { critical: true, info: true } })).text).toBe(
+      'changed their notification e-mail settings',
+    )
+  })
+
   it('names a renamed device by its old and new name', () => {
     const d = describeEntry(e({ action: 'device.rename', targetLabel: 'web-1', before: { name: 'web-1' }, after: { name: 'web-2' } }))
     expect(d.text).toBe('renamed device web-1 to web-2')

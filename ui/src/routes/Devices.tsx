@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ChipRadios } from '../components/ChipRadios'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type Device, type DeviceRules, type EffectiveRule, type Me } from '../lib/api'
 import { Badge, Button, Confirm, Drawer, Empty, ErrorNote, Input, Mono, Section, Status, IconButton } from '../components/ui'
@@ -22,8 +23,10 @@ import { FlipStatus } from '../components/FlipStatus'
 import { Tabs } from '../components/Tabs'
 import { Laptop, Search, Trash2, Pencil, TimerReset, Check, X, Tag, ArrowRightLeft } from 'lucide-react'
 import { cn } from '../lib/cn'
+import { tagIssues, tagsToSave } from '../lib/tagEdit'
 import { registrationIdHint } from '../lib/formHints'
 import { reassignCommand } from '../lib/serverRegistrationCommand'
+import { CHIP_REMOVE } from '../components/chipRemove'
 
 export function Devices({ me, needs }: { me: Me; needs: NeedItem[] }) {
   const { search, navigate } = useRouter()
@@ -192,27 +195,9 @@ function FilterRow({
           className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
           strokeWidth={1.5}
         />
-        <Input value={query} onChange={setQuery} placeholder="Find a device, owner, tag or IP" className="w-full pl-9" />
+        <Input aria-label="Find a device" value={query} onChange={setQuery} placeholder="Find a device, owner, tag or IP" className="w-full pl-9" />
       </div>
-      <div role="radiogroup" aria-label="Show" className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:flex-wrap md:overflow-visible md:px-0 [&::-webkit-scrollbar]:hidden">
-        {chips.map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            role="radio"
-            aria-checked={filter === f.id}
-            onClick={() => setFilter(f.id)}
-            className={cn(
-              'h-10 shrink-0 whitespace-nowrap rounded-full border px-3 text-sm transition-colors md:h-9',
-              filter === f.id
-                ? 'border-accent-500/50 bg-accent-500/15 font-medium text-accent-700 dark:text-accent-400'
-                : 'border-border text-muted-foreground hover:text-foreground',
-            )}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
+      <ChipRadios items={chips} value={filter} onChange={setFilter} />
       <label className="flex items-center gap-2 text-sm text-muted-foreground md:ml-auto">
         Sort
         <select
@@ -434,6 +419,7 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
   // tagOwners actually declared in policy rather than freehand guessing.
   const policy = useQuery({ queryKey: ['policy'], queryFn: api.policy })
   const knownTags = policy.data?.tokens.tags ?? []
+  const issues = editingTags === null ? [] : tagIssues(tagsToSave(editingTags, tagDraft), policy.data ? knownTags : undefined)
   const [tab, setTab] = useState<'inbound' | 'outbound' | 'peers'>('inbound')
 
   const device = useQuery({
@@ -578,7 +564,7 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
               <div className="flex flex-wrap gap-2">
                 {renaming !== null && (
                   <div className="flex w-full flex-col gap-2 sm:flex-row">
-                    <Input value={renaming} onChange={setRenaming} autoFocus className="flex-1" />
+                    <Input aria-label="New device name" value={renaming} onChange={setRenaming} autoFocus className="flex-1" />
                     <Button variant="primary" icon={Check} onClick={() => rename.mutate(renaming)}>
                       Save
                     </Button>
@@ -592,7 +578,7 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
                     <div className="flex w-full flex-col gap-2">
                       <div className="relative flex flex-1 flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-1 px-1.5 py-1 transition-colors focus-within:border-accent-500">
                         {editingTags.map((tag) => {
-                          const valid = tag.startsWith('tag:') && knownTags.includes(tag)
+                          const valid = !issues.some((i) => i.tag === tag)
 
                           return (
                             <span
@@ -615,7 +601,7 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
                               <button
                                 type="button"
                                 aria-label={`Remove ${tag}`}
-                                className="relative opacity-60 hover:opacity-100 after:absolute after:-inset-4 md:after:hidden"
+                                className={CHIP_REMOVE}
                                 onClick={() => setEditingTags(editingTags.filter((t) => t !== tag))}
                               >
                                 <X aria-hidden className="size-3" strokeWidth={2} />
@@ -624,6 +610,7 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
                           )
                         })}
                         <input
+                          aria-label="Add a tag"
                           value={tagDraft}
                           autoFocus
                           placeholder={editingTags.length === 0 ? 'tag:prod' : ''}
@@ -677,9 +664,10 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
                         <Button
                           variant="primary"
                           icon={Check}
+                          disabled={issues.length > 0}
                           onClick={() => {
-                            const draft = tagDraft.trim()
-                            const tags = draft && !editingTags.includes(draft) ? [...editingTags, draft] : editingTags
+                            const tags = tagsToSave(editingTags, tagDraft)
+                            if (tagIssues(tags, policy.data ? knownTags : undefined).length > 0) return
                             if (d.owner && tags.length > 0) {
                               setConfirmTags(tags)
                             } else {
@@ -693,6 +681,11 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
                           Cancel
                         </Button>
                       </div>
+                      {issues.length > 0 && (
+                        <ul role="alert" className="space-y-1 text-xs text-danger">
+                          {issues.map((i) => <li key={i.tag}>{i.message}</li>)}
+                        </ul>
+                      )}
                       <p className="text-xs text-muted-foreground">
                         Enter or comma to add a tag. Tags replace the owner — a tagged device has no
                         owning user, and Headscale will not let a tagged device go back to having one.
@@ -784,37 +777,42 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
               value={tab}
               onChange={setTab}
               label="Effective rules"
+              idBase="device-rules"
+              panels="active"
             />
 
-            {rules.isPending && (
-              <Loading label="Computing effective rules">
-                <div className="space-y-2">
-                  <Skeleton className="h-9 w-full" />
-                  <Skeleton className="h-9 w-4/5" />
-                </div>
-              </Loading>
-            )}
-            {rules.error && <ErrorNote error={rules.error} />}
+            <div role="tabpanel" id={`device-rules-panel-${tab}`} aria-labelledby={`device-rules-tab-${tab}`} className="space-y-2">
 
-            {rules.data && tab === 'inbound' && <RuleList rules={rules.data.inbound} empty="Nothing can reach this device." />}
-            {rules.data && tab === 'outbound' && <RuleList rules={rules.data.outbound} empty="This device cannot reach anything." />}
-            {rules.data && tab === 'peers' && (
-              <ul className="space-y-1">
-                {rules.data.peers.length === 0 && (
-                  <Empty title="No peers" hint="This device sees nothing else on the tailnet." />
-                )}
-                {rules.data.peers.map((p) => (
-                  <li
-                    key={p.id}
-                    className="flex items-center justify-between gap-3 rounded-md border border-border bg-surface-1 px-3 py-2"
-                  >
-                    <span className="font-medium">{p.givenName}</span>
-                    <span className="font-mono text-xs text-muted-foreground">{p.ips.join(' ')}</span>
-                    <Status ok={p.online} label={p.online ? 'online' : 'offline'} />
-                  </li>
-                ))}
-              </ul>
-            )}
+              {rules.isPending && (
+                <Loading label="Computing effective rules">
+                  <div className="space-y-2">
+                    <Skeleton className="h-9 w-full" />
+                    <Skeleton className="h-9 w-4/5" />
+                  </div>
+                </Loading>
+              )}
+              {rules.error && <ErrorNote error={rules.error} />}
+
+              {rules.data && tab === 'inbound' && <RuleList rules={rules.data.inbound} empty="Nothing can reach this device." />}
+              {rules.data && tab === 'outbound' && <RuleList rules={rules.data.outbound} empty="This device cannot reach anything." />}
+              {rules.data && tab === 'peers' && (
+                <ul className="space-y-1">
+                  {rules.data.peers.length === 0 && (
+                    <Empty title="No peers" hint="This device sees nothing else on the tailnet." />
+                  )}
+                  {rules.data.peers.map((p) => (
+                    <li
+                      key={p.id}
+                      className="flex items-center justify-between gap-3 rounded-md border border-border bg-surface-1 px-3 py-2"
+                    >
+                      <span className="font-medium">{p.givenName}</span>
+                      <span className="font-mono text-xs text-muted-foreground">{p.ips.join(' ')}</span>
+                      <Status ok={p.online} label={p.online ? 'online' : 'offline'} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </Section>
         </div>
       )}
@@ -947,7 +945,7 @@ function ReassignPanel({ device, onCancel, onDone }: { device: Device; onCancel:
 
         <div>
           <span className="text-xs text-muted-foreground">3. Registration id it prints</span>
-          <Input value={authId} onChange={setAuthId} placeholder="hskey-authreq-…" className="mt-1 w-full" />
+          <Input aria-label="Registration id" value={authId} onChange={setAuthId} placeholder="hskey-authreq-…" className="mt-1 w-full" />
           {idHint && <p className="mt-1 text-xs text-danger">{idHint}</p>}
         </div>
 

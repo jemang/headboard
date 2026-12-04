@@ -54,7 +54,7 @@ export function HealthBand({
       {needCount > 0 && (
         <>
           <span aria-hidden className="text-muted-foreground">·</span>
-          <Link to="/devices#needs" onClick={scrollToNeeds} className="inline-flex min-h-11 items-center font-medium text-warn underline-offset-4 hover:underline md:min-h-0">
+          <Link to="/devices#needs" onClick={scrollToNeeds} className="inline-flex min-h-11 items-center font-medium text-warn underline-offset-4 hover:underline md:min-h-6">
             {needCount} need{needCount === 1 ? 's' : ''} you
           </Link>
         </>

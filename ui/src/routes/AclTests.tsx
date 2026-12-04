@@ -254,6 +254,7 @@ function AddTest({ policy, queue }: { policy: Policy; queue: (op: PatchOp) => vo
         </div>
 
         <select
+          aria-label="Expectation"
           value={kind}
           onChange={(e) => setKind(e.target.value as 'accept' | 'deny')}
           className="h-10 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
@@ -263,6 +264,7 @@ function AddTest({ policy, queue }: { policy: Policy; queue: (op: PatchOp) => vo
         </select>
 
         <Input
+          aria-label="Destination, e.g. tag:prod:22"
           value={dst}
           onChange={setDst}
           placeholder="tag:prod:22"
@@ -353,6 +355,7 @@ function Simulator({
         <div>
           <span className="text-xs text-muted-foreground">destination type</span>
           <select
+            aria-label="Destination type"
             value={destinationMode}
             onChange={(event) => setDestinationMode(event.target.value as 'device' | 'ip')}
             className="block h-10 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
@@ -366,13 +369,13 @@ function Simulator({
         ) : (
           <div>
             <span className="text-xs text-muted-foreground">IP address</span>
-            <Input value={destinationIP} onChange={setDestinationIP} placeholder="13.0.0.25" className="w-40 font-mono text-xs" />
+            <Input aria-label="Destination IP address" value={destinationIP} onChange={setDestinationIP} placeholder="13.0.0.25" className="w-40 font-mono text-xs" />
           </div>
         )}
 
         <div>
           <span className="text-xs text-muted-foreground">port</span>
-          <Input value={port} onChange={setPort} placeholder="22" className="w-24" />
+          <Input aria-label="Port" value={port} onChange={setPort} placeholder="22" className="w-24" />
         </div>
 
         <Button variant="primary" icon={Radar} disabled={!ready || simulate.isPending} onClick={() => simulate.mutate()}>
@@ -405,6 +408,7 @@ function DevicePicker({
       <span className="text-xs text-muted-foreground">{label}</span>
       {/* A select is as wide as its longest option; a long device name widened the page. */}
       <select
+        aria-label={label}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
         className="block h-10 w-full max-w-full rounded-lg border border-border bg-surface-1 px-2 text-sm sm:w-64 md:h-9"

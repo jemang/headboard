@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ChipRadios } from '../components/ChipRadios'
 import { unixUserProblem } from '../lib/formHints'
+import { fieldProblem } from '../lib/fieldProblem'
+import { countOf } from '../lib/plural'
 import { cn } from '../lib/cn'
 import { useRouter } from '../lib/routerContext'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -9,7 +12,8 @@ import { Badge, Button, Confirm, Empty, ErrorNote, Input, Menu, Mono, Section, S
 import { TagSelector } from '../components/TagSelector'
 import { useToast } from '../components/toastContext'
 import { CommandCard } from './Help'
-import { headboardUrl, sshAgentInstallCommand, sshNewMachineCommand, tokenFor, userTokens, visibleRows, insecureInstallUrl, revokeRefusal, saveCleanup, loadCleanup, sshAgentOneLiner, withRow, idsFromTokens, pickableTokens, serverIssues, serverMatches, groupByAgent, type ServerFilter } from '../lib/sshAccess'
+import { AGENT_NAME_RULE, agentNameProblem } from '../lib/sshAgentName'
+import { headboardUrl, sshAgentInstallCommand, sshNewMachineCommand, tokenFor, userTokens, visibleRows, insecureInstallUrl, revokeRefusal, saveCleanup, loadCleanup, sshAgentOneLiner, withRow, idsFromTokens, pickableTokens, serverIssues, serverMatches, groupByAgent, rowSaveFailure, type ServerFilter } from '../lib/sshAccess'
 
 type User = { id: number; name: string; keys?: number }
 
@@ -68,14 +72,19 @@ export function SshAccess() {
   }
   const onError = toast.error
 
+  const [rowFailure, setRowFailure] = useState<{ host: string; unixUser: string; message: string } | null>(null)
   const setRow = useMutation({
     mutationFn: (v: { host: string; unixUser: string; ids: number[]; before?: SshAccessData }) =>
       api.setSshRow(v.host, v.unixUser, v.ids),
     // One at a time: two PUTs in flight can land out of order, and the server
     // keeps whichever came last.
     scope: { id: 'ssh-row' },
+    onMutate: (v) => setRowFailure((f) => (f && f.host === v.host && f.unixUser === v.unixUser ? null : f)),
     onError: (err, v) => {
       if (v.before) qc.setQueryData(['ssh-access'], v.before)
+      // On the row, where the pick just disappeared; a cancelled PIN prompt
+      // shows no toast, so this is the only place that says why.
+      setRowFailure({ host: v.host, unixUser: v.unixUser, message: rowSaveFailure(err) })
       onError(err)
     },
     onSettled: refresh,
@@ -152,30 +161,23 @@ export function SshAccess() {
                 className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
                 strokeWidth={1.5}
               />
-              <Input value={query} onChange={setQuery} placeholder="Find a server, IP, unix user or person" className="w-full pl-9" />
+              <Input aria-label="Find a server" value={query} onChange={setQuery} placeholder="Find a server, IP, unix user or person" className="w-full pl-9" />
             </div>
-            <div role="radiogroup" aria-label="Show" className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:flex-wrap md:overflow-visible md:px-0 [&::-webkit-scrollbar]:hidden">
-              {FILTERS.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={filter === f.id}
-                  onClick={() => setFilter(f.id)}
-                  className={cn(
-                    'inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-sm transition-colors md:h-9',
-                    filter === f.id
-                      ? 'border-accent-500/50 bg-accent-500/15 font-medium text-accent-700 dark:text-accent-400'
-                      : 'border-border text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {f.label}
-                  <span className={cn('font-mono text-xs tabular-nums', f.id === 'attention' && counts.attention > 0 && filter !== f.id && 'text-warn')}>
-                    {counts[f.id]}
-                  </span>
-                </button>
-              ))}
-            </div>
+            <ChipRadios
+              items={FILTERS.map((f) => ({
+                id: f.id,
+                label: (
+                  <>
+                    {f.label}
+                    <span className={cn('font-mono text-xs tabular-nums', f.id === 'attention' && counts.attention > 0 && filter !== f.id && 'text-warn')}>
+                      {counts[f.id]}
+                    </span>
+                  </>
+                ),
+              }))}
+              value={filter}
+              onChange={setFilter}
+            />
           </div>
 
           {groups.length === 0 && (
@@ -201,6 +203,7 @@ export function SshAccess() {
                     open={open.has(s.name)}
                     onToggle={() => toggle(s.name)}
                     onSetRow={(unixUser, ids) => saveRow(s.name, unixUser, ids)}
+                    rowFailure={rowFailure?.host === s.name ? rowFailure : null}
                     onApprove={(agentId, ref) => approve.mutate({ host: s.name, agentId, ref })}
                     onUnbind={() => setUnbinding(s.name)}
                     highlighted={s.name === highlight}
@@ -272,9 +275,12 @@ export function ServerCard({
   highlighted = false,
   open = true,
   onToggle,
+  rowFailure = null,
 }: {
   server: SshServer
   users: User[]
+  /** The last save on this server that did not stick, shown on its row. */
+  rowFailure?: { unixUser: string; message: string } | null
   /** Shows the unix-user editor; the collapsed row is a one-line summary. */
   open?: boolean
   onToggle?: () => void
@@ -418,7 +424,11 @@ export function ServerCard({
                         emptyHint="Nobody has an SSH key yet. Add one from People, on the person's sheet."
                       />
                       <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
-                        {r.pending && <span>Not saved yet. Add a person to keep this row.</span>}
+                        {rowFailure?.unixUser === r.unixUser ? (
+                          <span role="alert" className="text-danger">{rowFailure.message}</span>
+                        ) : (
+                          r.pending && <span>Not saved yet: the row is saved when you add a person (it asks for your sudo PIN).</span>
+                        )}
                         {r.users.filter((u) => u.keys === 0 && !u.missing).map((u) => (
                           <span key={u.id}>{u.name} has no keys</span>
                         ))}
@@ -436,7 +446,7 @@ export function ServerCard({
             )}
 
             <div className="flex gap-2">
-              <Input value={newUnixUser} onChange={setNewUnixUser} placeholder="unix user, e.g. deploy" className="min-w-0 flex-1" />
+              <Input aria-label="New unix user" value={newUnixUser} onChange={setNewUnixUser} placeholder="unix user, e.g. deploy" className="min-w-0 flex-1" />
               <Button
                 icon={Plus}
                 disabled={newUnixUser === '' || unixProblem !== null}
@@ -506,10 +516,12 @@ export function AgentsSection() {
   const refresh = () => void qc.invalidateQueries({ queryKey: ['ssh-agents'] })
 
   const create = useMutation({
-    mutationFn: () => api.createSshAgent(name),
+    mutationFn: () => api.createSshAgent(name.trim()),
     onSuccess: (r) => { setToken({ agent: r.agent.name, token: r.token }); setName(''); refresh() },
-    onError: toast.error,
+    // shown under the field, where it stays until the name changes
   })
+  // The local rule first; else what the server said about the value it got.
+  const nameProblem = agentNameProblem(name.trim()) ?? fieldProblem(create.error, 'name', name.trim())
   const rotate = useMutation({
     mutationFn: (a: SshAgent) => api.rotateSshAgent(a.id).then((r) => ({ agent: a.name, token: r.token })),
     onSuccess: (t) => { setToken(t); setRotating(null) },
@@ -545,12 +557,35 @@ export function AgentsSection() {
           device still needs only <code className="font-mono">tailscale up</code>.
         </p>
 
-        <div className="flex gap-2">
-          <Input value={name} onChange={setName} placeholder="agent name, e.g. pve1" />
-          <Button variant="primary" icon={Plus} disabled={name.trim() === '' || create.isPending} onClick={() => create.mutate()}>
-            Add agent
-          </Button>
-        </div>
+        <form
+          className="space-y-1"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (name.trim() !== '' && !nameProblem) create.mutate()
+          }}
+        >
+          <div className="flex gap-2">
+            <Input
+              aria-label="Agent name"
+              aria-describedby="agent-name-rule"
+              invalid={nameProblem !== null}
+              value={name}
+              onChange={(v) => {
+                setName(v)
+                if (create.error) create.reset()
+              }}
+              placeholder="agent name, e.g. pve1"
+            />
+            <Button type="submit" variant="primary" icon={Plus} disabled={name.trim() === '' || nameProblem !== null || create.isPending}>
+              Add agent
+            </Button>
+          </div>
+          <p id="agent-name-rule" className={cn('text-xs', nameProblem ? 'text-danger' : 'text-muted-foreground')} role={nameProblem ? 'alert' : undefined}>
+            {nameProblem ? `Not a valid agent name: ${nameProblem}. ` : 'Agent name: '}
+            {AGENT_NAME_RULE}
+          </p>
+          {create.error && !fieldProblem(create.error, 'name', name.trim()) && <ErrorNote error={create.error} />}
+        </form>
 
         {token && (
           <div className="space-y-3 rounded-lg border border-accent-500/40 bg-accent-500/5 p-3">
@@ -599,7 +634,7 @@ export function AgentsSection() {
               {a.mode && <Badge tone="neutral">{a.mode}</Badge>}
               {a.version && !a.versionMatch && <Badge tone="danger">agent {a.version} ≠ Headboard</Badge>}
               <span className="text-muted-foreground">
-                {a.lastSeenAt ? `seen ${new Date(a.lastSeenAt).toLocaleString()}` : 'never seen'} · {a.discovered.length} targets ·{' '}
+                {a.lastSeenAt ? `seen ${new Date(a.lastSeenAt).toLocaleString()}` : 'never seen'} · {countOf(a.discovered.length, 'target')} ·{' '}
                 {a.bindings} bound{a.pendingClears > 0 ? ` · ${a.pendingClears} clears pending` : ''}
               </span>
               <span className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">

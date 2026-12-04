@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Laptop } from 'lucide-react'
-import { Button, Drawer, Status } from './ui'
+import { Button, Drawer, Mono, Status } from './ui'
 
 describe('Button', () => {
   it('outlines the danger variant instead of filling it', () => {
@@ -38,5 +38,14 @@ describe('Drawer', () => {
   it('keeps a plain header when no icon is given', () => {
     const html = renderToStaticMarkup(<Drawer open onClose={() => {}} title="web-1">body</Drawer>)
     expect(html).not.toContain('lucide-laptop')
+  })
+})
+
+describe('Mono copy button', () => {
+  // Run 2 item 16: copy-IP buttons were 16px tall at 768px
+  it('is at least 24px in both directions to tap', () => {
+    const html = renderToStaticMarkup(<Mono value="100.64.0.1" />)
+    expect(html).toContain('min-h-6')
+    expect(html).toContain('min-w-6')
   })
 })

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
 import { api, type SshKey } from '../lib/api'
+import { fieldProblem } from '../lib/fieldProblem'
 import { Badge, Button, Confirm, Empty, ErrorNote, Input, Section, IconButton } from './ui'
 import { useToast } from './toastContext'
 import { Loading, SkeletonRows } from './Skeleton'
@@ -27,8 +28,10 @@ export function SshKeysSection({ userId, userName }: { userId: number; userName:
       refresh()
       toast.ok(`Added ${k.label || k.fingerprint} to ${userName}`)
     },
-    onError: toast.error,
+    // shown under the fields, where it stays until the key or label changes
   })
+  const keyProblem = fieldProblem(add.error, 'publicKey', publicKey)
+  const labelProblem = fieldProblem(add.error, 'label', label)
 
   const remove = useMutation({
     mutationFn: (id: number) => api.deleteSshKey(id),
@@ -72,18 +75,37 @@ export function SshKeysSection({ userId, userName }: { userId: number; userName:
         <div className="space-y-2">
           <textarea
             value={publicKey}
-            onChange={(e) => setPublicKey(e.target.value)}
+            onChange={(e) => {
+              setPublicKey(e.target.value)
+              if (add.error) add.reset()
+            }}
+            aria-invalid={keyProblem ? true : undefined}
+            aria-describedby={keyProblem ? 'ssh-key-problem' : undefined}
             placeholder="Paste a public key (ssh-ed25519 AAAA…)"
             aria-label="Paste a public key"
             rows={3}
             className="block w-full rounded-lg border border-border bg-surface-1 px-3 py-2 font-mono text-xs placeholder:text-muted-foreground focus:border-accent-500 focus:outline-none"
           />
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Input value={label} onChange={setLabel} placeholder="Label, e.g. laptop" className="sm:flex-1" />
+            <Input
+              aria-label="SSH key label"
+              aria-describedby={labelProblem ? 'ssh-label-problem' : undefined}
+              invalid={labelProblem !== null}
+              value={label}
+              onChange={(v) => {
+                setLabel(v)
+                if (add.error) add.reset()
+              }}
+              placeholder="Label, e.g. laptop"
+              className="sm:flex-1"
+            />
             <Button variant="primary" icon={Plus} disabled={publicKey.trim() === '' || add.isPending} onClick={() => add.mutate()}>
               Add key
             </Button>
           </div>
+          {keyProblem && <p id="ssh-key-problem" role="alert" className="text-xs text-danger">Public key not accepted: {keyProblem}.</p>}
+          {labelProblem && <p id="ssh-label-problem" role="alert" className="text-xs text-danger">Label not accepted: {labelProblem}.</p>}
+          {add.error && !keyProblem && !labelProblem && <ErrorNote error={add.error} />}
         </div>
       </div>
       <Confirm

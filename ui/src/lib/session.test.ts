@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
 import { ApiError, NetworkError } from './api'
-import { onMutationError, onQueryError } from './session'
+import { markSignedIn, markSignedOut, onMutationError, onQueryError, sessionEnded } from './session'
 
 describe('onQueryError', () => {
   it('leaves me alone when me itself is the unauthorised request, but still purges the rest', () => {
@@ -54,5 +54,36 @@ describe('onMutationError', () => {
     onMutationError(new ApiError(401, 'invalid email or password'))
 
     expect(qc.getQueryData(['me'])).toEqual({ user: { id: 1 } })
+  })
+})
+
+describe('session ended notice', () => {
+  const memory = () => {
+    const m = new Map<string, string>()
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) }
+  }
+
+  it('is not shown on a first visit', () => {
+    expect(sessionEnded(true, memory())).toBe(false)
+  })
+
+  it('is shown when a signed-in browser gets a 401', () => {
+    const s = memory()
+    markSignedIn(s)
+    expect(sessionEnded(true, s)).toBe(true)
+    // another error on the sign-in screen is not an ended session
+    expect(sessionEnded(false, s)).toBe(false)
+  })
+
+  it('is not shown after an explicit sign-out', () => {
+    const s = memory()
+    markSignedIn(s)
+    markSignedOut(s)
+    expect(sessionEnded(true, s)).toBe(false)
+  })
+
+  it('does nothing when storage is unavailable', () => {
+    expect(() => markSignedIn(undefined)).not.toThrow()
+    expect(sessionEnded(true, undefined)).toBe(false)
   })
 })

@@ -104,6 +104,14 @@ export function describeEntry(e: AuditEntry): Described {
       return str(e.after) === 'rejected' ? out(`rejected ${target}`, undefined, 'warn') : out(`approved ${target}`)
     case 'account.password':
       return out('changed their password')
+    case 'account.notify_prefs':
+      return out(
+        after.critical === false && before.critical !== false ? 'turned off their critical notification e-mails' : 'changed their notification e-mail settings',
+        undefined,
+        after.critical === false && before.critical !== false ? 'warn' : undefined,
+      )
+    case 'account.key_reminders':
+      return out(after.optOut === true ? 'turned off their key-expiry e-mails' : 'changed their key-expiry e-mail settings', undefined, after.optOut === true ? 'warn' : undefined)
     case 'account.pin_set':
       return out('set their sudo PIN')
     case 'account.pin_change':
@@ -125,6 +133,10 @@ export function describeEntry(e: AuditEntry): Described {
       return out(`expired API key ${target}`)
     case 'apikey.delete':
       return out(`deleted API key ${target}`)
+    case 'apikey.reminder':
+      return out(`e-mailed an expiry reminder (${str(after.threshold) || 'due'}) for API key ${target}`, undefined, str(after.threshold) === 'expired' ? 'danger' : 'warn')
+    case 'apikey.reminder_test':
+      return out('sent a test API key reminder e-mail')
     case 'preauthkey.expire':
       return out(`expired pre-auth ${target}`)
     case 'preauthkey.revoke_active':
