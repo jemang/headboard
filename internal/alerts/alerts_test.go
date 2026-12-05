@@ -707,3 +707,44 @@ func TestHeadscaleDownNamesARejectedKey(t *testing.T) {
 		}
 	}
 }
+
+func TestPasskeyChangesOnAdminAccountsAndClones(t *testing.T) {
+	r := newRig(t)
+	owner := r.user(t, "owner@example.com", store.RoleOwner, store.AdmissionActive)
+	member := r.user(t, "member@example.com", store.RoleMember, store.AdmissionActive)
+
+	r.src.HandleAudit(t.Context(), store.AuditEntry{Action: "passkey.add", ActorUserID: &owner.ID, ActorLabel: owner.Email,
+		After: mustJSON(map[string]any{"passkey_id": 1, "name": "Laptop"})})
+	if len(r.notes.got) != 1 || r.notes.got[0].Kind != KindPasskeyChanged || r.notes.got[0].Severity != notify.Important ||
+		r.notes.got[0].Title != "owner@example.com added a passkey" || *r.notes.got[0].ActorUserID != owner.ID {
+		t.Fatalf("admin passkey add: %+v", r.notes.got)
+	}
+
+	r.notes.reset()
+	r.src.HandleAudit(t.Context(), store.AuditEntry{Action: "passkey.remove", ActorUserID: &owner.ID, ActorLabel: owner.Email})
+	if len(r.notes.got) != 1 || r.notes.got[0].Title != "owner@example.com removed a passkey" {
+		t.Errorf("admin passkey remove: %+v", r.notes.got)
+	}
+
+	// a member's own passkeys are theirs: audit only
+	r.notes.reset()
+	r.src.HandleAudit(t.Context(), store.AuditEntry{Action: "passkey.add", ActorUserID: &member.ID, ActorLabel: member.Email})
+	r.src.HandleAudit(t.Context(), store.AuditEntry{Action: "passkey.rename", ActorUserID: &member.ID, ActorLabel: member.Email})
+	if len(r.notes.got) != 0 {
+		t.Errorf("member passkey noise: %+v", r.notes.got)
+	}
+
+	r.src.HandleAudit(t.Context(), store.AuditEntry{Action: "passkey.remove_all", ActorUserID: &owner.ID, ActorLabel: owner.Email,
+		TargetID: "2", TargetLabel: member.Email, After: mustJSON(map[string]int{"removed": 2})})
+	if len(r.notes.got) != 1 || r.notes.got[0].Title != "owner@example.com removed every passkey of member@example.com" || r.notes.got[0].Link != "/people" {
+		t.Errorf("remove all: %+v", r.notes.got)
+	}
+
+	r.notes.reset()
+	r.src.HandleAudit(t.Context(), store.AuditEntry{Action: "auth.login_failed", ActorUserID: &member.ID, ActorLabel: member.Email, IP: "203.0.113.7",
+		After: mustJSON(map[string]string{"method": "passkey", "reason": "possible cloned key"})})
+	if len(r.notes.got) != 1 || r.notes.got[0].Kind != KindPasskeyClone || r.notes.got[0].Severity != notify.Critical ||
+		!strings.Contains(r.notes.got[0].Title, "member@example.com") {
+		t.Errorf("clone: %+v", r.notes.got)
+	}
+}

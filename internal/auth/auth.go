@@ -97,6 +97,9 @@ type Auth struct {
 	provider *oidc.Provider
 	verifier *oidc.IDTokenVerifier
 	oauth    oauth2.Config
+
+	// Set by EnablePasskeys. Nil when passkeys are off.
+	passkeys *passkeys
 }
 
 // ErrDisabled is returned when a request needs OIDC but it is not configured.
@@ -122,7 +125,7 @@ func New(cfg Config, st *store.Store) *Auth {
 		cfg:      cfg,
 		store:    st,
 		sessions: sessions,
-		logins:   newLimiter(5, time.Minute),
+		logins:   newLimiter(5, 15*time.Minute),
 	}
 }
 

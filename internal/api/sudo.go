@@ -250,6 +250,8 @@ func init() {
 				"wrong PIN; "+moreTries(pinMaxFailures-n)+" before sudo locks for 15 minutes")
 		}
 
+		registerPasskeys(api, deps, check)
+
 		// grant opens sudo and says until when.
 		grant := func(ctx context.Context, p auth.Principal) (*sudoOutput, error) {
 			until := time.Now().Add(sudoWindow)

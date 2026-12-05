@@ -2,6 +2,8 @@ package auth
 
 import (
 	"database/sql"
+	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -252,5 +254,36 @@ func TestReauthAccepted(t *testing.T) {
 	}
 	if !reauthAccepted(0, now, true) {
 		t.Error("trusting a missing auth_time did not accept it")
+	}
+}
+
+func TestFiveWrongPasswordsLockSignInFor15Minutes(t *testing.T) {
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "h.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+
+	hash, err := HashPassword("correct horse battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateLocalOwner(t.Context(), "ops@example.com", hash); err != nil {
+		t.Fatal(err)
+	}
+
+	a := New(Config{}, st)
+	for range 5 {
+		if _, err := a.LoginWithPassword(t.Context(), "203.0.113.5", "ops@example.com", "wrong"); !errors.Is(err, ErrBadCredentials) {
+			t.Fatalf("want ErrBadCredentials, got %v", err)
+		}
+	}
+
+	_, err = a.LoginWithPassword(t.Context(), "203.0.113.5", "ops@example.com", "correct horse battery")
+	if !errors.Is(err, ErrTooManyAttempts) {
+		t.Fatalf("the correct password must not get in while locked, got %v", err)
+	}
+	if wait, blocked := a.logins.blocked("203.0.113.5|ops@example.com"); !blocked || wait < 14*time.Minute {
+		t.Errorf("lock = %s blocked=%v, want about 15 minutes", wait, blocked)
 	}
 }

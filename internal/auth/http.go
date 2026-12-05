@@ -135,6 +135,8 @@ func (a *Auth) Routes(mux *http.ServeMux, users UserLister, log *slog.Logger) {
 		http.Redirect(w, r, a.appPath(returnTo), http.StatusSeeOther)
 	})
 
+	a.passkeyRoutes(mux, log)
+
 	mux.HandleFunc("POST /auth/logout", func(w http.ResponseWriter, r *http.Request) {
 		if u, ok := a.CurrentUser(r.Context()); ok {
 			a.record(r, &u.ID, u.Email, "auth.logout", nil, log)

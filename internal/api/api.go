@@ -84,6 +84,10 @@ type Deps struct {
 	// that never reach a sudo grant.
 	Sessions SudoSessions
 
+	// Passkeys registers passkeys on the caller's session. Nil, or one that
+	// reports them off, hides every passkey endpoint behind a 404.
+	Passkeys PasskeyService
+
 	// KeyReminder sends the test e-mail and counts e-mail recipients for the
 	// Keys page. Nil when SMTP is not configured.
 	KeyReminder KeyReminderSender

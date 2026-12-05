@@ -57,6 +57,8 @@ const (
 	KindServerOffline    = "node.offline"
 	KindPreAuthExpiring  = "preauthkey.expiring"
 	KindDatabaseSize     = "database.size"
+	KindPasskeyChanged   = "auth.passkey_changed"
+	KindPasskeyClone     = "auth.passkey_clone"
 	untilResolved        = 0
 	mergeQuickRepeats    = 10 * time.Minute
 	repeatAlarmRemailing = time.Hour
@@ -83,6 +85,8 @@ func init() {
 		KindServerOffline:   {Window: untilResolved, HourlyCap: 20},
 		KindPreAuthExpiring: {Window: untilResolved, HourlyCap: 20},
 		KindDatabaseSize:    {Window: untilResolved, HourlyCap: 2},
+		KindPasskeyChanged:  {Window: mergeQuickRepeats, HourlyCap: 20},
+		KindPasskeyClone:    {Window: time.Hour, Remail: repeatAlarmRemailing, HourlyCap: 10},
 	} {
 		notify.SetRule(kind, r)
 	}

@@ -19,7 +19,7 @@ var auditCategories = map[string][]string{
 	"people":  {"account.", "user."},
 	"keys":    {"apikey.", "preauthkey."},
 	"ssh":     {"ssh_"},
-	"signin":  {"auth.", "sudo."},
+	"signin":  {"auth.", "sudo.", "passkey."},
 }
 
 type auditInput struct {

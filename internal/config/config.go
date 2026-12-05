@@ -96,6 +96,25 @@ type Config struct {
 	// KeyReminder configures the SMTP relay for notification e-mail (off
 	// unless HEADBOARD_SMTP_HOST is set) and the API key expiry check.
 	KeyReminder KeyReminder
+
+	// Passkeys is passkey (WebAuthn) sign-in, derived from PublicURL.
+	Passkeys Passkeys
+}
+
+// Passkeys is passkey sign-in. Nothing here is configured on its own: the
+// relying party is the host browsers reach Headboard at, so it comes from
+// HEADBOARD_PUBLIC_URL, and HEADBOARD_PASSKEYS only turns it on or off.
+type Passkeys struct {
+	Enabled bool
+	// RPID is the WebAuthn relying party ID: the host of PublicURL, without
+	// the port or a base path.
+	RPID string
+	// Origin is scheme://host[:port] of PublicURL, what the browser reports.
+	Origin string
+	// Problem is why passkeys are off when they were asked for, or when the
+	// public URL cannot carry them. Like a bad mail setting, it never stops
+	// Headboard: password and identity-provider sign-in keep working.
+	Problem string
 }
 
 // KeyReminder is the SMTP relay for notification e-mail and the schedule of
@@ -113,10 +132,13 @@ type KeyReminder struct {
 	AllKeys bool
 	// Interval is how often the keys are checked.
 	Interval time.Duration
+	// Problem is why the SMTP settings were rejected. A bad mail setting
+	// switches e-mail off instead of stopping Headboard.
+	Problem string
 }
 
-// Enabled reports whether notification e-mail is configured.
-func (k KeyReminder) Enabled() bool { return k.SMTPHost != "" }
+// Enabled reports whether notification e-mail is configured and usable.
+func (k KeyReminder) Enabled() bool { return k.SMTPHost != "" && k.Problem == "" }
 
 // OIDCConfigured reports whether login is available. Headboard starts without
 // it so an operator can reach the console and read the configuration error,
@@ -203,9 +225,68 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	if reminder.SMTPHost != "" && reminder.Problem == "" {
+		if problems := reminder.smtpProblems(c.Dev); len(problems) > 0 {
+			reminder.Problem = errors.Join(problems...).Error()
+		}
+	}
 	c.KeyReminder = reminder
+	c.Passkeys = loadPasskeys(c.PublicURL, os.Getenv("HEADBOARD_PASSKEYS"))
 
 	return c, c.validate()
+}
+
+// loadPasskeys decides whether passkey sign-in is on.
+//
+// Unset means on when the public URL can carry passkeys: https, or plain http
+// on localhost, which browsers treat as secure. WebAuthn refuses an IP address
+// as the relying party ID, so http://127.0.0.1 and a LAN address get passkeys
+// off with a reason, never a failed start.
+func loadPasskeys(publicURL, mode string) Passkeys {
+	explicit := false
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "":
+	case "on", "true", "1", "yes":
+		explicit = true
+	case "off", "false", "0", "no":
+		return Passkeys{}
+	default:
+		return Passkeys{Problem: fmt.Sprintf("HEADBOARD_PASSKEYS: want on or off, got %q", mode)}
+	}
+
+	u, err := url.Parse(publicURL)
+	if err != nil || u.Hostname() == "" {
+		return Passkeys{Problem: "HEADBOARD_PUBLIC_URL is not an absolute URL"}
+	}
+
+	host := u.Hostname()
+	local := host == "localhost" || strings.HasSuffix(host, ".localhost")
+
+	var problem string
+	switch {
+	case isIP(host):
+		problem = fmt.Sprintf("HEADBOARD_PUBLIC_URL uses the IP address %s; passkeys need a host name (in development browse http://localhost:<port> and set it as the public URL)", host)
+	case u.Scheme == "https":
+	case u.Scheme == "http" && local:
+	default:
+		problem = "passkeys need HEADBOARD_PUBLIC_URL to use https (or http://localhost in development)"
+	}
+
+	if problem != "" {
+		if !explicit {
+			problem += "; set HEADBOARD_PASSKEYS=off to silence this"
+		}
+
+		return Passkeys{Problem: problem}
+	}
+
+	return Passkeys{Enabled: true, RPID: host, Origin: u.Scheme + "://" + u.Host}
+}
+
+func isIP(host string) bool {
+	_, err := netip.ParseAddr(strings.Trim(host, "[]"))
+
+	return err == nil
 }
 
 func loadKeyReminder() (KeyReminder, error) {
@@ -224,7 +305,7 @@ func loadKeyReminder() (KeyReminder, error) {
 	}
 	port, err := strconv.Atoi(env("HEADBOARD_SMTP_PORT", defaultPort))
 	if err != nil {
-		return KeyReminder{}, fmt.Errorf("HEADBOARD_SMTP_PORT: %w", err)
+		k.Problem = fmt.Sprintf("HEADBOARD_SMTP_PORT: %v", err)
 	}
 	k.SMTPPort = port
 
@@ -296,9 +377,13 @@ func (k KeyReminder) validate(dev bool) []error {
 		errs = append(errs, fmt.Errorf("HEADBOARD_KEY_REMINDER_INTERVAL: %s is too short, minimum 1m", k.Interval))
 	}
 
-	if !k.Enabled() {
-		return errs
-	}
+	return errs
+}
+
+// smtpProblems lists what is wrong with the SMTP settings. They are not
+// fatal: Load records them in Problem and e-mail stays off.
+func (k KeyReminder) smtpProblems(dev bool) []error {
+	var errs []error
 
 	if k.SMTPPort < 1 || k.SMTPPort > 65535 {
 		errs = append(errs, fmt.Errorf("HEADBOARD_SMTP_PORT: %d is not a port", k.SMTPPort))
@@ -315,7 +400,11 @@ func (k KeyReminder) validate(dev bool) []error {
 	}
 
 	if _, err := mail.ParseAddress(k.SMTPFrom); err != nil {
-		errs = append(errs, errors.New("HEADBOARD_SMTP_FROM is required when HEADBOARD_SMTP_HOST is set (e.g. Headboard <headboard@example.com>)"))
+		if k.SMTPFrom == "" {
+			errs = append(errs, errors.New("HEADBOARD_SMTP_FROM is required when HEADBOARD_SMTP_HOST is set (e.g. Headboard <headboard@example.com>)"))
+		} else {
+			errs = append(errs, fmt.Errorf("HEADBOARD_SMTP_FROM %q is not a valid address: use Name <user@example.com> or user@example.com, without quotes, a comma or a trailing comment", k.SMTPFrom))
+		}
 	}
 
 	if k.SMTPPassword != "" && k.SMTPUsername == "" {

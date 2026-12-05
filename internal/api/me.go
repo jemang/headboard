@@ -57,6 +57,9 @@ type AuthStatusBody struct {
 	OIDCEnabled bool   `json:"oidcEnabled"`
 	Issuer      string `json:"issuer,omitempty"`
 	LoginURL    string `json:"loginUrl,omitempty"`
+
+	// PasskeysEnabled shows the passkey button and the Passkeys section.
+	PasskeysEnabled bool `json:"passkeysEnabled"`
 }
 
 type authStatusOutput struct {
@@ -90,7 +93,7 @@ func init() {
 			Summary:     "Whether login is configured and whether this browser is signed in",
 			Tags:        []string{"auth"},
 		}, func(ctx context.Context, _ *struct{}) (*authStatusOutput, error) {
-			body := AuthStatusBody{LocalEnabled: true, OIDCEnabled: deps.OIDCEnabled}
+			body := AuthStatusBody{LocalEnabled: true, OIDCEnabled: deps.OIDCEnabled, PasskeysEnabled: passkeysOn(deps)}
 
 			if body.OIDCEnabled {
 				body.Issuer = deps.OIDCIssuer

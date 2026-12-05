@@ -30,6 +30,29 @@ func (s *Sources) HandleAudit(ctx context.Context, e store.AuditEntry) {
 	switch e.Action {
 	case "auth.login_failed":
 		s.failedLogin(ctx, e)
+		if reasonOf(e.After) == "possible cloned key" {
+			s.notify(ctx, notify.Event{
+				Kind: KindPasskeyClone, Severity: notify.Critical,
+				Title:       "Possible cloned passkey for " + actor,
+				Body:        "A passkey sign-in was refused because its signature counter went backwards, which happens when a key has been copied. Remove this account's passkeys on the People page and end its sessions.",
+				Link:        "/activity",
+				DedupeKey:   KindPasskeyClone + ":" + strings.ToLower(actor),
+				ActorUserID: e.ActorUserID,
+			})
+		}
+
+	case "passkey.add", "passkey.remove":
+		s.passkeyChanged(ctx, e, actor)
+
+	case "passkey.remove_all":
+		s.notify(ctx, notify.Event{
+			Kind: KindPasskeyChanged, Severity: notify.Important,
+			Title:       fmt.Sprintf("%s removed every passkey of %s", actor, target),
+			Body:        "They were signed out everywhere. Their password or identity provider still works.",
+			Link:        "/people",
+			DedupeKey:   KindPasskeyChanged + ":" + e.Action + ":" + e.TargetID,
+			ActorUserID: e.ActorUserID,
+		})
 
 	case "sudo.locked":
 		s.notify(ctx, notify.Event{
@@ -132,6 +155,42 @@ func (s *Sources) HandleAudit(ctx context.Context, e store.AuditEntry) {
 			ActorUserID: e.ActorUserID,
 		})
 	}
+}
+
+// passkeyChanged raises a passkey added to or removed from an owner or admin
+// account: a passkey is a way in without the password. Members' own changes
+// stay in the audit log only.
+func (s *Sources) passkeyChanged(ctx context.Context, e store.AuditEntry, actor string) {
+	if e.ActorUserID == nil {
+		return
+	}
+	u, err := s.Store.UserByID(ctx, *e.ActorUserID)
+	if err != nil || !isAdmin(string(u.Role)) {
+		return
+	}
+
+	what := "added a passkey"
+	if e.Action == "passkey.remove" {
+		what = "removed a passkey"
+	}
+	s.notify(ctx, notify.Event{
+		Kind: KindPasskeyChanged, Severity: notify.Important,
+		Title:       actor + " " + what,
+		Body:        "A passkey signs in without the password. If it was not them, remove their passkeys on the People page and end their sessions.",
+		Link:        "/activity",
+		DedupeKey:   KindPasskeyChanged + ":" + e.Action + ":" + strconv.FormatInt(u.ID, 10),
+		ActorUserID: e.ActorUserID,
+	})
+}
+
+// reasonOf is the reason a failed sign-in recorded.
+func reasonOf(raw json.RawMessage) string {
+	var d struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.Unmarshal(raw, &d)
+
+	return d.Reason
 }
 
 func verb(action string) string {

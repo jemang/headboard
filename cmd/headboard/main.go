@@ -213,6 +213,19 @@ func run() error {
 			"OIDC_CLIENT_SECRET to add an identity provider")
 	}
 
+	// Passkeys follow the public URL. A URL that cannot carry them (an IP
+	// address, plain http off localhost) turns them off with a warning, like a
+	// bad mail setting: sign-in by password or identity provider still works.
+	if pk := cfg.Passkeys; pk.Enabled {
+		if err := authn.EnablePasskeys(auth.PasskeyConfig{RPID: pk.RPID, Origin: pk.Origin}); err != nil {
+			log.Warn("passkeys are off", "problem", err)
+		} else {
+			log.Info("passkey sign-in enabled", "rpID", pk.RPID, "origin", pk.Origin)
+		}
+	} else if pk.Problem != "" {
+		log.Warn("passkeys are off", "problem", pk.Problem)
+	}
+
 	router.Use(authn.Sessions().LoadAndSave)
 	router.Use(authn.Middleware)
 
@@ -237,6 +250,8 @@ func run() error {
 			From: rc.SMTPFrom, TLS: rc.SMTPTLS,
 		}
 		log.Info("notification e-mail enabled", "smtp", rc.SMTPHost, "port", rc.SMTPPort, "tls", rc.SMTPTLS)
+	} else if rc.Problem != "" {
+		log.Warn("notification e-mail is off: the SMTP settings are not usable; notifications stay in-app", "problem", rc.Problem)
 	} else {
 		log.Info("notification e-mail off; set HEADBOARD_SMTP_HOST and HEADBOARD_SMTP_FROM to mail admins")
 	}
@@ -295,6 +310,7 @@ func run() error {
 		BasePath:              cfg.BasePath(),
 		AgentDir:              cfg.AgentDir,
 		Sessions:              authn,
+		Passkeys:              authn,
 		KeyReminder:           reminder,
 		Notify:                notes,
 		Log:                   log,
