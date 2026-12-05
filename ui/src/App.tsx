@@ -39,6 +39,8 @@ import { useUnread } from './lib/useUnread'
 import { PinSetupScreen, SudoChip, SudoPromptHost } from './components/Sudo'
 import { SshRoute } from './routes/SshAccess'
 import { BrandMark } from './components/BrandMark'
+import { PasskeySignInButton } from './components/PasskeySignIn'
+import { PASSKEY_FAILED, browserEnv, isCancelled, passkeyLogin, passkeySupported, showsPasskey } from './lib/passkey'
 
 export function App() {
   const [applyUpdate, setApplyUpdate] = useState<(() => void) | null>(null)
@@ -291,6 +293,39 @@ function Login({ error }: { error: unknown }) {
     onSuccess: () => qc.resetQueries(),
   })
 
+  // Passkeys: the button, and the autofill suggestion on the email field. The
+  // autofill request waits from the moment the screen opens; the button and
+  // the password form abort it first (lib/passkey.ts passkeyLogin).
+  const passkeysShown = showsPasskey(status.data, passkeySupported())
+  const [passkeys] = useState(() => passkeyLogin(browserEnv()))
+  const [passkeyProblem, setPasskeyProblem] = useState<string | null>(null)
+  const passkeyFailed = (err: unknown) => {
+    // A closed prompt or an abort is the person's choice, not an error.
+    if (!isCancelled(err)) setPasskeyProblem(err instanceof Error && err.message ? err.message : PASSKEY_FAILED)
+  }
+  useEffect(() => {
+    if (!passkeysShown) return
+    passkeys
+      .startConditional()
+      .then((signedIn) => {
+        if (signedIn) void qc.resetQueries()
+      })
+      .catch((err: unknown) => {
+        if (!isCancelled(err)) setPasskeyProblem(err instanceof Error && err.message ? err.message : PASSKEY_FAILED)
+      })
+
+    return () => passkeys.abort()
+  }, [passkeysShown, passkeys, qc])
+  const passkey = useMutation({
+    mutationFn: () => {
+      setPasskeyProblem(null)
+
+      return passkeys.signIn()
+    },
+    onSuccess: () => qc.resetQueries(),
+    onError: passkeyFailed,
+  })
+
   const unauthenticated = error instanceof ApiError && error.status === 401
   // Read once: the notice stays while the person types, not only until a re-render.
   const [ended] = useState(() => sessionEnded(unauthenticated))
@@ -326,11 +361,18 @@ function Login({ error }: { error: unknown }) {
         )}
         {!unauthenticated && <ErrorNote error={error} />}
         {signIn.error && <ErrorNote error={signIn.error} />}
+        {passkeyProblem && (
+          <p role="alert" className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">
+            {passkeyProblem}
+          </p>
+        )}
 
         <form
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault()
+            passkeys.abort()
+            setPasskeyProblem(null)
             signIn.mutate()
           }}
         >
@@ -338,7 +380,7 @@ function Login({ error }: { error: unknown }) {
             <span className="text-xs font-medium text-muted-foreground">Email</span>
             <input
               type="email"
-              autoComplete="username"
+              autoComplete={passkeysShown ? 'username webauthn' : 'username'}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="h-10 w-full rounded-lg border border-border bg-surface-0 px-3 text-sm"
@@ -365,13 +407,18 @@ function Login({ error }: { error: unknown }) {
           </button>
         </form>
 
+        {(passkeysShown || status.data?.oidcEnabled) && (
+          <div className="flex items-center gap-3 text-xs text-muted-foreground">
+            <span className="h-px flex-1 bg-border" />
+            or
+            <span className="h-px flex-1 bg-border" />
+          </div>
+        )}
+
+        <PasskeySignInButton shown={passkeysShown} busy={passkey.isPending} onClick={() => passkey.mutate()} />
+
         {status.data?.oidcEnabled && (
           <>
-            <div className="flex items-center gap-3 text-xs text-muted-foreground">
-              <span className="h-px flex-1 bg-border" />
-              or
-              <span className="h-px flex-1 bg-border" />
-            </div>
 
             <a
               href={status.data.loginUrl ?? withBase('/auth/oidc')}

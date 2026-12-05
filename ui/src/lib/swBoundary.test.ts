@@ -23,6 +23,18 @@ describe('swBypass', () => {
     expect(swBypass('https://hb.example.com/auth/logout', 'POST', root)).toBe(true)
   })
 
+  // Passkey sign-in and registration carry one-time challenges: a cached or
+  // replayed answer could only fail, so the worker must never see them, even
+  // as a GET from a future change.
+  it('never touches the passkey endpoints', () => {
+    for (const path of ['auth/passkey/login/begin', 'auth/passkey/login/finish', 'api/me/passkeys', 'api/me/passkeys/register/begin', 'api/me/passkeys/register/finish', 'api/me/passkeys/3', 'api/accounts/7/passkeys']) {
+      for (const method of ['GET', 'POST']) {
+        expect(swBypass(`https://hb.example.com/${path}`, method, root)).toBe(true)
+        expect(swBypass(`https://hb.example.com/manage/${path}`, method, manage)).toBe(true)
+      }
+    }
+  })
+
   it('handles app pages and assets', () => {
     expect(swBypass('https://hb.example.com/manage/devices?device=3', 'GET', manage)).toBe(false)
     expect(swBypass('https://hb.example.com/manage/assets/index-abc.js', 'GET', manage)).toBe(false)

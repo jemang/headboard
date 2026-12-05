@@ -1,16 +1,18 @@
 import { useState, type ReactNode } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { api, type Me } from '../lib/api'
 import { Badge, Button, ErrorNote, Section, Status } from '../components/ui'
 import { Tabs } from '../components/Tabs'
 import { useToast } from '../components/toastContext'
-import { KeyRound, LockKeyhole } from 'lucide-react'
+import { Download, KeyRound, LockKeyhole, X } from 'lucide-react'
 import { PinField } from '../components/Sudo'
 import { pinSetupStatus } from '../lib/sudo'
 import { useRouter } from '../lib/routerContext'
 import { accountTabs, initials, pickAccountTab, signInMethod, type AccountTab } from '../lib/accountTabs'
 import { mailTarget } from '../lib/notifyPrefs'
 import { NotifySection } from './NotifySection'
+import { PasskeysSection } from '../components/PasskeysSection'
+import { useInstall } from '../lib/install'
 
 /**
  * Your own account: who you are, how you sign in, and your notification
@@ -40,6 +42,7 @@ export function Account({ me }: { me: Me }) {
 
         <Panel id="profile" tab={tab}>
           <ProfileTab me={me} />
+          <InstallSection />
         </Panel>
         <Panel id="security" tab={tab}>
           <SecurityTab me={me} />
@@ -96,6 +99,35 @@ function formatWhen(iso?: string): string | null {
   return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
+/**
+ * "Install app", only where the browser offers it, and on iOS Safari (which
+ * has no install prompt) a hint that can be dismissed for good.
+ */
+function InstallSection() {
+  const install = useInstall()
+  if (!install.canInstall && !install.iosHint) return null
+
+  return (
+    <Section title="App" id="install">
+      {install.canInstall ? (
+        <div className="max-w-2xl space-y-2">
+          <p className="text-sm text-muted-foreground">Install Headboard to open it from your dock or home screen, in its own window.</p>
+          <Button variant="primary" icon={Download} onClick={() => void install.promptInstall()}>
+            Install app
+          </Button>
+        </div>
+      ) : (
+        <div role="note" className="flex max-w-2xl items-start gap-3 rounded-xl border border-border bg-surface-1 px-3 py-2.5 text-sm">
+          <p className="flex-1">To install Headboard, tap Share, then Add to Home Screen.</p>
+          <button type="button" aria-label="Dismiss the install hint" onClick={install.dismissIosHint} className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-surface-2">
+            <X aria-hidden className="size-4" />
+          </button>
+        </div>
+      )}
+    </Section>
+  )
+}
+
 function ProfileTab({ me }: { me: Me }) {
   const admin = me.capabilities.includes('manage:keys')
   const target = admin
@@ -148,6 +180,7 @@ function Row({ term, children }: { term: string; children: ReactNode }) {
 
 function SecurityTab({ me }: { me: Me }) {
   const toast = useToast()
+  const status = useQuery({ queryKey: ['auth-status'], queryFn: api.authStatus })
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -221,6 +254,8 @@ function SecurityTab({ me }: { me: Me }) {
           </p>
         )}
       </Section>
+
+      <PasskeysSection me={me} enabled={status.data?.passkeysEnabled ?? false} />
 
       {me.pinSet && <PinSection />}
     </>

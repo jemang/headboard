@@ -6,7 +6,9 @@ import { Badge, Button, Confirm, Drawer, Empty, ErrorNote, Input, Mono, Section,
 import { Cell, Row, SpanRow, Table } from '../components/Table'
 import { Loading, SkeletonRows } from '../components/Skeleton'
 import { useToast } from '../components/toastContext'
-import { Check, KeyRound, Pencil, ShieldCheck, Trash2, UserPlus, UserRound, Users, X } from 'lucide-react'
+import { Check, Fingerprint, KeyRound, Pencil, ShieldCheck, Trash2, UserPlus, UserRound, Users, X } from 'lucide-react'
+import { canRemovePasskeys } from '../lib/passkey'
+import { countOf } from '../lib/plural'
 import { SshKeysSection } from '../components/SshKeysSection'
 import { duplicateAccountEmails } from '../lib/duplicateAccountEmails'
 import { apiKeyLifetime as keyLifetime, expiryFromDays, lifetimeTone } from '../lib/apiKeyControls'
@@ -98,6 +100,23 @@ export function People({ me }: { me: Me }) {
     mutationFn: ({ id, state }: { id: number; state: 'active' | 'rejected' }) => api.setAccountAdmission(id, state),
     onSuccess: (account) => { invalidate(); toast.ok(`${account.email} is ${account.admission}`) },
     onError: toast.error,
+  })
+
+  // A lost device, or a person their identity provider disabled: a passkey
+  // would still let them in, so an admin can take every one away.
+  const authStatus = useQuery({ queryKey: ['auth-status'], queryFn: api.authStatus })
+  const passkeysEnabled = authStatus.data?.passkeysEnabled ?? false
+  const [unpasskey, setUnpasskey] = useState<Account | null>(null)
+  const removePasskeys = useMutation({
+    mutationFn: (id: number) => api.removeAccountPasskeys(id),
+    onSuccess: (r) => {
+      toast.ok(`Removed ${countOf(r.removed, 'passkey')} from ${unpasskey?.email ?? 'the account'}; they were signed out everywhere`)
+      setUnpasskey(null)
+    },
+    onError: (err) => {
+      setUnpasskey(null)
+      toast.error(err)
+    },
   })
 
   if (users.error && !users.data) return <ErrorNote error={users.error} />
@@ -280,7 +299,18 @@ export function People({ me }: { me: Me }) {
         onRole={(id, r) => role.mutate({ id, r })}
         onLink={(id, hsID) => link.mutate({ id, hsID })}
         onDecide={decide}
+        onRemovePasskeys={(a) => (canRemovePasskeys(a, me, passkeysEnabled) ? () => setUnpasskey(a) : undefined)}
         onClose={() => navigate('/people', { replace: true })}
+      />
+
+      <Confirm
+        open={unpasskey !== null}
+        title={`Remove every passkey of ${unpasskey?.email ?? 'this account'}?`}
+        body="They are signed out everywhere and can sign in again with their password or identity provider. Use this for a lost device, or when their identity provider has disabled them."
+        confirmLabel="Remove passkeys"
+        onConfirm={() => unpasskey && removePasskeys.mutate(unpasskey.id)}
+        onCancel={() => setUnpasskey(null)}
+        busy={removePasskeys.isPending}
       />
 
       <UserDrawer
@@ -364,6 +394,7 @@ function AccountDrawer({
   onRole,
   onLink,
   onDecide,
+  onRemovePasskeys,
   onClose,
 }: {
   id: number | null
@@ -375,10 +406,13 @@ function AccountDrawer({
   onRole: (id: number, r: Role) => void
   onLink: (id: number, hsID: number | null) => void
   onDecide: (id: number, state: 'active' | 'rejected') => void
+  /** The remove action for an account, undefined where it is not offered. */
+  onRemovePasskeys: (a: Account) => (() => void) | undefined
   onClose: () => void
 }) {
   const a = id === null ? undefined : accounts.find((x) => x.id === id)
   const gone = id !== null && loaded && !a
+  const removePasskeys = a ? onRemovePasskeys(a) : undefined
 
   return (
     <Drawer
@@ -408,6 +442,12 @@ function AccountDrawer({
           <Field label="Linked Headscale user">
             <LinkSelect account={a} users={users} onChange={(hsID) => onLink(a.id, hsID)} />
           </Field>
+          {removePasskeys && (
+            <Field label="Passkeys">
+              <Button variant="danger" icon={Fingerprint} onClick={removePasskeys}>Remove passkeys</Button>
+              <p className="mt-1 text-xs text-muted-foreground">Signs them out everywhere. Their password or identity provider still works.</p>
+            </Field>
+          )}
         </dl>
       )}
     </Drawer>

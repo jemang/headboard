@@ -121,3 +121,33 @@ describe('describeEntry for sudo and PIN events', () => {
     expect(d.text).toBe('reset the sudo PIN of ops@example.com')
   })
 })
+
+describe('describeEntry for passkeys', () => {
+  it('says a sign-in used a passkey, and which one', () => {
+    const d = describeEntry(e({ action: 'auth.login', targetType: 'account', after: { method: 'passkey', passkey_id: '3', passkey: 'YubiKey 5C' } }))
+    expect(d.text).toBe('signed in')
+    expect(d.detail).toBe('with the passkey YubiKey 5C')
+    expect(d.category).toBe('signin')
+  })
+
+  it('reads adding, renaming and removing a passkey as sign-in events', () => {
+    const add = describeEntry(e({ action: 'passkey.add', targetType: 'account', targetLabel: 'ops@example.com', after: { passkey_id: 3, name: 'Laptop' } }))
+    expect(add.text).toBe('added a passkey')
+    expect(add.detail).toBe('Laptop')
+    expect(add.category).toBe('signin')
+
+    const rename = describeEntry(e({ action: 'passkey.rename', targetType: 'account', before: { name: 'Laptop' }, after: { name: 'Work laptop' } }))
+    expect(rename.detail).toBe('Laptop → Work laptop')
+
+    const remove = describeEntry(e({ action: 'passkey.remove', targetType: 'account', before: { passkey_id: 3, name: 'Work laptop' } }))
+    expect(remove.text).toBe('removed a passkey')
+    expect(remove.tone).toBe('warn')
+  })
+
+  it('names whose passkeys an admin removed, and how many', () => {
+    const d = describeEntry(e({ action: 'passkey.remove_all', targetType: 'account', targetLabel: 'a@example.com', after: { removed: 2 } }))
+    expect(d.text).toBe('removed every passkey of a@example.com')
+    expect(d.detail).toBe('2 passkeys')
+    expect(d.tone).toBe('warn')
+  })
+})

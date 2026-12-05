@@ -32,7 +32,7 @@ function categoryOf(action: string): Described['category'] {
   if (action.startsWith('policy.')) return 'policy'
   if (action.startsWith('apikey.') || action.startsWith('preauthkey.')) return 'keys'
   if (action.startsWith('ssh_')) return 'ssh'
-  if (action.startsWith('auth.') || action.startsWith('sudo.')) return 'signin'
+  if (action.startsWith('auth.') || action.startsWith('sudo.') || action.startsWith('passkey.')) return 'signin'
 
   return 'people'
 }
@@ -59,11 +59,23 @@ export function describeEntry(e: AuditEntry): Described {
 
   switch (e.action) {
     case 'auth.login':
+      if (str(after.method) === 'passkey') return out('signed in', str(after.passkey) ? `with the passkey ${str(after.passkey)}` : 'with a passkey')
       return out('signed in', str(after.method) === 'oidc' ? 'with the identity provider' : 'with a password')
     case 'auth.login_failed':
       return out('failed to sign in', str(after.reason), 'warn')
     case 'auth.logout':
       return out('signed out')
+    case 'passkey.add':
+      return out('added a passkey', str(after.name))
+    case 'passkey.rename':
+      return out('renamed a passkey', arrow(str(before.name), str(after.name)))
+    case 'passkey.remove':
+      return out('removed a passkey', str(before.name), 'warn')
+    case 'passkey.remove_all': {
+      const n = Number(after.removed) || 0
+
+      return out(`removed every passkey of ${target}`, `${n} ${n === 1 ? 'passkey' : 'passkeys'}`, 'warn')
+    }
     case 'sudo.grant':
       return out('turned on sudo')
     case 'sudo.fail': {

@@ -264,6 +264,18 @@ export interface AuthStatus {
   oidcEnabled: boolean
   issuer?: string
   loginUrl?: string
+  /** Passkey sign-in is on: the public URL is https or localhost. */
+  passkeysEnabled?: boolean
+}
+
+/** One of your passkeys. The key itself never leaves the server. */
+export interface Passkey {
+  id: number
+  name: string
+  createdAt: string
+  lastUsedAt?: string
+  /** Kept by a password manager or platform keychain, usable on your other devices. */
+  synced: boolean
 }
 
 export interface Device {
@@ -556,6 +568,15 @@ export const api = {
   endSudo: () => send<void>('DELETE', '/api/me/sudo'),
   changePassword: (current: string, next: string) =>
     send<Me>('POST', '/api/me/password', { current, new: next }),
+  passkeys: () => request<{ passkeys: Passkey[] }>('/api/me/passkeys'),
+  beginPasskeyRegistration: (password?: string) =>
+    send<{ publicKey: Record<string, unknown> }>('POST', '/api/me/passkeys/register/begin', password ? { password } : {}),
+  finishPasskeyRegistration: (credential: unknown, name?: string) =>
+    send<Passkey>('POST', '/api/me/passkeys/register/finish', name ? { credential, name } : { credential }),
+  renamePasskey: (id: number, name: string) => send<Passkey>('PATCH', `/api/me/passkeys/${id}`, { name }),
+  deletePasskey: (id: number, password?: string) =>
+    send<void>('DELETE', `/api/me/passkeys/${id}`, password ? { password } : undefined),
+  removeAccountPasskeys: (id: number) => send<{ removed: number }>('DELETE', `/api/accounts/${id}/passkeys`),
 
   devices: () => request<{ devices: Device[]; revision: number }>('/api/devices'),
   device: (id: number) => request<Device>(`/api/devices/${id}`),

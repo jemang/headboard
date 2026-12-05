@@ -6,6 +6,7 @@ import { api, type Me } from '../lib/api'
 import { useRouter } from '../lib/routerContext'
 import type { Theme } from '../lib/theme'
 import { paletteDestinations } from '../lib/paletteDestinations'
+import { useInstall } from '../lib/install'
 
 interface Command {
   id: string
@@ -45,6 +46,7 @@ export function Palette({
   const [active, setActive] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const { navigate } = useRouter()
+  const { canInstall, promptInstall } = useInstall()
 
   // Only fetched once the palette has been opened: a member who never presses
   // ⌘K should not pay for the list.
@@ -94,8 +96,10 @@ export function Palette({
         group: 'Preferences',
         run: () => setTheme(theme === 'dark' ? 'light' : 'dark'),
       },
+      // only while the browser offers it; iOS gets its hint on Account → Profile
+      ...(canInstall ? [{ id: 'install', label: 'Install Headboard as an app', group: 'Preferences', run: () => void promptInstall() }] : []),
     ]
-  }, [devices.data, me.capabilities, navigate, onDevice, setTheme, theme])
+  }, [devices.data, me.capabilities, navigate, onDevice, setTheme, theme, canInstall, promptInstall])
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase()
