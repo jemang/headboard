@@ -222,6 +222,7 @@ Everything is environment variables. The ones without a default must be set.
 | `HEADBOARD_TRUSTED_PROXIES` | none | Comma-separated CIDRs or addresses of your reverse proxies. Only requests from these may set the client address with `X-Forwarded-For` / `X-Real-IP` |
 | `HEADBOARD_ADDR` | `:3000` | Listen address |
 | `HEADBOARD_SMTP_HOST` | — | Turns on API key expiry e-mails — see below |
+| `HEADBOARD_PASSKEYS` | on for `https://` or `http://localhost` | `on` or `off`. Passkey sign-in — see below |
 
 ### Notifications
 
@@ -266,6 +267,8 @@ on one in-app-only *More of: …* notification.
 | --- | --- | --- | --- | --- |
 | `auth.failed_logins` | critical | 5 failed sign-ins within 10 min from one address or for one account; its count is the number of attempts | 1 h, e-mailed again hourly | 10 |
 | `auth.sudo_locked` | critical | Sudo locked after repeated wrong PINs | 1 h, e-mailed again hourly | 10 |
+| `auth.passkey_clone` | critical | A passkey sign-in refused because its signature counter went backwards (a copied key) | 1 h, e-mailed again hourly | 10 |
+| `auth.passkey_changed` | important | An owner or admin added or removed a passkey on their own account, or an admin removed every passkey of an account | 10 min | 20 |
 | `auth.new_source` | important | Active owner/admin signs in from an address not seen for them (the first one is learnt silently; last 20 kept) | until resolved | 10 |
 | `account.pending` | important | An account signs in and waits for approval; resolved when its access is set | until resolved | 10 |
 | `account.changed` | important | Role changed (*New admin* when promoted), access set, or Headscale-user link changed | 10 min | 20 |
@@ -364,12 +367,50 @@ docker exec <container> headboard reset-pin --email you@example.com
 Every reset, sign-in, failed sign-in and wrong PIN appears under *Activity*, next to every change
 made through Headboard.
 
+### Passkeys
+
+A passkey signs in with a fingerprint, a face or the device PIN instead of the password or the
+identity provider. It is a full sign-in method, not a second factor: a passkey with user
+verification is already two factors and cannot be phished. Dangerous actions still ask for the sudo
+PIN, as after any other sign-in. Every account keeps its password or identity provider, so losing a
+passkey never locks anyone out.
+
+People add passkeys on *Account → Security*. Adding or removing one asks for the sudo PIN (roles that
+have one), the password (a local member), or a fresh sign-in at the identity provider (other
+members); renaming asks nothing. Removing a passkey signs the account out of every other session.
+Identity-provider accounts may add passkeys too: if the provider later disables someone, an owner or
+admin removes their passkeys with *Remove passkeys* in *People* (it also signs them out everywhere)
+and rejects the account. The sign-in screen offers *Sign in with passkey*, and browsers that support
+it suggest the passkey in the email field.
+
+**Requirements.** Passkeys belong to the host in `HEADBOARD_PUBLIC_URL`: its host name is the
+WebAuthn relying party ID (`headboard.example.com`, also when served under `/manage`) and its
+scheme, host and port are the only accepted origin. They need `https://`, or `http://localhost` in
+development. Browsers refuse an IP address, so with `http://127.0.0.1:3000` or a LAN address
+passkeys are off and the log says why; browse `http://localhost:3000` and set that as the public URL
+to try them locally. A setting that cannot carry passkeys only logs a warning and turns them off; it
+never stops Headboard. `HEADBOARD_PASSKEYS=off` turns them off anywhere.
+
+**Behind a reverse proxy** nothing more is needed: the browser's origin is compared with
+`HEADBOARD_PUBLIC_URL`, not with the request's Host header. `HEADBOARD_TRUSTED_PROXIES` still gives
+the real client address for rate limits and *Activity*.
+
+**Changing the public host** makes every existing passkey useless, because a passkey only works for
+the host it was made on; passwords and the identity provider keep working, and people add new
+passkeys. On a `/manage` deployment that shares its host with Headscale or another app, that app
+could also ask the browser for this host's passkeys; give Headboard its own host if that matters.
+
+**Recovery** is the same as for a lost password: sign in with the password or identity provider, or
+use `HEADBOARD_ADMIN_RESET`. Passkey sign-ins and failures, additions, renames and removals appear
+under *Activity*; a passkey whose signature counter goes backwards is refused as a possible copy.
+
 ### Secure admission
 
 New OIDC accounts sign in as **pending** and cannot access Headboard until an owner or admin
 approves them in *People*. This includes members: a role grants only the scope of access after the
 account itself is admitted. Network admins can manage devices and routes, but cannot approve
-people.
+people. A pending or rejected account can still sign in, with any method, but sees only an *Access
+not approved* screen: every data request is refused until an owner or admin approves it.
 
 Every device must be approved through Headscale's normal registration flow. Start the device
 without a pre-auth key, then give its `hskey-authreq-…` request ID to an owner, admin, or

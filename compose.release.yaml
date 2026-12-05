@@ -45,6 +45,9 @@ services:
       HEADBOARD_SMTP_FROM: ${HEADBOARD_SMTP_FROM:-}
       HEADBOARD_KEY_REMINDER_ALL_KEYS: ${HEADBOARD_KEY_REMINDER_ALL_KEYS:-false}
       HEADBOARD_KEY_REMINDER_INTERVAL: ${HEADBOARD_KEY_REMINDER_INTERVAL:-1h}
+      # Passkey sign-in: on by default for an https:// public URL. Set off to
+      # turn it off; a public URL that cannot carry passkeys only logs a warning.
+      HEADBOARD_PASSKEYS: ${HEADBOARD_PASSKEYS:-}
 
     # Bound to loopback because HEADBOARD_PUBLIC_URL has to be https and TLS
     # belongs to whatever proxy already fronts this host. Publish it wider only
