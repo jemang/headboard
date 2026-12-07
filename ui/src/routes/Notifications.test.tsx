@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { NotificationList } from './Notifications'
-import { NotifySection } from './NotifySection'
+import { KindEmailList, NotifySection } from './NotifySection'
 import { Account } from './Account'
 import { Bell } from '../components/shell/Bell'
 import { TopBar } from '../components/shell/TopBar'
-import type { AppNotification, Me } from '../lib/api'
+import type { AppNotification, KindPrefs, Me } from '../lib/api'
+import type { KindOverrides } from '../lib/notifyKinds'
+import { isValidElement, type ReactElement, type ReactNode } from 'react'
 
 const render = (node: React.ReactNode) =>
   renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>)
@@ -162,5 +164,113 @@ describe('resolved notifications', () => {
     expect(html).not.toContain('data-unread')
     expect(html).not.toContain('>New<')
     expect(html).not.toContain('Mark read')
+  })
+})
+
+const kind = (kind: string, severity: KindPrefs['severity'], label: string): KindPrefs => ({
+  kind,
+  label,
+  description: `${label} description.`,
+  severity,
+  email: severity !== 'info',
+  overridden: false,
+})
+const KINDS = [
+  kind('headscale.down', 'critical', 'Headscale unreachable'),
+  kind('node.offline', 'important', 'Server offline'),
+  kind('routes.pending', 'important', 'Routes waiting for approval'),
+  kind('database.size', 'info', 'Database is large'),
+]
+const SWITCHES = { critical: true, important: true, info: false }
+
+// Finds elements in the tree KindEmailList returns (it has no hooks), so its
+// handlers can be called the way a click or a key press would.
+function find(node: ReactNode, match: (props: Record<string, unknown>, type: unknown) => boolean): ReactElement<Record<string, unknown>>[] {
+  const out: ReactElement<Record<string, unknown>>[] = []
+  const walk = (n: ReactNode) => {
+    if (Array.isArray(n)) return n.forEach(walk)
+    if (!isValidElement(n)) return
+    const el = n as ReactElement<Record<string, unknown>>
+    if (match(el.props, el.type)) out.push(el)
+    walk(el.props.children as ReactNode)
+  }
+  walk(node)
+
+  return out
+}
+
+describe('KindEmailList', () => {
+  const list = (overrides: KindOverrides, onChange: (o: KindOverrides) => void = () => {}) =>
+    KindEmailList({ kinds: KINDS, switches: SWITCHES, overrides, onChange })
+
+  it('groups the kinds by severity with label, description, a labelled switch and the effective value', () => {
+    const html = render(list({}))
+    expect(html.indexOf('Critical')).toBeLessThan(html.indexOf('Important'))
+    expect(html.indexOf('Important')).toBeLessThan(html.indexOf('Info'))
+    for (const k of KINDS) {
+      expect(html).toContain(k.label)
+      expect(html).toContain(k.description)
+      expect(html).toMatch(new RegExp(`<label for="kind-email-${k.kind.replace('.', '-')}"`))
+    }
+    expect(html.match(/role="switch"/g)?.length).toBe(4)
+    expect(html).toContain('data-kind="node.offline" data-email="true" data-custom="false"')
+    expect(html).toContain('data-kind="database.size" data-email="false" data-custom="false"')
+    expect(html.match(/>default</g)?.length).toBe(4)
+    expect(html).not.toContain('Reset all to default')
+    expect(html).toContain('You get <span class="font-medium">3</span> of 4 kinds by e-mail.')
+  })
+
+  it('marks a choice as custom with its own reset, and counts it', () => {
+    const html = render(list({ 'node.offline': false, 'database.size': true }))
+    expect(html).toContain('data-kind="node.offline" data-email="false" data-custom="true"')
+    expect(html).toContain('data-kind="database.size" data-email="true" data-custom="true"')
+    expect(html.match(/>custom</g)?.length).toBe(2)
+    expect(html).toContain('aria-label="Reset Server offline to default"')
+    expect(html).toContain('Reset all to default')
+    expect(html).toContain('3</span> of 4 kinds by e-mail; 2 set by you.')
+  })
+
+  it('toggling a kind records a choice; reset removes one or all', () => {
+    let got: KindOverrides | null = null
+    const onChange = (o: KindOverrides) => (got = o)
+
+    const tree = list({}, onChange)
+    const box = find(tree, (p, t) => t === 'input' && p.id === 'kind-email-node-offline')[0]
+    ;(box.props.onChange as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    expect(got).toEqual({ 'node.offline': false })
+
+    const custom = list({ 'node.offline': false, 'database.size': true }, onChange)
+    const one = find(custom, (p) => p.ariaLabel === 'Reset Server offline to default')[0]
+    ;(one.props.onClick as () => void)()
+    expect(got).toEqual({ 'database.size': true })
+
+    const all = find(custom, (p) => p.children === 'Reset all to default')[0]
+    ;(all.props.onClick as () => void)()
+    expect(got).toEqual({})
+  })
+})
+
+describe('KindEmailList names and unsaved state', () => {
+  it('gives each switch one clean name: label, marker, state', () => {
+    const html = render(KindEmailList({ kinds: KINDS, switches: SWITCHES, overrides: { 'node.offline': false }, onChange: () => {} }))
+    expect(html).toContain('aria-label="Server offline, custom, not e-mailed"')
+    expect(html).toContain('aria-label="Headscale unreachable, default, e-mailed"')
+    expect(html).toContain('aria-label="Database is large, default, not e-mailed"')
+    expect(html).not.toMatch(/aria-label="[^"]* ,/)
+    expect(html).not.toContain('sr-only')
+  })
+
+  it('says the summary is a preview while the choices are not saved', () => {
+    const props = { kinds: KINDS, switches: SWITCHES, overrides: {}, onChange: () => {} }
+    expect(render(KindEmailList(props))).not.toContain('not saved')
+    expect(render(KindEmailList({ ...props, unsaved: true }))).toContain('Preview, not saved yet.')
+  })
+})
+
+describe('NotifySection save state', () => {
+  it('shows no unsaved note before anything changes', () => {
+    const html = render(<NotifySection me={me()} />)
+    expect(html).toContain('data-testid="unsaved"')
+    expect(html).not.toContain('Unsaved changes')
   })
 })

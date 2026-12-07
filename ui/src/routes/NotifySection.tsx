@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { MailWarning, Save } from 'lucide-react'
-import { api, type Me, type NotifyPrefs } from '../lib/api'
-import { Button, ErrorNote, Input, Section } from '../components/ui'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { MailWarning, RotateCcw, Save } from 'lucide-react'
+import { api, type KindPrefs, type Me, type NotifyPrefs, type Severity } from '../lib/api'
+import { Badge, Button, ErrorNote, Input, Section } from '../components/ui'
 import { useToast } from '../components/toastContext'
 import { deliverableEmail, mailTarget } from '../lib/notifyPrefs'
 import { SEVERITY } from '../lib/notifications'
+import { SEVERITIES, effectiveEmail, kindChanges, kindsOf, overridesOf, severityHint, type KindOverrides } from '../lib/notifyKinds'
 import { cn } from '../lib/cn'
 
 function prefsOf(me: Me): NotifyPrefs {
@@ -17,11 +18,8 @@ function prefsOf(me: Me): NotifyPrefs {
   }
 }
 
-const ROWS: { id: 'critical' | 'important' | 'info'; hint: string }[] = [
-  { id: 'critical', hint: 'Headscale unreachable, Headboard’s API key expiring within 3 days, repeated failed sign-ins, a policy that does not compile.' },
-  { id: 'important', hint: 'Changes other admins make (keys, policy, roles), approvals waiting, keys expiring within 2 weeks.' },
-  { id: 'info', hint: 'Routine changes such as a device deleted. Off by default; they are always in the list.' },
-]
+const NO_KINDS: KindPrefs[] = []
+const NO_OVERRIDES: KindOverrides = {}
 
 /**
  * Your own notification e-mail. Only owners and admins get notifications, and
@@ -32,21 +30,35 @@ export function NotifySection({ me }: { me: Me }) {
   const qc = useQueryClient()
   const saved = prefsOf(me)
   const [prefs, setPrefs] = useState<NotifyPrefs>(saved)
+  const kindsQuery = useQuery({ queryKey: ['notify-prefs'], queryFn: api.notifyPrefs })
+  const kinds = kindsQuery.data?.kinds ?? NO_KINDS
+  const savedOverrides = kindsQuery.data ? overridesOf(kindsQuery.data.kinds) : NO_OVERRIDES
+  // null until the person changes a kind: then the draft replaces what was saved
+  const [draft, setDraft] = useState<KindOverrides | null>(null)
+  const overrides = draft ?? savedOverrides
+  const changes = kindChanges(savedOverrides, overrides)
 
   const save = useMutation({
-    mutationFn: () => api.setNotifyPrefs({ ...prefs, email: prefs.email.trim() }),
-    onSuccess: (next) => {
+    mutationFn: () => api.setNotifyPrefs({ ...prefs, email: prefs.email.trim(), ...(changes.length ? { kinds: changes } : {}) }),
+    onSuccess: async (next) => {
       qc.setQueryData(['me'], next)
       void qc.invalidateQueries({ queryKey: ['key-reminder'] })
+      await qc.invalidateQueries({ queryKey: ['notify-prefs'] })
+      setDraft(null)
       toast.ok('Notification settings saved')
     },
   })
 
+  const switches: Record<Severity, boolean> = { critical: prefs.critical, important: prefs.important, info: prefs.info }
   const trimmed = prefs.email.trim()
   const badEmail = trimmed !== '' && !deliverableEmail(trimmed)
   const changed =
-    trimmed !== saved.email || prefs.critical !== saved.critical || prefs.important !== saved.important || prefs.info !== saved.info
-  const target = mailTarget({ email: me.user.email, notifyEmail: trimmed }, prefs)
+    trimmed !== saved.email ||
+    prefs.critical !== saved.critical ||
+    prefs.important !== saved.important ||
+    prefs.info !== saved.info ||
+    changes.length > 0
+  const target = mailTarget({ email: me.user.email, notifyEmail: trimmed }, prefs, Object.values(overrides).some(Boolean))
   const signInDeliverable = deliverableEmail(me.user.email)
 
   return (
@@ -60,35 +72,35 @@ export function NotifySection({ me }: { me: Me }) {
       >
         <p className="text-sm text-muted-foreground">
           Headboard raises a notification for every owner and admin when something needs attention. You always see them under
-          the bell; here you choose which ones you also get by e-mail.
+          the bell; here you choose which ones you also get by e-mail: by severity, and for any single kind. A choice for a
+          kind wins over its severity switch; <em>default</em> means the severity switch decides.
         </p>
 
         <fieldset className="space-y-2">
-          <legend className="mb-1 text-xs text-muted-foreground">E-mail me</legend>
-          {ROWS.map((r) => {
-            const sev = SEVERITY[r.id]
+          <legend className="mb-1 text-xs text-muted-foreground">E-mail me, by severity</legend>
+          {SEVERITIES.map((id) => {
+            const sev = SEVERITY[id]
+            const hint = severityHint(kinds, id)
 
             return (
-              <label key={r.id} className="flex items-start gap-3 rounded-lg border border-border bg-surface-1 px-3 py-2.5 text-sm">
-                <input
-                  type="checkbox"
-                  className="mt-1"
-                  checked={prefs[r.id]}
-                  onChange={(e) => setPrefs({ ...prefs, [r.id]: e.target.checked })}
-                />
+              <label key={id} className="flex items-start gap-3 rounded-lg border border-border bg-surface-1 px-3 py-2.5 text-sm">
+                <input type="checkbox" className="mt-1" checked={prefs[id]} onChange={(e) => setPrefs({ ...prefs, [id]: e.target.checked })} />
                 <span className="space-y-0.5">
                   <span className={cn('inline-flex items-center gap-1.5 font-medium', sev.text)}>
                     <span aria-hidden className={cn('size-2 rounded-full', sev.dot)} />
                     {sev.label}
-                    {r.id === 'critical' && prefs.critical && <span className="font-normal text-muted-foreground">· on unless you turn it off</span>}
+                    {id === 'critical' && prefs.critical && <span className="font-normal text-muted-foreground">· on unless you turn it off</span>}
                   </span>
-                  <span className="block text-xs text-muted-foreground">{r.hint}</span>
+                  {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
                 </span>
               </label>
             )
           })}
-          <p className="text-xs text-muted-foreground">In-app notifications are always on.</p>
+          <p className="text-xs text-muted-foreground">In-app notifications are always on. A choice for one kind below wins over its severity.</p>
         </fieldset>
+
+        {kinds.length > 0 && <KindEmailList kinds={kinds} switches={switches} overrides={overrides} onChange={setDraft} unsaved={changes.length > 0} />}
+        {kindsQuery.error && <ErrorNote error={kindsQuery.error} />}
 
         {!prefs.critical && (
           <div role="alert" className="flex gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
@@ -126,10 +138,118 @@ export function NotifySection({ me }: { me: Me }) {
 
         {save.error && <ErrorNote error={save.error} />}
 
-        <Button type="submit" variant="primary" icon={Save} disabled={!changed || badEmail || save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save'}
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" variant="primary" icon={Save} disabled={!changed || badEmail || save.isPending}>
+            {save.isPending ? 'Saving…' : 'Save'}
+          </Button>
+          {/* A reset or a toggle only changes the form; the old choices apply until Save. */}
+          <span role="status" className="text-sm text-warn" data-testid="unsaved">
+            {changed && !save.isPending ? 'Unsaved changes: e-mails follow your saved settings until you save.' : ''}
+          </span>
+        </div>
       </form>
     </Section>
+  )
+}
+
+/**
+ * Every notification kind with its own e-mail switch. Each row shows whether
+ * the kind is mailed now and whether that comes from its severity switch
+ * ("default") or a choice for this kind ("custom").
+ */
+export function KindEmailList({
+  kinds,
+  switches,
+  overrides,
+  onChange,
+  unsaved = false,
+}: {
+  kinds: KindPrefs[]
+  switches: Record<Severity, boolean>
+  overrides: KindOverrides
+  onChange: (next: KindOverrides) => void
+  /** The choices shown differ from the saved ones: the summary is a preview until Save. */
+  unsaved?: boolean
+}) {
+  const mailed = kinds.filter((k) => effectiveEmail(k, switches, overrides)).length
+  const custom = Object.keys(overrides).length
+
+  const set = (kind: string, email: boolean) => onChange({ ...overrides, [kind]: email })
+  const reset = (kind: string) => {
+    const next = { ...overrides }
+    delete next[kind]
+    onChange(next)
+  }
+
+  return (
+    <fieldset className="space-y-3" data-testid="kind-email-list">
+      <legend className="mb-1 text-xs text-muted-foreground">E-mail me, by kind</legend>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm" data-testid="kind-email-summary">
+          You get <span className="font-medium">{mailed}</span> of {kinds.length} kinds by e-mail
+          {custom > 0 ? `; ${custom} set by you` : ''}.
+          {unsaved && <span className="text-warn"> Preview, not saved yet.</span>}
+        </p>
+        {custom > 0 && (
+          <Button variant="ghost" icon={RotateCcw} onClick={() => onChange({})}>
+            Reset all to default
+          </Button>
+        )}
+      </div>
+
+      {SEVERITIES.map((sevId) => {
+        const list = kindsOf(kinds, sevId)
+        if (list.length === 0) return null
+        const sev = SEVERITY[sevId]
+
+        return (
+          <div key={sevId} className="space-y-1.5">
+            <h3 className={cn('inline-flex items-center gap-1.5 text-xs font-medium', sev.text)}>
+              <span aria-hidden className={cn('size-2 rounded-full', sev.dot)} />
+              {sev.label}
+              <span className="font-normal text-muted-foreground">· default {switches[sevId] ? 'on' : 'off'}</span>
+            </h3>
+            <ul className="divide-y divide-border rounded-xl border border-border bg-surface-1">
+              {list.map((k) => {
+                const on = effectiveEmail(k, switches, overrides)
+                const own = k.kind in overrides
+                const id = `kind-email-${k.kind.replace(/[^a-z0-9]/gi, '-')}`
+
+                return (
+                  <li key={k.kind} className="flex items-start gap-3 px-3 py-2.5 text-sm" data-kind={k.kind} data-email={on} data-custom={own}>
+                    <input
+                      id={id}
+                      type="checkbox"
+                      role="switch"
+                      className="mt-1"
+                      checked={on}
+                      // One name built from its parts, so it reads "Server offline, default, e-mailed"
+                      // rather than whatever spacing the label's layout gives.
+                      aria-label={`${k.label}, ${own ? 'custom' : 'default'}, ${on ? 'e-mailed' : 'not e-mailed'}`}
+                      aria-describedby={`${id}-hint`}
+                      onChange={(e) => set(k.kind, e.target.checked)}
+                    />
+                    <span className="min-w-0 flex-1 space-y-0.5">
+                      <label htmlFor={id} className="flex flex-wrap items-center gap-1.5 font-medium">
+                        {k.label}
+                        <Badge tone={own ? 'accent' : 'neutral'}>{own ? 'custom' : 'default'}</Badge>
+                      </label>
+                      <span id={`${id}-hint`} className="block text-xs text-muted-foreground">
+                        {k.description}
+                      </span>
+                    </span>
+                    {own && (
+                      <Button variant="ghost" icon={RotateCcw} ariaLabel={`Reset ${k.label} to default`} onClick={() => reset(k.kind)}>
+                        Reset
+                      </Button>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        )
+      })}
+    </fieldset>
   )
 }

@@ -27,8 +27,13 @@ export interface MailTarget {
   tried?: string
 }
 
-export function mailTarget(user: { email: string; notifyEmail?: string }, prefs: { critical: boolean; important: boolean; info: boolean }): MailTarget {
-  if (!prefs.critical && !prefs.important && !prefs.info) return { address: null, reason: 'all-off' }
+/** anyKindOn: a per-kind choice still mails something with every severity switch off. */
+export function mailTarget(
+  user: { email: string; notifyEmail?: string },
+  prefs: { critical: boolean; important: boolean; info: boolean },
+  anyKindOn = false,
+): MailTarget {
+  if (!prefs.critical && !prefs.important && !prefs.info && !anyKindOn) return { address: null, reason: 'all-off' }
   const address = (user.notifyEmail ?? '').trim() || user.email.trim()
 
   return deliverableEmail(address) ? { address } : { address: null, reason: 'undeliverable', tried: address }

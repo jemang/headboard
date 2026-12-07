@@ -241,6 +241,36 @@ export interface NotifyPrefs {
   critical: boolean
   important: boolean
   info: boolean
+  /** Per-kind changes; kinds not listed keep their current choice. */
+  kinds?: KindChoice[]
+}
+
+/** One kind's e-mail choice: default true clears it, so the severity switch decides again. */
+export interface KindChoice {
+  kind: string
+  email?: boolean
+  default?: boolean
+}
+
+/** A notification kind as the Account page lists it. */
+export interface KindPrefs {
+  kind: string
+  label: string
+  description: string
+  /** The kind's usual severity: its switch decides when there is no choice for the kind. */
+  severity: Severity
+  /** Whether this account gets it by e-mail now. */
+  email: boolean
+  /** The account chose for this kind itself. */
+  overridden: boolean
+}
+
+export interface NotifyPrefsView {
+  email: string
+  critical: boolean
+  important: boolean
+  info: boolean
+  kinds: KindPrefs[]
 }
 
 export interface Me {
@@ -639,6 +669,7 @@ export const api = {
   unreadNotifications: () => request<{ unread: number; critical: number }>('/api/notifications/unread'),
   readNotification: (id: number) => send<{ unread: number; critical: number }>('POST', `/api/notifications/${id}/read`),
   readAllNotifications: () => send<{ unread: number; critical: number }>('POST', '/api/notifications/read-all'),
+  notifyPrefs: () => request<NotifyPrefsView>('/api/me/notifications'),
   setNotifyPrefs: (prefs: NotifyPrefs) => send<Me>('PUT', '/api/me/notifications', prefs),
   testKeyReminder: () => send<{ recipients: number }>('POST', '/api/key-reminders/test'),
 
