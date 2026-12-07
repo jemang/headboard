@@ -79,6 +79,9 @@ type Rule struct {
 	HourlyCap int
 	// InAppOnly never e-mails.
 	InAppOnly bool
+	// MailCooldown e-mails a new notification only when none with the same
+	// dedupe key was e-mailed within this long; zero always e-mails.
+	MailCooldown time.Duration
 }
 
 // DefaultRule applies to a kind with no rule of its own.
@@ -195,6 +198,7 @@ func (s *Service) Notify(ctx context.Context, e Event) (store.NotifyOutcome, err
 		Link: e.Link, DedupeKey: e.DedupeKey, ActorUserID: e.ActorUserID, Count: e.Count,
 		Email:  !rule.InAppOnly && s.Mailer != nil,
 		Window: rule.Window, Remail: rule.Remail, HourlyCap: rule.HourlyCap,
+		MailCooldown: rule.MailCooldown,
 	}, s.now())
 	if err != nil {
 		return out, err
@@ -339,7 +343,7 @@ func (s *Service) Deliver(ctx context.Context) int {
 
 	sent := 0
 	for _, p := range due {
-		if reason := skipReason(p.User, p.Severity, s.Mailer != nil); reason != "" {
+		if reason := skipReason(p.User, p.Severity, p.KindEmail, s.Mailer != nil); reason != "" {
 			if err := s.Store.MarkEmailSkipped(ctx, p.NotificationID, p.User.ID, reason); err != nil {
 				s.Log.Warn("notifications: could not record a skipped e-mail", "err", err)
 			}
@@ -409,13 +413,13 @@ func (s *Service) failed(ctx context.Context, p store.PendingEmail, sendErr erro
 
 // skipReason says why a recipient gets no e-mail for this notification, or
 // "" when they do.
-func skipReason(u store.User, severity string, mailer bool) string {
+func skipReason(u store.User, severity string, kindEmail *bool, mailer bool) string {
 	switch {
 	case !mailer:
 		return "e-mail is not configured"
 	case u.Admission != store.AdmissionActive || (u.Role != store.RoleOwner && u.Role != store.RoleAdmin):
 		return "no longer an active admin"
-	case !Wants(u, severity):
+	case !WantsKind(u, severity, kindEmail):
 		return "turned off in this admin's preferences"
 	case !Deliverable(Address(u)):
 		return "no address that can receive mail"
@@ -436,6 +440,16 @@ func Wants(u store.User, severity string) bool {
 	}
 
 	return false
+}
+
+// WantsKind is the e-mail decision for one notification: the account's own
+// choice for the kind when it made one, else its severity switch.
+func WantsKind(u store.User, severity string, kindEmail *bool) bool {
+	if kindEmail != nil {
+		return *kindEmail
+	}
+
+	return Wants(u, severity)
 }
 
 // Address is where an account's notification e-mail goes: its notification
@@ -508,7 +522,7 @@ func (s *Service) mailRecipients(ctx context.Context) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
 	for _, u := range users {
-		if skipReason(u, Critical, true) != "" && skipReason(u, Important, true) != "" {
+		if skipReason(u, Critical, nil, true) != "" && skipReason(u, Important, nil, true) != "" {
 			continue
 		}
 		a := Address(u)

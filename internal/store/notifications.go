@@ -56,6 +56,11 @@ type NotificationInput struct {
 	// HourlyCap bounds new notifications of one kind per hour; past it,
 	// events are counted on one overflow notification instead. Zero is no cap.
 	HourlyCap int
+
+	// MailCooldown holds back the e-mail of a new notification when one with
+	// the same dedupe key, resolved or not, was e-mailed within this long. The
+	// notification itself is still recorded and shown. Zero always e-mails.
+	MailCooldown time.Duration
 }
 
 // NotifyOutcome says what RecordNotification did.
@@ -117,6 +122,18 @@ func recordNotification(ctx context.Context, tx *sql.Tx, in NotificationInput, n
 			out.Overflow = true
 
 			return out, err
+		}
+	}
+
+	if in.Email && in.MailCooldown > 0 {
+		var last sql.NullString
+		if err := tx.QueryRowContext(ctx,
+			`SELECT max(last_mailed_at) FROM notifications WHERE dedupe_key = ?`,
+			in.DedupeKey).Scan(&last); err != nil {
+			return NotifyOutcome{}, fmt.Errorf("finding the last e-mail: %w", err)
+		}
+		if last.Valid && last.String >= now.Add(-in.MailCooldown).UTC().Format(timeFormat) {
+			in.Email = false
 		}
 	}
 
@@ -362,6 +379,9 @@ type PendingEmail struct {
 	LastSeen       time.Time
 	Attempts       int
 	User           User
+	// KindEmail is the recipient's own choice for this kind, read at send
+	// time; nil means their severity switch decides.
+	KindEmail *bool
 }
 
 // DueEmails returns pending e-mails whose next attempt is due.
@@ -419,6 +439,10 @@ func (s *Store) DueEmails(ctx context.Context, now time.Time, limit int) ([]Pend
 		}
 
 		out[i].User = u
+
+		if out[i].KindEmail, err = s.KindEmailOverride(ctx, uid, out[i].Kind); err != nil {
+			return nil, err
+		}
 	}
 
 	return out, nil

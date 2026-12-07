@@ -2,12 +2,16 @@ package api
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/jemang/headboard/internal/alerts"
 	"github.com/jemang/headboard/internal/auth"
 	"github.com/jemang/headboard/internal/notify"
 	"github.com/jemang/headboard/internal/store"
@@ -41,10 +45,91 @@ type notifyPrefs struct {
 	Critical  bool   `json:"critical"`
 	Important bool   `json:"important"`
 	Info      bool   `json:"info"`
+	// Kinds sets or clears per-kind e-mail choices. Kinds not listed keep
+	// their current choice; leaving the field out changes none.
+	Kinds []kindChoice `json:"kinds,omitempty" maxItems:"64"`
 }
 
-func prefsOf(u store.User) notifyPrefs {
-	return notifyPrefs{Email: u.NotifyEmail, Critical: u.EmailCritical, Important: u.EmailImportant, Info: u.EmailInfo}
+// kindChoice is one kind's e-mail choice. Default true clears it, so the
+// severity switch decides again; otherwise Email is mailed or not.
+type kindChoice struct {
+	Kind    string `json:"kind" maxLength:"64"`
+	Email   bool   `json:"email,omitempty"`
+	Default bool   `json:"default,omitempty"`
+}
+
+// kindPrefs is one kind as the Account page shows it: what it is, and
+// whether this account gets it by e-mail.
+type kindPrefs struct {
+	alerts.KindInfo
+	// Email is the effective choice: the account's own for this kind, else
+	// its switch for the kind's severity.
+	Email bool `json:"email"`
+	// Overridden is true when the account chose for this kind itself.
+	Overridden bool `json:"overridden"`
+}
+
+type notifyPrefsView struct {
+	Email     string      `json:"email"`
+	Critical  bool        `json:"critical"`
+	Important bool        `json:"important"`
+	Info      bool        `json:"info"`
+	Kinds     []kindPrefs `json:"kinds"`
+}
+
+// prefsAudit is what the audit log records of the e-mail settings.
+type prefsAudit struct {
+	Email     string          `json:"email"`
+	Critical  bool            `json:"critical"`
+	Important bool            `json:"important"`
+	Info      bool            `json:"info"`
+	Kinds     map[string]bool `json:"kinds,omitempty"`
+}
+
+func auditOf(u store.User, kinds map[string]bool) prefsAudit {
+	if len(kinds) == 0 {
+		kinds = nil
+	}
+
+	return prefsAudit{Email: u.NotifyEmail, Critical: u.EmailCritical, Important: u.EmailImportant, Info: u.EmailInfo, Kinds: kinds}
+}
+
+func prefsView(u store.User, overrides map[string]bool) notifyPrefsView {
+	v := notifyPrefsView{Email: u.NotifyEmail, Critical: u.EmailCritical, Important: u.EmailImportant, Info: u.EmailInfo}
+	for _, k := range alerts.Kinds() {
+		choice, ok := overrides[k.Kind]
+		var own *bool
+		if ok {
+			own = &choice
+		}
+		v.Kinds = append(v.Kinds, kindPrefs{KindInfo: k, Email: notify.WantsKind(u, k.Severity, own), Overridden: ok})
+	}
+
+	return v
+}
+
+// kindChanges checks the per-kind choices and splits them into kinds to set
+// and kinds to clear. An unknown or repeated kind is refused.
+func kindChanges(in []kindChoice) (map[string]bool, []string, error) {
+	set := map[string]bool{}
+	var clear []string
+	seen := map[string]bool{}
+	for _, c := range in {
+		if _, ok := alerts.LookupKind(c.Kind); !ok {
+			return nil, nil, huma.Error422UnprocessableEntity(fmt.Sprintf("%q is not a notification kind", c.Kind))
+		}
+		if seen[c.Kind] {
+			return nil, nil, huma.Error422UnprocessableEntity(fmt.Sprintf("%q is listed twice", c.Kind))
+		}
+		seen[c.Kind] = true
+		if c.Default {
+			clear = append(clear, c.Kind)
+		} else {
+			set[c.Kind] = c.Email
+		}
+	}
+
+	return set, clear, nil
 }
 
 func init() {
@@ -158,12 +243,35 @@ func init() {
 		})
 
 		huma.Register(api, huma.Operation{
+			OperationID: "getMyNotificationPrefs",
+			Method:      http.MethodGet,
+			Path:        "/api/me/notifications",
+			Summary:     "Your own notification e-mail settings, per severity and per kind",
+			Description: "Every notification kind with its label, usual severity, whether you get it " +
+				"by e-mail, and whether that is your own choice for the kind or your severity switch.",
+			Tags: []string{"notifications"},
+		}, func(ctx context.Context, _ *struct{}) (*struct{ Body notifyPrefsView }, error) {
+			p, err := require(ctx, auth.CapManageKeys)
+			if err != nil {
+				return nil, err
+			}
+
+			overrides, err := deps.Store.KindEmailOverrides(ctx, p.User.ID)
+			if err != nil {
+				return nil, statusFor(err, "could not read your notification settings")
+			}
+
+			return &struct{ Body notifyPrefsView }{Body: prefsView(p.User, overrides)}, nil
+		})
+
+		huma.Register(api, huma.Operation{
 			OperationID: "setMyNotificationPrefs",
 			Method:      http.MethodPut,
 			Path:        "/api/me/notifications",
 			Summary:     "Your own notification e-mail settings",
-			Description: "Which severities you also get by e-mail, and at which address. In-app " +
-				"notifications are always on. It changes only the signed-in account.",
+			Description: "Which severities you also get by e-mail, and at which address, and per-kind " +
+				"choices that override a severity switch for one kind. In-app notifications are always on. " +
+				"It changes only the signed-in account.",
 			Tags: []string{"notifications"},
 		}, func(ctx context.Context, in *struct{ Body notifyPrefs }) (*struct{ Body MeBody }, error) {
 			// Turning critical e-mail off can hide an outage, so it is a
@@ -179,14 +287,33 @@ func init() {
 					"that is not an address that can receive mail: give one plain address such as ops@example.com")
 			}
 
-			before := prefsOf(p.User)
+			set, clear, err := kindChanges(in.Body.Kinds)
+			if err != nil {
+				return nil, err
+			}
+
+			overrides, err := deps.Store.KindEmailOverrides(ctx, p.User.ID)
+			if err != nil {
+				return nil, statusFor(err, "could not read your notification settings")
+			}
+			before := auditOf(p.User, maps.Clone(overrides))
+
 			u, err := deps.Store.SetNotifyPrefs(ctx, p.User.ID, store.NotifyPrefs{
 				Email: email, Critical: in.Body.Critical, Important: in.Body.Important, Info: in.Body.Info,
 			})
 			if err != nil {
 				return nil, statusFor(err, "could not save your notification settings")
 			}
-			if after := prefsOf(u); after != before {
+			if len(set) > 0 || len(clear) > 0 {
+				if err := deps.Store.SetKindEmailOverrides(ctx, p.User.ID, set, clear); err != nil {
+					return nil, statusFor(err, "could not save your notification settings")
+				}
+				maps.Copy(overrides, set)
+				for _, k := range clear {
+					delete(overrides, k)
+				}
+			}
+			if after := auditOf(u, overrides); !reflect.DeepEqual(after, before) {
 				finish(ctx, deps, p, "account.notify_prefs", "account", u.ID, u.Email, before, after)
 			}
 

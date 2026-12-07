@@ -99,6 +99,79 @@ type Config struct {
 
 	// Passkeys is passkey (WebAuthn) sign-in, derived from PublicURL.
 	Passkeys Passkeys
+
+	// ServerOffline tunes the "server is offline" notification.
+	ServerOffline ServerOffline
+}
+
+// ServerOffline tunes the notification for a tagged device that went
+// offline. Tagged laptops sleep, so both values can be raised.
+type ServerOffline struct {
+	// After is how long the device must be offline before it is reported
+	// (HEADBOARD_SERVER_OFFLINE_AFTER, default 30m, at least 5m).
+	After time.Duration
+	// MailCooldown is how long after an e-mail the next offline episode of
+	// the same device is in-app only (HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN,
+	// default 6h, 0 e-mails every episode).
+	MailCooldown time.Duration
+	// Severity is important (default) or info
+	// (HEADBOARD_SERVER_OFFLINE_SEVERITY). Info is in-app only unless an
+	// admin turns on e-mail for info, so real outages stop e-mailing too.
+	Severity string
+	// Problem lists the values that were not usable and fell back to their
+	// default. Like a bad mail setting, it never stops Headboard.
+	Problem string
+}
+
+const (
+	defaultServerOfflineAfter        = 30 * time.Minute
+	minServerOfflineAfter            = 5 * time.Minute
+	defaultServerOfflineMailCooldown = 6 * time.Hour
+)
+
+// loadServerOffline reads the two settings; a bad one keeps its default.
+func loadServerOffline(after, cooldown, severity string) ServerOffline {
+	s := ServerOffline{After: defaultServerOfflineAfter, MailCooldown: defaultServerOfflineMailCooldown, Severity: "important"}
+	var problems []string
+
+	switch severity = strings.ToLower(strings.TrimSpace(severity)); severity {
+	case "":
+	case "important", "info":
+		s.Severity = severity
+	default:
+		problems = append(problems, fmt.Sprintf("HEADBOARD_SERVER_OFFLINE_SEVERITY: want important or info, got %q; using important", severity))
+	}
+
+	if after = strings.TrimSpace(after); after != "" {
+		d, err := time.ParseDuration(after)
+		switch {
+		case err != nil:
+			problems = append(problems, fmt.Sprintf("HEADBOARD_SERVER_OFFLINE_AFTER: %q is not a duration such as 30m or 2h; using 30m", after))
+		case d < minServerOfflineAfter:
+			problems = append(problems, fmt.Sprintf("HEADBOARD_SERVER_OFFLINE_AFTER: %s is below the 5m minimum; using 30m", d))
+		default:
+			s.After = d
+		}
+	}
+
+	if cooldown = strings.TrimSpace(cooldown); cooldown != "" {
+		d, err := time.ParseDuration(cooldown)
+		if cooldown == "0" {
+			d, err = 0, nil
+		}
+		switch {
+		case err != nil:
+			problems = append(problems, fmt.Sprintf("HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN: %q is not a duration such as 6h, or 0; using 6h", cooldown))
+		case d < 0:
+			problems = append(problems, fmt.Sprintf("HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN: %s is negative; using 6h", d))
+		default:
+			s.MailCooldown = d
+		}
+	}
+
+	s.Problem = strings.Join(problems, "; ")
+
+	return s
 }
 
 // Passkeys is passkey sign-in. Nothing here is configured on its own: the
@@ -232,6 +305,7 @@ func Load() (Config, error) {
 	}
 	c.KeyReminder = reminder
 	c.Passkeys = loadPasskeys(c.PublicURL, os.Getenv("HEADBOARD_PASSKEYS"))
+	c.ServerOffline = loadServerOffline(os.Getenv("HEADBOARD_SERVER_OFFLINE_AFTER"), os.Getenv("HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN"), os.Getenv("HEADBOARD_SERVER_OFFLINE_SEVERITY"))
 
 	return c, c.validate()
 }

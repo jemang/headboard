@@ -16,6 +16,7 @@ import (
 	"tailscale.com/tailcfg"
 
 	"github.com/jemang/headboard/internal/hs"
+	"github.com/jemang/headboard/internal/keyreminder"
 	"github.com/jemang/headboard/internal/notify"
 	"github.com/jemang/headboard/internal/policy"
 	"github.com/jemang/headboard/internal/store"
@@ -746,5 +747,106 @@ func TestPasskeyChangesOnAdminAccountsAndClones(t *testing.T) {
 	if len(r.notes.got) != 1 || r.notes.got[0].Kind != KindPasskeyClone || r.notes.got[0].Severity != notify.Critical ||
 		!strings.Contains(r.notes.got[0].Title, "member@example.com") {
 		t.Errorf("clone: %+v", r.notes.got)
+	}
+}
+
+func TestServerOfflineThresholdAndMailCooldownAreSettings(t *testing.T) {
+	r := newRig(t)
+	seen := r.clock.Add(-45 * time.Minute)
+	offline := false
+	laptop := node(7, "desk-laptop")
+	laptop.Tags = []string{"tag:server"}
+	laptop.IsOnline, laptop.LastSeen = &offline, &seen
+	r.tn.snap = &tailnet.Snapshot{PolicySHA256: "a", Nodes: []types.Node{laptop}}
+
+	// 45 minutes offline is past the 30m default
+	r.src.Check(t.Context())
+	if len(r.notes.got) != 1 || r.notes.got[0].Kind != KindServerOffline {
+		t.Fatalf("default threshold: %+v", r.notes.got)
+	}
+
+	// raised to an hour, the same device is not reported yet
+	r.notes.reset()
+	r2 := newRig(t)
+	r2.src.ServerOfflineAfter = time.Hour
+	seen2 := r2.clock.Add(-45 * time.Minute)
+	laptop.LastSeen = &seen2
+	r2.tn.snap = &tailnet.Snapshot{PolicySHA256: "a", Nodes: []types.Node{laptop}}
+	r2.src.Check(t.Context())
+	if len(r2.notes.got) != 0 {
+		t.Fatalf("1h threshold reported after 45m: %+v", r2.notes.got)
+	}
+
+	if got := notify.RuleFor(KindServerOffline).MailCooldown; got != ServerOfflineMailCooldown {
+		t.Errorf("default cooldown %s", got)
+	}
+	SetServerOfflineMailCooldown(0)
+	t.Cleanup(func() { SetServerOfflineMailCooldown(ServerOfflineMailCooldown) })
+	if r := notify.RuleFor(KindServerOffline); r.MailCooldown != 0 || r.HourlyCap != 20 || r.Window != untilResolved {
+		t.Errorf("rule after setting 0: %+v", r)
+	}
+}
+
+func TestServerOfflineCanBeInfo(t *testing.T) {
+	for _, tt := range []struct{ setting, want string }{{"", notify.Important}, {notify.Info, notify.Info}} {
+		r := newRig(t)
+		r.src.ServerOfflineSeverity = tt.setting
+		seen := r.clock.Add(-2 * time.Hour)
+		offline := false
+		n := node(8, "desk-pc")
+		n.Tags = []string{"tag:server"}
+		n.IsOnline, n.LastSeen = &offline, &seen
+		r.tn.snap = &tailnet.Snapshot{PolicySHA256: "a", Nodes: []types.Node{n}}
+		r.src.Check(t.Context())
+		if len(r.notes.got) != 1 || r.notes.got[0].Severity != tt.want {
+			t.Errorf("setting %q: %+v", tt.setting, r.notes.got)
+		}
+	}
+}
+
+func TestKindListCoversEveryKindOnce(t *testing.T) {
+	ks := Kinds()
+	if len(ks) != 22 {
+		t.Fatalf("%d kinds, want 22", len(ks))
+	}
+	seen := map[string]bool{}
+	count := map[string]int{}
+	for _, k := range ks {
+		if seen[k.Kind] {
+			t.Errorf("%s listed twice", k.Kind)
+		}
+		seen[k.Kind] = true
+		count[k.Severity]++
+		if k.Label == "" || k.Description == "" || strings.Contains(k.Description, "\n") {
+			t.Errorf("%s: label %q description %q", k.Kind, k.Label, k.Description)
+		}
+	}
+	if count[notify.Critical] != 7 || count[notify.Important] != 11 || count[notify.Info] != 4 {
+		t.Errorf("per severity %v", count)
+	}
+	if seen[notify.KindMailFailing] {
+		t.Error("the in-app-only mail failure kind is listed")
+	}
+	for _, kind := range []string{KindFailedLogins, KindSudoLocked, KindNewSource, KindAccountPending, KindAccountChanged,
+		KindAPIKeyChanged, KindPreAuthChanged, KindPolicySaved, KindPolicyBroken, KindPolicyTests, KindDeviceChanged,
+		KindRoutesPending, KindHeadscaleDown, KindHeadscaleBack, KindVersionMismatch, KindNodeExpiring, KindServerOffline,
+		KindPreAuthExpiring, KindDatabaseSize, KindPasskeyChanged, KindPasskeyClone, keyreminder.Kind} {
+		if _, ok := LookupKind(kind); !ok {
+			t.Errorf("%s missing", kind)
+		}
+	}
+	if _, ok := LookupKind("x.unknown"); ok {
+		t.Error("unknown kind found")
+	}
+}
+
+func TestServerOfflineIsListedUnderItsConfiguredSeverity(t *testing.T) {
+	t.Cleanup(func() { SetServerOfflineSeverity(notify.Important) })
+	if k, _ := LookupKind(KindServerOffline); k.Severity != notify.Important {
+		t.Errorf("default %s", k.Severity)
+	}
+	SetServerOfflineSeverity(notify.Info)
+	if k, _ := LookupKind(KindServerOffline); k.Severity != notify.Info {
+		t.Errorf("info %s", k.Severity)
 	}
 }

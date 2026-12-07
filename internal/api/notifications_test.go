@@ -264,3 +264,130 @@ func TestResolvedNotificationLeavesTheBell(t *testing.T) {
 		t.Errorf("all = %+v, want the resolved one", all.Notifications)
 	}
 }
+
+type prefsBody struct {
+	Critical, Important, Info bool
+	Kinds                     []struct {
+		Kind, Label, Description, Severity string
+		Email, Overridden                  bool
+	}
+}
+
+func (r *noteRig) prefs(t *testing.T) map[string]struct {
+	sev               string
+	email, overridden bool
+} {
+	t.Helper()
+	resp := r.api.DoCtx(r.as(t, r.me, false).Context(), http.MethodGet, "/api/me/notifications")
+	if resp.Code != http.StatusOK {
+		t.Fatalf("get: %d %s", resp.Code, resp.Body)
+	}
+	var b prefsBody
+	if err := json.Unmarshal(resp.Body.Bytes(), &b); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]struct {
+		sev               string
+		email, overridden bool
+	}{}
+	for _, k := range b.Kinds {
+		if k.Label == "" || k.Description == "" {
+			t.Errorf("%s has no label or description", k.Kind)
+		}
+		out[k.Kind] = struct {
+			sev               string
+			email, overridden bool
+		}{k.Severity, k.Email, k.Overridden}
+	}
+
+	return out
+}
+
+func TestPerKindEmailChoices(t *testing.T) {
+	r := newNoteRig(t)
+	on := r.as(t, r.me, true).Context()
+	base := map[string]any{"email": "", "critical": true, "important": true, "info": false}
+	with := func(kinds ...map[string]any) map[string]any {
+		b := map[string]any{}
+		for k, v := range base {
+			b[k] = v
+		}
+		b["kinds"] = kinds
+
+		return b
+	}
+
+	// every kind, effective from the severity switches, none overridden
+	got := r.prefs(t)
+	if len(got) != 22 {
+		t.Fatalf("%d kinds", len(got))
+	}
+	if k := got["node.offline"]; k.sev != "important" || !k.email || k.overridden {
+		t.Errorf("node.offline = %+v", k)
+	}
+	if k := got["device.changed"]; k.sev != "info" || k.email || k.overridden {
+		t.Errorf("device.changed = %+v", k)
+	}
+
+	// mute one important kind, ask for one info kind
+	resp := r.api.DoCtx(on, http.MethodPut, "/api/me/notifications", with(
+		map[string]any{"kind": "node.offline", "email": false},
+		map[string]any{"kind": "device.changed", "email": true}))
+	if resp.Code != http.StatusOK {
+		t.Fatalf("set: %d %s", resp.Code, resp.Body)
+	}
+	got = r.prefs(t)
+	if k := got["node.offline"]; k.email || !k.overridden {
+		t.Errorf("node.offline after mute = %+v", k)
+	}
+	if k := got["device.changed"]; !k.email || !k.overridden {
+		t.Errorf("device.changed after = %+v", k)
+	}
+	if k := got["routes.pending"]; !k.email || k.overridden {
+		t.Errorf("others changed: %+v", k)
+	}
+	entries, _ := r.st.ListAudit(t.Context(), store.AuditFilter{Action: "account.notify_prefs"})
+	if len(entries) != 1 || !strings.Contains(string(entries[0].After), `"node.offline":false`) {
+		t.Errorf("audit = %+v", entries)
+	}
+
+	// a PUT without kinds leaves the choices alone
+	if resp = r.api.DoCtx(on, http.MethodPut, "/api/me/notifications", base); resp.Code != http.StatusOK {
+		t.Fatalf("plain put: %d", resp.Code)
+	}
+	if k := r.prefs(t)["node.offline"]; !k.overridden {
+		t.Error("a PUT without kinds cleared a choice")
+	}
+
+	// reset one: back to the severity switch
+	if resp = r.api.DoCtx(on, http.MethodPut, "/api/me/notifications", with(map[string]any{"kind": "node.offline", "default": true})); resp.Code != http.StatusOK {
+		t.Fatalf("reset: %d %s", resp.Code, resp.Body)
+	}
+	if k := r.prefs(t)["node.offline"]; !k.email || k.overridden {
+		t.Errorf("after reset = %+v", k)
+	}
+
+	// unknown or repeated kinds are refused, and nothing is saved
+	for _, bad := range []map[string]any{
+		with(map[string]any{"kind": "x.unknown", "email": true}),
+		with(map[string]any{"kind": "mail.failing", "email": true}),
+		with(map[string]any{"kind": "node.offline", "email": true}, map[string]any{"kind": "node.offline", "default": true}),
+	} {
+		if resp = r.api.DoCtx(on, http.MethodPut, "/api/me/notifications", bad); resp.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%v: %d", bad["kinds"], resp.Code)
+		}
+	}
+	if k := r.prefs(t)["node.offline"]; k.overridden {
+		t.Error("a refused request saved a choice")
+	}
+
+	// still needs sudo to change, and is admin-only to read
+	if resp = r.api.DoCtx(r.as(t, r.me, false).Context(), http.MethodPut, "/api/me/notifications", with(map[string]any{"kind": "node.offline", "email": false})); resp.Code != http.StatusForbidden {
+		t.Errorf("without sudo: %d", resp.Code)
+	}
+	member := r.me
+	member.Role = store.RoleMember
+	if resp = r.api.DoCtx(r.as(t, member, false).Context(), http.MethodGet, "/api/me/notifications"); resp.Code != http.StatusForbidden {
+		t.Errorf("member get: %d", resp.Code)
+	}
+}

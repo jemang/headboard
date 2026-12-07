@@ -29,11 +29,14 @@ const (
 	HeadscaleDownAfter   = 5 * time.Minute
 	HeadscaleRemail      = 6 * time.Hour
 	NodeExpiryWarning    = 7 * 24 * time.Hour
-	ServerOfflineAfter   = 30 * time.Minute
-	PreAuthKeyWarning    = 3 * 24 * time.Hour
-	DatabaseSizeWarning  = 512 << 20
-	SlowCheckEvery       = time.Hour
-	knownSourcesKept     = 20
+	// ServerOfflineAfter and ServerOfflineMailCooldown are the defaults of
+	// HEADBOARD_SERVER_OFFLINE_AFTER and HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN.
+	ServerOfflineAfter        = 30 * time.Minute
+	ServerOfflineMailCooldown = 6 * time.Hour
+	PreAuthKeyWarning         = 3 * 24 * time.Hour
+	DatabaseSizeWarning       = 512 << 20
+	SlowCheckEvery            = time.Hour
+	knownSourcesKept          = 20
 )
 
 // Kinds, with their rules. Every kind has an hourly cap so nothing can flood.
@@ -82,7 +85,7 @@ func init() {
 		KindHeadscaleBack:   {Window: mergeQuickRepeats, HourlyCap: 5},
 		KindVersionMismatch: {Window: untilResolved, HourlyCap: 5},
 		KindNodeExpiring:    {Window: untilResolved, HourlyCap: 20},
-		KindServerOffline:   {Window: untilResolved, HourlyCap: 20},
+		KindServerOffline:   {Window: untilResolved, HourlyCap: 20, MailCooldown: ServerOfflineMailCooldown},
 		KindPreAuthExpiring: {Window: untilResolved, HourlyCap: 20},
 		KindDatabaseSize:    {Window: untilResolved, HourlyCap: 2},
 		KindPasskeyChanged:  {Window: mergeQuickRepeats, HourlyCap: 20},
@@ -90,6 +93,17 @@ func init() {
 	} {
 		notify.SetRule(kind, r)
 	}
+}
+
+// SetServerOfflineMailCooldown sets how long after a server-offline e-mail
+// the next offline episode of the same device stays in-app only. A laptop
+// tagged as a server sleeps and wakes all day; each episode is still listed
+// under Notifications, but the inbox gets one e-mail per cooldown. Zero
+// e-mails every episode.
+func SetServerOfflineMailCooldown(d time.Duration) {
+	r := notify.RuleFor(KindServerOffline)
+	r.MailCooldown = max(d, 0)
+	notify.SetRule(KindServerOffline, r)
 }
 
 // Notifier raises and resolves notifications.
@@ -135,6 +149,12 @@ type Sources struct {
 	Versions VersionSource
 	// DatabaseSize reports the database's size on disk; nil skips the check.
 	DatabaseSize func() (int64, error)
+	// ServerOfflineAfter is how long a tagged device must be offline before
+	// it is reported; zero is the ServerOfflineAfter default.
+	ServerOfflineAfter time.Duration
+	// ServerOfflineSeverity is notify.Important (also when empty) or
+	// notify.Info, which does not e-mail unless an admin asked for info.
+	ServerOfflineSeverity string
 
 	once  sync.Once
 	queue chan store.AuditEntry

@@ -272,6 +272,12 @@ func run() error {
 
 	// Security and maintenance notifications: the audit log through the
 	// store's hook, the rest from the watcher's snapshot and status.
+	if cfg.ServerOffline.Problem != "" {
+		log.Warn("server-offline setting not usable; using the default", "problem", cfg.ServerOffline.Problem)
+	}
+	alerts.SetServerOfflineMailCooldown(cfg.ServerOffline.MailCooldown)
+	alerts.SetServerOfflineSeverity(cfg.ServerOffline.Severity)
+
 	sources := &alerts.Sources{
 		Notify:  notes,
 		Store:   st,
@@ -281,6 +287,8 @@ func run() error {
 		DatabaseSize: func() (int64, error) {
 			return databaseSize(store.Path(cfg.DatabaseURL))
 		},
+		ServerOfflineAfter:    cfg.ServerOffline.After,
+		ServerOfflineSeverity: cfg.ServerOffline.Severity,
 	}
 	sources.Versions = versions
 

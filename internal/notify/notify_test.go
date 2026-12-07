@@ -391,3 +391,168 @@ func TestNotificationMailThroughFakeSMTP(t *testing.T) {
 		t.Error("password in the message")
 	}
 }
+
+// A device that goes offline again and again gets a notification for every
+// episode but one e-mail per cooldown, and a restart does not reset that:
+// the last e-mail is read from the notifications themselves.
+func TestMailCooldownHoldsBackRepeatEpisodesOfOneKey(t *testing.T) {
+	r := newRig(t)
+	owner := r.admin(t, "owner@example.com", store.RoleOwner)
+	SetRule("x.offline", Rule{Window: 0, HourlyCap: 20, MailCooldown: 6 * time.Hour})
+
+	episode := func(key string) episodeResult {
+		t.Helper()
+		out, err := r.svc.Notify(t.Context(), Event{Kind: "x.offline", Severity: Important, Title: "Server " + key + " is offline", DedupeKey: "x.offline:" + key})
+		if err != nil || !out.Created {
+			t.Fatalf("notify: %+v %v", out, err)
+		}
+		r.svc.Deliver(t.Context())
+		r.clock = r.clock.Add(20 * time.Minute)
+		if err := r.svc.Resolve(t.Context(), "x.offline:"+key); err != nil {
+			t.Fatal(err)
+		}
+
+		return episodeResult{Mailed: out.Mailed, Sent: len(r.mail.got)}
+	}
+
+	if o := episode("db"); !o.Mailed || o.Sent != 1 {
+		t.Fatalf("episode 1: %+v", o)
+	}
+
+	// back online and offline again two hours later, after a restart
+	r.clock = r.clock.Add(2 * time.Hour)
+	r.svc = &Service{Store: r.st, Mailer: r.mail, PublicURL: "https://headboard.example", Log: r.svc.Log, Now: func() time.Time { return r.clock }}
+	if o := episode("db"); o.Mailed || o.Sent != 1 {
+		t.Fatalf("episode 2 within the cooldown: %+v", o)
+	}
+	// another device is not held back by the first
+	if o := episode("web"); !o.Mailed || o.Sent != 2 {
+		t.Fatalf("other device: %+v", o)
+	}
+
+	// past six hours since the first e-mail
+	r.clock = r.clock.Add(4 * time.Hour)
+	if o := episode("db"); !o.Mailed || o.Sent != 3 {
+		t.Fatalf("episode 3 after the cooldown: %+v", o)
+	}
+
+	// every episode is listed in-app
+	n := 0
+	for _, l := range r.list(t, owner) {
+		if strings.HasPrefix(l.Title, "Server db") {
+			n++
+		}
+	}
+	if n != 3 {
+		t.Errorf("db episodes listed = %d, want 3", n)
+	}
+
+	// zero e-mails every episode
+	SetRule("x.offline", Rule{Window: 0, HourlyCap: 20})
+	if o := episode("db"); !o.Mailed {
+		t.Errorf("no cooldown: %+v", o)
+	}
+}
+
+type episodeResult struct {
+	Mailed bool
+	Sent   int
+}
+
+// Switching HEADBOARD_SERVER_OFFLINE_SEVERITY to info and restarting: the
+// first check repeats the event, which merges into the open notification and
+// gives it the new severity, without a second e-mail.
+func TestOpenNotificationTakesTheNewSeverityOnMerge(t *testing.T) {
+	r := newRig(t)
+	owner := r.admin(t, "owner@example.com", store.RoleOwner)
+	SetRule("x.offline2", Rule{Window: 0, HourlyCap: 20, MailCooldown: 6 * time.Hour})
+	e := Event{Kind: "x.offline2", Severity: Important, Title: "Server db is offline", DedupeKey: "x.offline2:db"}
+	if _, err := r.svc.Notify(t.Context(), e); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.Deliver(t.Context())
+
+	r.clock = r.clock.Add(time.Hour)
+	e.Severity = Info
+	out, err := r.svc.Notify(t.Context(), e)
+	if err != nil || out.Created || out.Mailed {
+		t.Fatalf("merge: %+v %v", out, err)
+	}
+	r.svc.Deliver(t.Context())
+	l := r.list(t, owner)
+	if len(l) != 1 || l[0].Severity != Info || len(r.mail.got) != 1 {
+		t.Fatalf("list %+v, mails %d", l, len(r.mail.got))
+	}
+}
+
+// A per-kind choice decides over the severity switch, both ways, for every
+// severity; without one the switch decides as before. In-app is untouched.
+func TestKindChoiceDecidesOverTheSeveritySwitch(t *testing.T) {
+	for _, sev := range []string{Critical, Important, Info} {
+		t.Run(sev, func(t *testing.T) {
+			r := newRig(t)
+			owner := r.admin(t, "owner@example.com", store.RoleOwner)
+			// the switch for this severity: on for the "muted" case, off for "forced"
+			setSwitch := func(on bool) {
+				p := store.NotifyPrefs{Critical: owner.EmailCritical, Important: owner.EmailImportant, Info: owner.EmailInfo}
+				switch sev {
+				case Critical:
+					p.Critical = on
+				case Important:
+					p.Important = on
+				default:
+					p.Info = on
+				}
+				if _, err := r.st.SetNotifyPrefs(t.Context(), owner.ID, p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			send := func(kind string) {
+				t.Helper()
+				if _, err := r.svc.Notify(t.Context(), Event{Kind: kind, Severity: sev, Title: kind + " happened", DedupeKey: kind + ":" + sev}); err != nil {
+					t.Fatal(err)
+				}
+				r.svc.Deliver(t.Context())
+			}
+
+			setSwitch(true)
+			send("x.plain") // no choice: the switch (on) decides
+			if err := r.st.SetKindEmailOverrides(t.Context(), owner.ID, map[string]bool{"x.muted": false, "x.forced": true}, nil); err != nil {
+				t.Fatal(err)
+			}
+			send("x.muted") // switch on, kind off: no e-mail
+			setSwitch(false)
+			send("x.forced") // switch off, kind on: e-mail
+			send("x.plain2") // no choice: the switch (off) decides
+
+			var subjects []string
+			for _, m := range r.mail.got {
+				subjects = append(subjects, m.subject)
+			}
+			want := []string{"[Headboard] " + SeverityLabel(sev) + ": x.plain happened", "[Headboard] " + SeverityLabel(sev) + ": x.forced happened"}
+			if strings.Join(subjects, "|") != strings.Join(want, "|") {
+				t.Errorf("mailed %q, want %q", subjects, want)
+			}
+			if l := r.list(t, owner); len(l) != 4 {
+				t.Errorf("in-app notifications = %d, want 4", len(l))
+			}
+		})
+	}
+}
+
+func TestWantsKind(t *testing.T) {
+	on, off := true, false
+	u := store.User{EmailCritical: true, EmailImportant: false}
+	for _, tt := range []struct {
+		sev  string
+		own  *bool
+		want bool
+	}{
+		{Critical, nil, true}, {Important, nil, false}, {Info, nil, false},
+		{Critical, &off, false}, {Important, &on, true}, {Info, &on, true},
+	} {
+		if got := WantsKind(u, tt.sev, tt.own); got != tt.want {
+			t.Errorf("%s %v: %v", tt.sev, tt.own, got)
+		}
+	}
+}

@@ -220,3 +220,58 @@ func TestBadPasskeyConfigDoesNotStopStart(t *testing.T) {
 		t.Errorf("want passkeys off naming the IP, got %+v", c.Passkeys)
 	}
 }
+
+func TestServerOfflineSettings(t *testing.T) {
+	for _, tt := range []struct {
+		name, after, cooldown string
+		wantAfter, wantCool   time.Duration
+		problem               string
+	}{
+		{"defaults", "", "", 30 * time.Minute, 6 * time.Hour, ""},
+		{"set", "2h", "12h", 2 * time.Hour, 12 * time.Hour, ""},
+		{"zero cooldown e-mails every time", "", "0", 30 * time.Minute, 0, ""},
+		{"the minimum", "5m", "0s", 5 * time.Minute, 0, ""},
+		{"below the minimum", "1m", "", 30 * time.Minute, 6 * time.Hour, "below the 5m minimum"},
+		{"not a duration", "soon", "often", 30 * time.Minute, 6 * time.Hour, "HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN"},
+		{"negative cooldown", "", "-1h", 30 * time.Minute, 6 * time.Hour, "negative"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := loadServerOffline(tt.after, tt.cooldown, "")
+			if got.After != tt.wantAfter || got.MailCooldown != tt.wantCool {
+				t.Errorf("got %s / %s, want %s / %s", got.After, got.MailCooldown, tt.wantAfter, tt.wantCool)
+			}
+			if (tt.problem == "") != (got.Problem == "") || !strings.Contains(got.Problem, tt.problem) {
+				t.Errorf("problem %q, want %q", got.Problem, tt.problem)
+			}
+		})
+	}
+}
+
+// A bad value is a warning, never a failed start.
+func TestBadServerOfflineSettingDoesNotStopStart(t *testing.T) {
+	t.Setenv("HEADSCALE_URL", "https://hs.example.com")
+	t.Setenv("HEADSCALE_API_KEY", "fake-key")
+	t.Setenv("HEADBOARD_PUBLIC_URL", "https://headboard.example.com")
+	t.Setenv("HEADBOARD_SERVER_OFFLINE_AFTER", "30")
+	t.Setenv("HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN", "1m")
+	t.Setenv("HEADBOARD_SERVER_OFFLINE_SEVERITY", "loud")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.ServerOffline.After != 30*time.Minute || c.ServerOffline.MailCooldown != time.Minute || c.ServerOffline.Severity != "important" || c.ServerOffline.Problem == "" {
+		t.Errorf("got %+v", c.ServerOffline)
+	}
+}
+
+func TestServerOfflineSeverity(t *testing.T) {
+	for in, want := range map[string]string{"": "important", "important": "important", "info": "info", " Info ": "info", "critical": "important", "low": "important"} {
+		got := loadServerOffline("", "", in)
+		if got.Severity != want {
+			t.Errorf("%q: severity %q, want %q", in, got.Severity, want)
+		}
+		if bad := want == "important" && in != "" && in != "important"; bad != (got.Problem != "") {
+			t.Errorf("%q: problem %q", in, got.Problem)
+		}
+	}
+}

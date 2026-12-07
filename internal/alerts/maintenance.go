@@ -272,11 +272,11 @@ func (s *Sources) nodes(ctx context.Context, nodes []types.Node, now time.Time) 
 		}
 
 		online := n.IsOnline != nil && *n.IsOnline
-		if n.IsTagged() && !online && n.LastSeen != nil && now.Sub(*n.LastSeen) >= ServerOfflineAfter {
+		if n.IsTagged() && !online && n.LastSeen != nil && now.Sub(*n.LastSeen) >= s.serverOfflineAfter() {
 			key := KindServerOffline + ":" + id
 			still[key] = true
 			s.raise(ctx, notify.Event{
-				Kind: KindServerOffline, Severity: notify.Important,
+				Kind: KindServerOffline, Severity: s.serverOfflineSeverity(),
 				Title: "Server " + nodeName(n) + " is offline",
 				Body:  "Last seen " + n.LastSeen.UTC().Format("2006-01-02 15:04 MST") + ". Tagged devices are servers, which are expected to stay online.",
 				Link:  link, DedupeKey: key,
@@ -287,6 +287,24 @@ func (s *Sources) nodes(ctx context.Context, nodes []types.Node, now time.Time) 
 	for _, prefix := range []string{KindNodeExpiring + ":", KindRoutesPending + ":", KindServerOffline + ":"} {
 		s.settle(ctx, prefix, still)
 	}
+}
+
+func (s *Sources) serverOfflineAfter() time.Duration {
+	if s.ServerOfflineAfter > 0 {
+		return s.ServerOfflineAfter
+	}
+
+	return ServerOfflineAfter
+}
+
+// serverOfflineSeverity is the configured severity. An open notification
+// takes it on at the first check after a restart: the event merges into it.
+func (s *Sources) serverOfflineSeverity() string {
+	if s.ServerOfflineSeverity == notify.Info {
+		return notify.Info
+	}
+
+	return notify.Important
 }
 
 // pendingRoutes are routes a device advertises that are not approved.
