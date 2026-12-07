@@ -4,6 +4,8 @@ export function paletteDestinations(capabilities: string[]) {
   const can = (c: string) => capabilities.includes(c)
 
   return [
+    // The landing page for every role that sees the whole tailnet (lib/dashboard.ts).
+    { id: 'dashboard', label: 'Dashboard', short: 'Home', to: '/dashboard', show: can('view:all') },
     { id: 'devices', label: can('view:all') ? 'Devices' : 'My devices', short: 'Devices', to: '/devices', show: true },
     { id: 'acl', label: 'Access control', short: 'Access', to: '/acl', show: can('manage:policy') },
     { id: 'people', label: 'People', short: 'People', to: '/people', show: can('manage:users') },

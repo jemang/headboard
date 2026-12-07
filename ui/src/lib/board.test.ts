@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Device } from './api'
-import { boardRows } from './board'
+import { boardRows, filterFromParam as fromParam, tagSuggestions } from './board'
 
 const d = (over: Partial<Device>): Device => ({
   id: 1, name: 'a', hostname: 'a', ips: ['100.64.0.1'], online: false, expired: false, ephemeral: false, exitNode: false, mine: false, ...over,
@@ -27,6 +27,21 @@ describe('boardRows', () => {
     expect(names(boardRows(devices, '', 'tagged', 'name'))).toEqual(['web-1'])
   })
 
+  it('filters offline servers (tagged and offline) and keys expiring within 7 days', () => {
+    const now = Date.parse('2026-12-07T12:00:00Z')
+    const day = 86_400_000
+    const set = [
+      d({ id: 1, name: 'web-1', online: true, tags: ['tag:server'] }),
+      d({ id: 2, name: 'db-1', tags: ['tag:db'] }),
+      d({ id: 3, name: 'laptop' }),
+      d({ id: 4, name: 'phone', online: true, expiry: new Date(now + 2 * day).toISOString() }),
+      d({ id: 5, name: 'later', online: true, expiry: new Date(now + 8 * day).toISOString() }),
+      d({ id: 6, name: 'gone', expired: true, expiry: new Date(now - day).toISOString() }),
+    ]
+    expect(names(boardRows(set, '', 'servers-offline', 'name', now))).toEqual(['db-1'])
+    expect(names(boardRows(set, '', 'expiring', 'name', now))).toEqual(['phone'])
+  })
+
   it('searches name, owner, tag and address', () => {
     expect(names(boardRows(devices, 'ALICE', 'all', 'name'))).toEqual(['alice-laptop'])
     expect(names(boardRows(devices, 'prod', 'all', 'name'))).toEqual(['web-1'])
@@ -45,5 +60,28 @@ describe('boardRows', () => {
     const copy = [...devices]
     boardRows(devices, '', 'all', 'status')
     expect(devices).toEqual(copy)
+  })
+})
+
+describe('filterFromParam', () => {
+  it('starts the board on the filter a link asked for, when the role has that chip', () => {
+    expect(fromParam('offline', true)).toBe('offline')
+    expect(fromParam('tagged', true)).toBe('tagged')
+    expect(fromParam('offline', false)).toBe('offline')
+    expect(fromParam('tagged', false)).toBe('all')
+    expect(fromParam('online', true)).toBe('online')
+    expect(fromParam('servers-offline', true)).toBe('servers-offline')
+    expect(fromParam('expiring', true)).toBe('expiring')
+    expect(fromParam('expiring', false)).toBe('all')
+    expect(fromParam('nope', true)).toBe('all')
+    expect(fromParam(null, true)).toBe('all')
+  })
+})
+
+describe('tagSuggestions', () => {
+  it('offers policy tags matching the draft, leaving out chosen ones, at most eight', () => {
+    expect(tagSuggestions(['tag:ci', 'tag:prod', 'tag:db'], 'P', ['tag:db'])).toEqual(['tag:prod'])
+    expect(tagSuggestions(['tag:ci', 'tag:db'], '', ['tag:db'])).toEqual(['tag:ci'])
+    expect(tagSuggestions(Array.from({ length: 12 }, (_, i) => `tag:t${i}`), 'tag', [])).toHaveLength(8)
   })
 })

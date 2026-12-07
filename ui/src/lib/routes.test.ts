@@ -21,8 +21,20 @@ describe('parseLocation', () => {
 })
 
 describe('resolveRoute', () => {
-  it('sends a signed-in person on /login to devices', () => {
-    expect(resolveRoute('/login', owner)).toEqual({ redirect: '/devices' })
+  it('sends a signed-in person on /login to their landing page', () => {
+    expect(resolveRoute('/login', owner)).toEqual({ redirect: '/dashboard' })
+    expect(resolveRoute('/login', auditor)).toEqual({ redirect: '/dashboard' })
+    expect(resolveRoute('/login', member)).toEqual({ redirect: '/devices' })
+  })
+
+  it('lands roles that see the whole tailnet on the dashboard, members on their devices', () => {
+    for (const caps of [owner, netAdmin, auditor]) {
+      expect(resolveRoute('/', caps)).toEqual({ route: 'dashboard' })
+      expect(resolveRoute('/dashboard', caps)).toEqual({ route: 'dashboard' })
+    }
+    expect(resolveRoute('/dashboard', member)).toEqual({ redirect: '/devices' })
+    // deep links keep working
+    expect(resolveRoute('/devices', owner)).toEqual({ route: 'devices' })
   })
 
   // QA finding 7: an unknown URL silently became /devices
@@ -36,13 +48,13 @@ describe('resolveRoute', () => {
     expect(resolveRoute('/acl/', owner)).toEqual({ route: 'acl' })
   })
 
-  it('renders devices at / and /devices', () => {
+  it('renders devices at / and /devices for a member', () => {
     expect(resolveRoute('/', member)).toEqual({ route: 'devices' })
     expect(resolveRoute('/devices', member)).toEqual({ route: 'devices' })
   })
 
   it('redirects a page the role cannot open', () => {
-    expect(resolveRoute('/people', netAdmin)).toEqual({ redirect: '/devices' })
+    expect(resolveRoute('/people', netAdmin)).toEqual({ redirect: '/dashboard' })
     expect(resolveRoute('/acl', member)).toEqual({ redirect: '/devices' })
   })
 
@@ -60,13 +72,13 @@ describe('resolveRoute', () => {
 describe('navItems', () => {
   it('gives an owner four primary tabs plus more', () => {
     const n = navItems(owner)
-    expect(n.primary.map((i) => i.short)).toEqual(['Devices', 'Access', 'SSH', 'People'])
-    expect(n.more.map((i) => i.id)).toEqual(['keys', 'activity', 'notifications', 'help', 'account'])
+    expect(n.primary.map((i) => i.short)).toEqual(['Home', 'Devices', 'Access', 'People'])
+    expect(n.more.map((i) => i.id)).toEqual(['ssh', 'keys', 'activity', 'notifications', 'help', 'account'])
   })
 
   it('gives a network admin devices and access', () => {
     const n = navItems(netAdmin)
-    expect(n.primary.map((i) => i.short)).toEqual(['Devices', 'Access'])
+    expect(n.primary.map((i) => i.short)).toEqual(['Home', 'Devices', 'Access'])
     expect(n.more.map((i) => i.id)).toEqual(['keys', 'activity', 'help', 'account'])
   })
 
@@ -76,6 +88,6 @@ describe('navItems', () => {
   })
 
   it('keeps the desktop rail order', () => {
-    expect(navItems(owner).all.map((i) => i.id)).toEqual(['devices', 'acl', 'people', 'ssh', 'keys', 'activity', 'notifications', 'help', 'account'])
+    expect(navItems(owner).all.map((i) => i.id)).toEqual(['dashboard', 'devices', 'acl', 'people', 'ssh', 'keys', 'activity', 'notifications', 'help', 'account'])
   })
 })

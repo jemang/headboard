@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChipRadios } from '../components/ChipRadios'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type Device, type DeviceRules, type EffectiveRule, type Me } from '../lib/api'
@@ -12,7 +12,7 @@ import { useToast } from '../components/toastContext'
 import { devicePulse } from '../lib/devicePulse'
 import { accessibleDevices, ownedDevices, type AccessibleDevice } from '../lib/deviceAccess'
 import { approveRoutes, revokeRoutes, routeSummary } from '../lib/deviceRouting'
-import { boardRows, FILTERS, SORTS, type DeviceFilter, type DeviceSort } from '../lib/board'
+import { boardRows, filterFromParam, FILTERS, SORTS, tagSuggestions, type DeviceFilter, type DeviceSort } from '../lib/board'
 import type { NeedItem } from '../lib/needs'
 import { Link } from '../lib/router'
 import { useRouter } from '../lib/routerContext'
@@ -33,7 +33,7 @@ export function Devices({ me, needs }: { me: Me; needs: NeedItem[] }) {
   const selected = Number(search.get('device')) || null
   const section = search.get('section')
   const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState<DeviceFilter>('all')
+  const [filter, setFilter] = useState<DeviceFilter>(() => filterFromParam(search.get('filter'), me.capabilities.includes('view:all')))
   const [sort, setSort] = useState<DeviceSort>('name')
   const wide = useMediaQuery(MD)
 
@@ -141,6 +141,7 @@ export function Devices({ me, needs }: { me: Me; needs: NeedItem[] }) {
               pending={devices.isPending}
               filtered={filtered}
               onSelect={open}
+              emptyHint={me.linked ? undefined : UNLINKED_HINT}
             />
           </Section>
           <Section title="Devices I can access" actions={<span className="text-xs text-muted-foreground">based on active Grants</span>}>
@@ -156,6 +157,7 @@ export function Devices({ me, needs }: { me: Me; needs: NeedItem[] }) {
                 pending={devices.isPending || policyPending}
                 filtered={filtered}
                 hasOwnedDevices={mine.length > 0}
+                unlinked={!me.linked}
               />
             )}
           </Section>
@@ -188,7 +190,9 @@ function FilterRow({
   const chips = admin ? FILTERS : FILTERS.filter((f) => f.id === 'all' || f.id === 'online' || f.id === 'offline')
 
   return (
-    <div className="flex flex-col gap-3 md:flex-row md:items-center">
+    // From md up: search and sort share a row, the chips get the full row
+    // below, so eight chips never wrap unevenly beside the search box.
+    <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center">
       <div className="relative md:w-64">
         <Search
           aria-hidden
@@ -197,7 +201,9 @@ function FilterRow({
         />
         <Input aria-label="Find a device" value={query} onChange={setQuery} placeholder="Find a device, owner, tag or IP" className="w-full pl-9" />
       </div>
-      <ChipRadios items={chips} value={filter} onChange={setFilter} />
+      <div className="min-w-0 md:order-last md:basis-full">
+        <ChipRadios items={chips} value={filter} onChange={setFilter} />
+      </div>
       <label className="flex items-center gap-2 text-sm text-muted-foreground md:ml-auto">
         Sort
         <select
@@ -245,6 +251,7 @@ function DeviceBoard({
   pending,
   filtered,
   onSelect,
+  emptyHint = 'Enrol one from the Keys page to see it here.',
 }: {
   rows: Device[]
   wide: boolean
@@ -252,13 +259,15 @@ function DeviceBoard({
   filtered: boolean
   onSelect: (id: number) => void
   flips: Map<number, { field: FlipField; key: number }>
+  /** What to do when there are none; an unlinked member cannot enrol yet. */
+  emptyHint?: string
 }) {
   const full = useMediaQuery(XL)
   const empty = (
     <Empty
       icon={Laptop}
       title="No devices"
-      hint={filtered ? 'Nothing matches the current filter.' : 'Enrol one from the Keys page to see it here.'}
+      hint={filtered ? 'Nothing matches the current filter.' : emptyHint}
     />
   )
 
@@ -331,24 +340,29 @@ function DeviceBoard({
   )
 }
 
+/** Agrees with the banner: an unlinked member waits for an admin, and cannot enrol yet. */
+const UNLINKED_HINT = 'Your devices appear here once an administrator links your account.'
+
 function AccessibleBoard({
   rows,
   wide,
   pending,
   filtered,
   hasOwnedDevices,
+  unlinked = false,
 }: {
   rows: AccessibleDevice[]
   wide: boolean
   pending: boolean
   filtered: boolean
   hasOwnedDevices: boolean
+  unlinked?: boolean
 }) {
   const empty = (
     <Empty
       icon={Laptop}
       title="No accessible devices"
-      hint={filtered ? 'Nothing matches the current filter.' : hasOwnedDevices ? 'The active Grants do not expose other tailnet devices.' : 'Enrol a device to see what it can access.'}
+      hint={filtered ? 'Nothing matches the current filter.' : unlinked ? UNLINKED_HINT : hasOwnedDevices ? 'The active Grants do not expose other tailnet devices.' : 'Enrol a device to see what it can access.'}
     />
   )
 
@@ -420,6 +434,39 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
   const policy = useQuery({ queryKey: ['policy'], queryFn: api.policy })
   const knownTags = policy.data?.tokens.tags ?? []
   const issues = editingTags === null ? [] : tagIssues(tagsToSave(editingTags, tagDraft), policy.data ? knownTags : undefined)
+  const suggestions = editingTags === null ? [] : tagSuggestions(knownTags, tagDraft, editingTags)
+  const listOpen = tagSuggestionsOpen && suggestions.length > 0
+
+  // The tag field's Escape must not reach the drawer, whose own listener sits
+  // on the drawer element and would close it with the edit unsaved. A native
+  // listener on the input runs first: Escape closes the list, then cancels the
+  // tag edit, and only a further Escape closes the drawer.
+  const tagInput = useRef<HTMLInputElement>(null)
+  const tagBox = useRef<HTMLDivElement>(null)
+  const editing = editingTags !== null
+  useEffect(() => {
+    const el = tagInput.current
+    if (!editing || !el) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      e.preventDefault()
+      if (listOpen) setTagSuggestionsOpen(false)
+      else setEditingTags(null)
+    }
+    el.addEventListener('keydown', onKey)
+    return () => el.removeEventListener('keydown', onKey)
+  }, [editing, listOpen])
+
+  // A press anywhere outside the field and its list closes the list.
+  useEffect(() => {
+    if (!listOpen) return
+    const onDown = (e: PointerEvent) => {
+      if (!tagBox.current?.contains(e.target as Node)) setTagSuggestionsOpen(false)
+    }
+    document.addEventListener('pointerdown', onDown)
+    return () => document.removeEventListener('pointerdown', onDown)
+  }, [listOpen])
   const [tab, setTab] = useState<'inbound' | 'outbound' | 'peers'>('inbound')
 
   const device = useQuery({
@@ -506,14 +553,23 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
       icon={Laptop}
       subtitle={d && <span className="break-all font-mono text-xs">{d.ips.join('  ')}</span>}
       actions={d && (d.mine || canManage) && renaming === null && editingTags === null && !reassigning && (
+        // A phone has no room for one row: icons with Remove pushed to the far
+        // end on the first row, the two labelled actions sharing the second
+        // evenly. From md up both rows dissolve into one, Remove last.
         <>
-          <IconButton icon={Pencil} label="Rename" onClick={() => setRenaming(d.name)} />
+          <div className="flex w-full items-center gap-2 md:contents">
+            <IconButton icon={Pencil} label="Rename" onClick={() => setRenaming(d.name)} />
+            {canManage && (
+              <IconButton icon={Tag} label="Edit tags" onClick={() => { setEditingTags(d.tags ?? []); setTagDraft('') }} />
+            )}
+            <IconButton icon={Trash2} variant="danger" label="Remove device" onClick={() => setConfirmDelete(true)} className="ml-auto md:order-last" />
+          </div>
           {canManage && (
-            <IconButton icon={Tag} label="Edit tags" onClick={() => { setEditingTags(d.tags ?? []); setTagDraft('') }} />
+            <div className="grid w-full auto-cols-fr grid-flow-col gap-2 md:contents">
+              <Button icon={TimerReset} onClick={() => setConfirmExpire(true)} className="justify-center">Expire key</Button>
+              {d.owner && <Button icon={ArrowRightLeft} onClick={() => setReassigning(true)} className="justify-center">Reassign</Button>}
+            </div>
           )}
-          {canManage && <Button icon={TimerReset} onClick={() => setConfirmExpire(true)}>Expire key</Button>}
-          {canManage && d.owner && <Button icon={ArrowRightLeft} onClick={() => setReassigning(true)}>Reassign</Button>}
-          <IconButton icon={Trash2} variant="danger" label="Remove device" onClick={() => setConfirmDelete(true)} className="ml-auto" />
         </>
       )}
     >
@@ -576,6 +632,7 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
 
                 {canManage && editingTags !== null && (
                     <div className="flex w-full flex-col gap-2">
+                      <div ref={tagBox} className="space-y-1">
                       <div className="relative flex flex-1 flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-1 px-1.5 py-1 transition-colors focus-within:border-accent-500">
                         {editingTags.map((tag) => {
                           const valid = !issues.some((i) => i.tag === tag)
@@ -610,7 +667,12 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
                           )
                         })}
                         <input
+                          ref={tagInput}
                           aria-label="Add a tag"
+                          aria-expanded={listOpen}
+                          aria-controls="tag-suggestions"
+                          role="combobox"
+                          aria-autocomplete="list"
                           value={tagDraft}
                           autoFocus
                           placeholder={editingTags.length === 0 ? 'tag:prod' : ''}
@@ -630,35 +692,28 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
                           }}
                           className="bare min-w-24 flex-1 bg-transparent px-1 py-0.5 font-mono text-xs outline-none placeholder:text-muted-foreground"
                         />
-
-                        {tagSuggestionsOpen && (() => {
-                          const q = tagDraft.toLowerCase()
-                          const suggestions = knownTags
-                            .filter((t) => t.toLowerCase().includes(q) && !editingTags.includes(t))
-                            .slice(0, 8)
-
-                          if (suggestions.length === 0) return null
-
-                          return (
-                            <ul className="absolute left-0 top-full z-20 mt-1 max-h-56 w-56 overflow-y-auto rounded-lg border border-border bg-surface-0 py-1 shadow-raised">
-                              {suggestions.map((s) => (
-                                <li key={s}>
-                                  <button
-                                    type="button"
-                                    className="block w-full px-2.5 py-1 text-left font-mono text-xs hover:bg-surface-2"
-                                    onMouseDown={(e) => {
-                                      e.preventDefault()
-                                      setEditingTags([...editingTags, s])
-                                      setTagDraft('')
-                                    }}
-                                  >
-                                    {s}
-                                  </button>
-                                </li>
-                              ))}
-                            </ul>
-                          )
-                        })()}
+                      </div>
+                      {/* In the flow, not floating: it pushes Save down instead of covering it. */}
+                      {listOpen && (
+                        <ul id="tag-suggestions" role="listbox" aria-label="Tag suggestions" className="max-h-40 w-full overflow-y-auto rounded-lg border border-border bg-surface-0 py-1 shadow-card sm:w-56">
+                          {suggestions.map((s) => (
+                            <li key={s} role="option" aria-selected={false}>
+                              <button
+                                type="button"
+                                tabIndex={-1}
+                                className="block w-full px-2.5 py-1.5 text-left font-mono text-xs hover:bg-surface-2"
+                                onMouseDown={(e) => {
+                                  e.preventDefault()
+                                  setEditingTags([...editingTags, s])
+                                  setTagDraft('')
+                                }}
+                              >
+                                {s}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                       </div>
                       <div className="flex gap-2">
                         <Button

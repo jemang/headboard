@@ -1,0 +1,382 @@
+import { useEffect, type ReactNode } from 'react'
+import { useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { CircleCheck, ChevronRight } from 'lucide-react'
+import { api, type AppNotification, type AuditEntry, type Device, type Health, type Me } from '../lib/api'
+import { Link } from '../lib/router'
+import { NeedsList } from '../components/NeedsList'
+import { ErrorNote } from '../components/ui'
+import { Skeleton } from '../components/Skeleton'
+import { HealthWord } from '../components/shell/HealthWord'
+import { connectionPresentation } from '../lib/headscaleConnection'
+import { describeEntry } from '../lib/activity'
+import { SEVERITY, shortTime } from '../lib/notifications'
+import { isConnectionNotice, type NeedItem } from '../lib/needs'
+import { cn } from '../lib/cn'
+import {
+  EXPIRING_DAYS,
+  RECENT_ACTIVITY,
+  SHORT_LIST,
+  countTone,
+  dashboardCards,
+  deviceStats,
+  expiresIn,
+  headboardKey,
+  openNotifications,
+  peopleStats,
+  type Tone,
+} from '../lib/dashboard'
+
+const linkText = 'font-medium text-accent-700 underline-offset-4 hover:underline dark:text-accent-400'
+const frame = 'overflow-hidden rounded-xl border border-border bg-surface-1 shadow-card'
+
+/**
+ * The admin dashboard. Every card asks only for what the role may read, and
+ * each one loads, fails and stays empty on its own, so one failing call never
+ * blanks the page. Devices and notifications refresh with the live stream like
+ * the other pages; accounts, keys and the audit log poll.
+ */
+export function Dashboard({ me, needs, health, healthUnavailable }: { me: Me; needs: NeedItem[]; health?: Health; healthUnavailable: boolean }) {
+  const cards = dashboardCards(me.capabilities)
+  const now = Date.now()
+
+  const devices = useQuery({ queryKey: ['devices'], queryFn: api.devices, enabled: cards.devices })
+  const accounts = useQuery({ queryKey: ['accounts'], queryFn: api.accounts, enabled: cards.people, refetchInterval: 15000 })
+  // Hourly while it answers; after a failure (Headscale down or erroring) try
+  // again every 15 s so the tile recovers with Headscale, like the others do.
+  const apiKeys = useQuery({
+    queryKey: ['api-keys'], queryFn: api.apiKeys, enabled: cards.apiKey,
+    refetchInterval: (q) => (q.state.status === 'error' ? 15_000 : 3_600_000),
+  })
+  const reminder = useQuery({ queryKey: ['key-reminder'], queryFn: api.keyReminder, enabled: cards.email })
+  const audit = useQuery({ queryKey: ['audit', 'dashboard'], queryFn: () => api.audit({}), enabled: cards.activity, refetchInterval: 30000 })
+  const notes = useQuery({ queryKey: ['notifications', 'dashboard'], queryFn: () => api.notifications({}), enabled: cards.notifications })
+
+  const stats = devices.data ? deviceStats(devices.data.devices, now) : null
+  const people = accounts.data ? peopleStats(accounts.data.accounts) : null
+  const key = apiKeys.data ? headboardKey(apiKeys.data.keys, now) : null
+  const conn = healthUnavailable ? connectionPresentation({ headscaleState: 'unavailable' }) : connectionPresentation(health)
+
+  // When Headscale comes back, a key list that failed while it was away is
+  // fetched again at once rather than at the next retry.
+  const connected = conn.tone === 'connected'
+  const { isError: keysFailed, refetch: refetchKeys } = apiKeys
+  useEffect(() => {
+    if (connected && keysFailed) void refetchKeys()
+  }, [connected, keysFailed, refetchKeys])
+
+  // An outage is a status, not something waiting on the reader.
+  const connection = needs.filter(isConnectionNotice)
+  const todo = needs.filter((n) => !isConnectionNotice(n))
+
+  return (
+    <div className="space-y-8">
+      <header className="space-y-1">
+        <h1 className="text-display font-semibold lg:text-page">Dashboard</h1>
+        <p className="text-sm text-muted-foreground">What needs you, and how the tailnet is doing. Each number opens the page with the detail.</p>
+      </header>
+
+      <NeedsList items={connection} title="Headscale" id="dash-headscale" label="Headscale status" />
+
+      {todo.length > 0 ? (
+        <NeedsList items={todo} />
+      ) : (
+        <section aria-label="Needs you" className={cn(frame, 'flex items-center gap-3 px-4 py-3 text-sm')} data-testid="all-good">
+          <CircleCheck aria-hidden className="size-5 shrink-0 text-ok" strokeWidth={1.5} />
+          <span>
+            <span className="font-medium">Nothing is waiting on you.</span>{' '}
+            <span className="text-muted-foreground">Approvals, routes, expired keys and Headscale problems you can fix appear here when they come up.</span>
+          </span>
+        </section>
+      )}
+
+      <section aria-labelledby="dash-status" className="space-y-3">
+        <h2 id="dash-status" className="text-title text-foreground">Status</h2>
+        <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+          {cards.devices && (
+            <>
+              <Tile label="Devices online" to="/devices?filter=online" query={devices} value={stats && `${stats.online} of ${stats.total}`} />
+              <Tile label="Offline" to="/devices?filter=offline" query={devices} value={stats?.offline} />
+              <Tile
+                label="Offline servers"
+                to="/devices?filter=servers-offline"
+                query={devices}
+                value={stats?.offlineServers.length}
+                tone={stats ? countTone(stats.offlineServers.length, 'danger') : undefined}
+                sub="tagged devices"
+              />
+              <Tile
+                label={`Keys expiring in ${EXPIRING_DAYS} days`}
+                to="#dash-expiring"
+                query={devices}
+                value={stats?.expiring.length}
+                tone={stats ? countTone(stats.expiring.length) : undefined}
+                sub="device keys"
+              />
+            </>
+          )}
+          {cards.people && (
+            <Tile
+              label="People"
+              to="/people"
+              query={accounts}
+              value={people?.total}
+              sub={people ? (people.pending ? `${people.pending} waiting for approval` : 'none waiting') : undefined}
+              tone={people ? countTone(people.pending) : undefined}
+            />
+          )}
+          <Tile
+            label="Headscale"
+            value={<HealthWord health={health} unavailable={healthUnavailable} />}
+            sub={health ? `version ${health.headscaleServerVersion || 'unknown'}` : undefined}
+            tone={conn.tone === 'connected' ? 'ok' : conn.tone === 'checking' ? undefined : conn.tone === 'stale' ? 'warn' : 'danger'}
+            title={conn.title}
+            loading={!health && !healthUnavailable}
+            small
+          />
+          {cards.apiKey && (
+            <Tile
+              label="Headboard's API key"
+              to="/keys#apikeys"
+              query={apiKeys}
+              value={key ? key.label : apiKeys.data ? 'not listed' : undefined}
+              sub={key ? undefined : apiKeys.data ? 'the key Headboard uses is not in Headscale\'s list' : undefined}
+              tone={key ? (key.state === 'expired' || key.state === 'urgent' ? 'danger' : key.state === 'soon' ? 'warn' : 'ok') : undefined}
+              small
+            />
+          )}
+          {cards.email && (
+            <Tile
+              label="E-mail notifications"
+              to="/account?tab=notifications"
+              query={reminder}
+              value={reminder.data ? (reminder.data.enabled ? 'On' : 'Off') : undefined}
+              sub={reminder.data ? (reminder.data.enabled ? `${reminder.data.recipients} ${reminder.data.recipients === 1 ? 'recipient' : 'recipients'}` : 'in-app only') : undefined}
+              tone={reminder.data ? (!reminder.data.enabled || reminder.data.recipients === 0 ? 'warn' : 'ok') : undefined}
+            />
+          )}
+        </ul>
+      </section>
+
+      {cards.devices && (
+        <div className="grid gap-8 lg:grid-cols-2">
+          <ShortList
+            id="dash-offline"
+            title="Offline servers"
+            query={devices}
+            rows={stats?.offlineServers}
+            empty="Every tagged device is online."
+            seeAll="/devices?filter=servers-offline"
+            render={(d) => <DeviceRow device={d} detail={d.lastSeen ? `last seen ${shortTime(d.lastSeen)}` : 'never seen'} tone="danger" />}
+          />
+          <ShortList
+            id="dash-expiring"
+            title={`Expiring within ${EXPIRING_DAYS} days`}
+            query={devices}
+            rows={stats?.expiring}
+            empty="No device key expires this week."
+            seeAll="/devices?filter=expiring"
+            render={(d) => <DeviceRow device={d} detail={expiresIn(d.expiry ?? '', now)} tone="warn" />}
+          />
+        </div>
+      )}
+
+      {(cards.activity || cards.notifications) && (
+        <div className="grid gap-8 lg:grid-cols-2">
+          {cards.activity && (
+            <ShortList
+              id="dash-activity"
+              title="Recent activity"
+              query={audit}
+              rows={audit.data?.entries.slice(0, RECENT_ACTIVITY)}
+              max={RECENT_ACTIVITY}
+              empty="Nothing has been changed through Headboard yet."
+              seeAll="/activity"
+              render={(e) => <ActivityRow entry={e} />}
+            />
+          )}
+          {cards.notifications && (
+            <ShortList
+              id="dash-notifications"
+              title="Open notifications"
+              query={notes}
+              rows={notes.data ? openNotifications(notes.data.notifications) : undefined}
+              empty="No open notifications."
+              seeAll="/notifications"
+              render={(n) => <NotificationRow note={n} />}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const toneText: Record<NonNullable<Tone>, string> = { ok: 'text-ok', warn: 'text-warn', danger: 'text-danger' }
+
+/** One number with a label; a link to the page with the detail when there is one. */
+export function Tile({
+  label,
+  value,
+  sub,
+  to,
+  tone,
+  title,
+  query,
+  loading,
+  small,
+}: {
+  label: string
+  value?: ReactNode
+  sub?: string
+  to?: string
+  tone?: Tone
+  title?: string
+  /** The query the value comes from: its loading and error states are the tile's. */
+  query?: Pick<UseQueryResult, 'isPending' | 'isError' | 'error'>
+  loading?: boolean
+  /** A sentence rather than a number. */
+  small?: boolean
+}) {
+  const failed = query?.isError
+  const waiting = loading || (query?.isPending && !failed)
+
+  const body = (
+    <>
+      <span className="block text-xs text-muted-foreground">{label}</span>
+      {waiting ? (
+        <Skeleton className="mt-2 h-7 w-16" />
+      ) : failed ? (
+        <span className="mt-1 block text-sm text-danger">Could not load</span>
+      ) : (
+        <span className={cn('mt-1 block font-semibold tabular-nums', small ? 'text-base' : 'text-2xl', tone && toneText[tone])}>{value}</span>
+      )}
+      {sub && !waiting && !failed && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{sub}</span>}
+    </>
+  )
+
+  const box = 'block h-full min-h-24 rounded-xl border border-border bg-surface-1 px-4 py-3 shadow-card'
+
+  return (
+    <li title={title}>
+      {to?.startsWith('#') ? (
+        // a list further down this page: a plain anchor scrolls to it
+        <a href={to} className={cn(box, 'transition-colors hover:border-accent-500/40 hover:bg-surface-2')}>
+          {body}
+        </a>
+      ) : to ? (
+        <Link to={to} className={cn(box, 'transition-colors hover:border-accent-500/40 hover:bg-surface-2')}>
+          {body}
+        </Link>
+      ) : (
+        <div className={box}>{body}</div>
+      )}
+    </li>
+  )
+}
+
+/** A titled list of at most SHORT_LIST rows, with its own loading, error and empty states. */
+export function ShortList<T>({
+  id,
+  title,
+  query,
+  rows,
+  render,
+  empty,
+  seeAll,
+  max = SHORT_LIST,
+}: {
+  id: string
+  title: string
+  query: Pick<UseQueryResult, 'isPending' | 'isError' | 'error'>
+  rows?: T[]
+  render: (row: T) => ReactNode
+  empty: string
+  seeAll: string
+  max?: number
+}) {
+  const total = rows?.length ?? 0
+
+  return (
+    <section id={id} aria-labelledby={`${id}-title`} className="min-w-0 scroll-mt-24 space-y-3">
+      <div className="flex min-h-8 items-baseline justify-between gap-3">
+        <h2 id={`${id}-title`} className="text-title text-foreground">
+          {title}
+          {total > max && <span className="ml-2 text-sm font-normal text-muted-foreground">{max} of {total}</span>}
+        </h2>
+        <Link to={seeAll} className={cn(linkText, 'inline-flex min-h-11 items-center text-sm md:min-h-6')}>
+          See all<span className="sr-only"> {title.toLowerCase()}</span>
+        </Link>
+      </div>
+      {query.isError ? (
+        <ErrorNote error={query.error} />
+      ) : query.isPending || !rows ? (
+        <div className={cn(frame, 'space-y-3 p-4')} aria-busy="true">
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-4 w-1/2" />
+          <Skeleton className="h-4 w-3/5" />
+        </div>
+      ) : rows.length === 0 ? (
+        <p className={cn(frame, 'px-4 py-3 text-sm text-muted-foreground')}>{empty}</p>
+      ) : (
+        <ul className={cn(frame, 'divide-y divide-border')}>{rows.slice(0, max).map((r, i) => <li key={i}>{render(r)}</li>)}</ul>
+      )}
+    </section>
+  )
+}
+
+function DeviceRow({ device, detail, tone }: { device: Device; detail: string; tone: 'warn' | 'danger' }) {
+  return (
+    <Link to={`/devices?device=${device.id}`} className="flex min-h-14 items-center gap-3 px-4 py-2.5 transition-colors hover:bg-surface-2">
+      <span aria-hidden className={cn('size-2 shrink-0 rounded-full', tone === 'danger' ? 'bg-danger' : 'bg-attention')} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{device.name}</span>
+        <span className="block truncate text-xs text-muted-foreground">
+          {detail}
+          {device.owner ? ` · ${device.owner}` : ''}
+        </span>
+      </span>
+      <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+    </Link>
+  )
+}
+
+function ActivityRow({ entry }: { entry: AuditEntry }) {
+  const d = describeEntry(entry)
+
+  return (
+    <div className="flex items-start gap-3 px-4 py-2.5 text-sm">
+      <span className="min-w-0 flex-1">
+        <span className="block break-words">
+          <span className="font-medium">{d.actor}</span>{' '}
+          <span className={cn(d.tone === 'danger' && 'text-danger', d.tone === 'warn' && 'text-warn')}>{d.text}</span>
+        </span>
+        {d.detail && <span className="block truncate text-xs text-muted-foreground">{d.detail}</span>}
+      </span>
+      <time dateTime={entry.createdAt} className="shrink-0 text-xs text-muted-foreground">{shortTime(entry.createdAt)}</time>
+    </div>
+  )
+}
+
+function NotificationRow({ note }: { note: AppNotification }) {
+  const sev = SEVERITY[note.severity]
+  const inner = (
+    <>
+      <span aria-hidden className={cn('mt-1.5 size-2 shrink-0 rounded-full', sev.dot)} />
+      <span className="min-w-0 flex-1">
+        <span className="block break-words font-medium">{note.title}</span>
+        <span className="block text-xs text-muted-foreground">
+          <span className={sev.text}>{sev.label}</span> · {shortTime(note.lastSeen)}
+          {note.occurrences > 1 ? ` · ${note.occurrences} times` : ''}
+        </span>
+      </span>
+    </>
+  )
+
+  return note.link ? (
+    <Link to={note.link} className="flex min-h-14 items-start gap-3 px-4 py-2.5 text-sm transition-colors hover:bg-surface-2">
+      {inner}
+    </Link>
+  ) : (
+    <div className="flex items-start gap-3 px-4 py-2.5 text-sm">{inner}</div>
+  )
+}

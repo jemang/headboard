@@ -1,8 +1,9 @@
-import { Bell, CircleHelp, History, KeyRound, KeySquare, Laptop, ShieldCheck, UserRound, Users, type LucideIcon } from 'lucide-react'
+import { Bell, CircleHelp, History, KeyRound, KeySquare, LayoutDashboard, Laptop, ShieldCheck, UserRound, Users, type LucideIcon } from 'lucide-react'
 import type { RouteId } from '../../lib/routes'
 
 /** One icon per page, shared by the rail, the bottom bar and the More sheet. */
 export const ICONS: Record<RouteId, LucideIcon> = {
+  dashboard: LayoutDashboard,
   devices: Laptop,
   acl: ShieldCheck,
   people: Users,

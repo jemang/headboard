@@ -1,6 +1,6 @@
 import type { Device } from './api'
 
-export type DeviceFilter = 'all' | 'online' | 'offline' | 'routes' | 'expired' | 'tagged'
+export type DeviceFilter = 'all' | 'online' | 'offline' | 'routes' | 'expiring' | 'expired' | 'tagged' | 'servers-offline'
 export type DeviceSort = 'name' | 'lastSeen' | 'status'
 
 export const FILTERS: { id: DeviceFilter; label: string }[] = [
@@ -8,9 +8,27 @@ export const FILTERS: { id: DeviceFilter; label: string }[] = [
   { id: 'online', label: 'Online' },
   { id: 'offline', label: 'Offline' },
   { id: 'routes', label: 'Routes pending' },
+  { id: 'expiring', label: 'Expiring soon' },
   { id: 'expired', label: 'Expired' },
   { id: 'tagged', label: 'Tagged' },
+  { id: 'servers-offline', label: 'Servers offline' },
 ]
+
+const DAY = 24 * 60 * 60 * 1000
+
+/** How far ahead a device key counts as expiring soon (the dashboard uses the same window). */
+export const EXPIRING_DAYS = 7
+
+/** Tagged devices are servers, expected to stay online. */
+export const isOfflineServer = (d: Device) => !d.online && (d.tags ?? []).length > 0
+
+/** A key that expires within EXPIRING_DAYS and has not expired yet. */
+export function expiresSoon(d: Device, now: number): boolean {
+  if (d.expired || !d.expiry) return false
+  const t = Date.parse(d.expiry)
+
+  return Number.isFinite(t) && t > now && t - now <= EXPIRING_DAYS * DAY
+}
 
 export const SORTS: { id: DeviceSort; label: string }[] = [
   { id: 'name', label: 'Name' },
@@ -18,15 +36,30 @@ export const SORTS: { id: DeviceSort; label: string }[] = [
   { id: 'status', label: 'Status' },
 ]
 
+/**
+ * The filter a link asked for with ?filter=, as the board's starting filter
+ * (the dashboard's tiles link here). Anything unknown, or a filter the role's
+ * chips do not offer, starts on All.
+ */
+export function filterFromParam(value: string | null, admin: boolean): DeviceFilter {
+  const hit = FILTERS.find((f) => f.id === value)?.id
+  if (!hit) return 'all'
+  if (!admin && hit !== 'online' && hit !== 'offline') return 'all'
+
+  return hit
+}
+
 const pendingRoutes = (d: Device) => (d.advertisedRoutes ?? []).some((r) => !(d.approvedRoutes ?? []).includes(r))
 
-const keep: Record<DeviceFilter, (d: Device) => boolean> = {
+const keep: Record<DeviceFilter, (d: Device, now: number) => boolean> = {
   all: () => true,
   online: (d) => d.online,
   offline: (d) => !d.online,
   routes: pendingRoutes,
+  expiring: expiresSoon,
   expired: (d) => d.expired,
   tagged: (d) => (d.tags ?? []).length > 0,
+  'servers-offline': isOfflineServer,
 }
 
 const byName = (a: Device, b: Device) => a.name.localeCompare(b.name)
@@ -45,15 +78,22 @@ const order: Record<DeviceSort, (a: Device, b: Device) => number> = {
  * set of devices changes; Last seen and Status re-order on live updates, which
  * is why they are opt-in.
  */
-export function boardRows(devices: Device[], query: string, filter: DeviceFilter, sort: DeviceSort): Device[] {
+export function boardRows(devices: Device[], query: string, filter: DeviceFilter, sort: DeviceSort, now = Date.now()): Device[] {
   const q = query.trim().toLowerCase()
 
   return devices
-    .filter(keep[filter])
+    .filter((d) => keep[filter](d, now))
     .filter((d) => q === ''
       || d.name.toLowerCase().includes(q)
       || (d.owner ?? '').toLowerCase().includes(q)
       || (d.tags ?? []).some((t) => t.toLowerCase().includes(q))
       || d.ips.some((ip) => ip.includes(q)))
     .sort(order[sort])
+}
+
+/** Policy tags for the tag editor: matching the draft, not already chosen, at most 8. */
+export function tagSuggestions(known: string[], draft: string, chosen: string[]): string[] {
+  const q = draft.trim().toLowerCase()
+
+  return known.filter((t) => t.toLowerCase().includes(q) && !chosen.includes(t)).slice(0, 8)
 }

@@ -14,7 +14,8 @@ import { duplicateAccountEmails } from '../lib/duplicateAccountEmails'
 import { apiKeyLifetime as keyLifetime, expiryFromDays, lifetimeTone } from '../lib/apiKeyControls'
 import { reminderStatusLine } from '../lib/notifyPrefs'
 import { cn } from '../lib/cn'
-import { preAuthHardening } from '../lib/preAuthHardening'
+import { preAuthHardening, preAuthKeyState, preAuthSummary } from '../lib/preAuthHardening'
+import { userLink } from '../lib/userLink'
 import { serverRegistrationCommand, type ServerRegistrationKind } from '../lib/serverRegistrationCommand'
 import { Link } from '../lib/router'
 import { useRouter } from '../lib/routerContext'
@@ -245,7 +246,7 @@ export function People({ me }: { me: Me }) {
                   key={u.id}
                   title={<>{u.name}{duplicateNames.has(u.name.toLowerCase()) && <> <Badge tone="danger">duplicate name</Badge></>}</>}
                   meta={`${u.email ? `${u.email} · ` : ''}${u.devices} device${u.devices === 1 ? '' : 's'}`}
-                  trailing={u.providerId ? <Status ok label="matched" /> : <Status ok={false} warn label="not linked" />}
+                  trailing={<UserLinkStatus user={u} accounts={allAccounts} short />}
                   onOpen={() => setSelectedUserID(u.id)}
                   openLabel={`Open ${u.name}`}
                 />
@@ -253,7 +254,7 @@ export function People({ me }: { me: Me }) {
             </CardList>
           )
         ) : (
-        <Table columns={['User', { label: 'Devices', align: 'right' }, 'OIDC identity']}>
+        <Table columns={['User', { label: 'Devices', align: 'right' }, 'Headboard account']}>
           {users.isPending ? (
             <SpanRow columns={3}>
               <Loading label="Loading users">
@@ -274,11 +275,7 @@ export function People({ me }: { me: Me }) {
                 </Cell>
                 <Cell align="right">{u.devices}</Cell>
                 <Cell>
-                  {u.providerId ? (
-                    <Status ok label="matched automatically" />
-                  ) : (
-                    <Status ok={false} warn label="none — must be linked by hand" />
-                  )}
+                  <UserLinkStatus user={u} accounts={allAccounts} />
                 </Cell>
               </Row>
             ))
@@ -517,9 +514,11 @@ function UserDrawer({
             <Field label="Devices">{user.devices}</Field>
             <Field label="OIDC identity">
               {user.providerId ? (
-                <Status ok label="matched automatically" />
+                <Status ok label="yes — links to its account on first sign-in" />
+              ) : linkedAccount ? (
+                <span className="text-sm text-muted-foreground">none (created with the CLI); linked by hand below</span>
               ) : (
-                <Status ok={false} warn label="none — must be linked by hand" />
+                <Status ok={false} warn label="none (created with the CLI) — link an account below" />
               )}
             </Field>
             <Field label="Linked Headboard account" wide>
@@ -780,7 +779,7 @@ export function Keys({ me }: { me: Me }) {
       <header>
         <h1 className="text-display font-semibold lg:text-page">Keys</h1>
         <p className="text-sm text-muted-foreground">
-          Every device requires explicit approval. Pre-auth keys are disabled.
+          {preAuthSummary(admin, keys.isSuccess, hardening.active.length)}
         </p>
       </header>
 
@@ -819,7 +818,7 @@ export function Keys({ me }: { me: Me }) {
       {admin && <Section id="preauth" title="Pre-auth keys">
         {/* On a phone an empty table frame only clips its own message. */}
         {!wide && keys.isSuccess && keys.data.keys.length === 0 ? (
-          <Empty icon={KeyRound} title="No pre-auth keys" hint="Pre-auth keys are disabled: every device joins through Enrol a device and is approved above." />
+          <Empty icon={KeyRound} title="No pre-auth keys" hint="Headboard does not create pre-auth keys: every device joins through Enrol a device and is approved above." />
         ) : (
         <Table columns={['User', 'Flags', 'Tags', 'Expires']}>
           {keys.isPending ? (
@@ -829,14 +828,19 @@ export function Keys({ me }: { me: Me }) {
               </Loading>
             </SpanRow>
           ) : keys.data?.keys.length ? (
-            keys.data.keys.map((k) => (
+            keys.data.keys.map((k) => {
+              const state = preAuthKeyState(k)
+
+              return (
               <Row key={k.id}>
                 <Cell>{k.user}</Cell>
                 <Cell>
-                  <div className="flex gap-1">
+                  <div className="flex flex-wrap gap-1">
+                    {state === 'active' && <Badge tone="danger">can enrol</Badge>}
+                    {state === 'expired' && <Badge>expired</Badge>}
+                    {k.used && <Badge>used</Badge>}
                     {k.reusable && <Badge>reusable</Badge>}
                     {k.ephemeral && <Badge>ephemeral</Badge>}
-                    {k.used && <Badge tone="warn">used</Badge>}
                   </div>
                 </Cell>
                 <Cell>
@@ -848,15 +852,19 @@ export function Keys({ me }: { me: Me }) {
                     ))}
                   </div>
                 </Cell>
-                <Cell muted>{k.expiry ? new Date(k.expiry).toLocaleString() : '—'}</Cell>
+                <Cell muted>
+                  {k.expiry ? new Date(k.expiry).toLocaleString() : '—'}
+                  {state === 'expired' && <span className="sr-only"> (expired)</span>}
+                </Cell>
               </Row>
-            ))
+              )
+            })
           ) : (
             <SpanRow columns={4}>
               <Empty
                 icon={KeyRound}
                 title="No pre-auth keys"
-                hint="Pre-auth keys are disabled: every device joins through Enrol a device and is approved above."
+                hint="Headboard does not create pre-auth keys: every device joins through Enrol a device and is approved above."
               />
             </SpanRow>
           )}
@@ -1218,4 +1226,12 @@ function ApproveRegistration({ users }: { users: TailnetUser[] }) {
       </div>
     </Section>
   )
+}
+
+/** Which Headboard account signs in as a Headscale user, from the link itself. */
+function UserLinkStatus({ user, accounts, short = false }: { user: TailnetUser; accounts: Account[]; short?: boolean }) {
+  const l = userLink(user, accounts)
+  const label = !short ? l.label : l.account ? 'linked' : l.ok ? 'on sign-in' : 'not linked'
+
+  return <Status ok={l.ok} warn={!l.ok} label={label} />
 }

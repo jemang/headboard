@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { cn } from '../lib/cn'
 import { useScrollCue } from '../lib/scrollCue'
 
@@ -21,6 +21,19 @@ export function ChipRadios<T extends string>({
   const group = useRef<HTMLDivElement>(null)
   // On a phone the row scrolls: fade the edges that hide more chips.
   const cue = useScrollCue(group)
+
+  // A link can open the page on a chip far along the row (the dashboard's
+  // tiles do): scroll the row, not the page, so the chosen chip is in view.
+  useEffect(() => {
+    const row = group.current
+    const chip = row?.querySelector<HTMLElement>('[aria-checked="true"]')
+    if (!row || !chip || row.scrollWidth <= row.clientWidth) return
+    const r = row.getBoundingClientRect()
+    const c = chip.getBoundingClientRect()
+    if (c.left < r.left || c.right > r.right) {
+      row.scrollLeft += c.left - r.left - (r.width - c.width) / 2
+    }
+  }, [value])
 
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
     const at = Math.max(0, items.findIndex((i) => i.id === value))

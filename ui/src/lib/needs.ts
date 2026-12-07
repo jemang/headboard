@@ -12,6 +12,15 @@ export interface NeedItem {
   to?: string
 }
 
+/**
+ * A Headscale connection notice (down, reconnecting, answering with errors):
+ * a status to know about, not a task. A rejected API key is a task (replace
+ * it), so it is not one of these.
+ */
+export function isConnectionNotice(item: NeedItem): boolean {
+  return item.id === 'headscale:down' || item.id === 'headscale:stale' || item.id === 'headscale:error'
+}
+
 export interface NeedsInput {
   capabilities: string[]
   health?: Health

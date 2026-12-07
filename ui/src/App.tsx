@@ -27,6 +27,7 @@ import { Button, ErrorNote } from './components/ui'
 import { ToastHost } from './components/Toast'
 import { LogOut, Search } from 'lucide-react'
 import { Devices } from './routes/Devices'
+import { Dashboard } from './routes/Dashboard'
 import { Acl } from './routes/Acl'
 import { Keys, People } from './routes/Admin'
 import { Account } from './routes/Account'
@@ -139,11 +140,11 @@ function Shell() {
           health={health.data}
           unavailable={health.isError}
           needCount={needs.items.length}
-          showNeeds={route !== 'devices'}
+          showNeeds={route !== 'devices' && route !== 'dashboard'}
         />
       ) : (
         <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-rail-border bg-rail/95 px-4 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur">
-          <Link to="/devices" className="flex min-h-11 items-center gap-2 font-semibold tracking-tight text-rail-fg">
+          <Link to="/" className="flex min-h-11 items-center gap-2 font-semibold tracking-tight text-rail-fg">
             <BrandMark className="size-7" />
             {/* The mark alone on a narrow phone, so the bell and search still fit beside the sudo chip. */}
             <span className="max-[420px]:sr-only">Headboard</span>
@@ -179,8 +180,9 @@ function Shell() {
           <TopBar onSearch={() => setPaletteOpen(true)} sudoUntil={user.sudoUntil} unread={unreadCounts} />
         )}
         <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-          {/* On Devices the needs list already carries a version mismatch. */}
-          {route !== 'devices' && <VersionBanner />}
+          {/* On Devices and the dashboard the needs list already carries a version mismatch. */}
+          {route !== 'devices' && route !== 'dashboard' && <VersionBanner />}
+          {route === 'dashboard' && <Dashboard me={user} needs={needs.items} health={health.data} healthUnavailable={health.isError} />}
           {notFound && <NotFound path={path} />}
           {route === 'acl' && <Acl />}
           {route === 'people' && <People me={user} />}

@@ -1,4 +1,5 @@
 import { paletteDestinations } from './paletteDestinations'
+import { hasDashboard, landingPath } from './dashboard'
 
 export interface AppLocation {
   path: string
@@ -6,7 +7,7 @@ export interface AppLocation {
   hash: string
 }
 
-export type RouteId = 'devices' | 'acl' | 'people' | 'ssh' | 'keys' | 'activity' | 'notifications' | 'help' | 'account'
+export type RouteId = 'dashboard' | 'devices' | 'acl' | 'people' | 'ssh' | 'keys' | 'activity' | 'notifications' | 'help' | 'account'
 
 export interface NavItem {
   id: RouteId
@@ -33,23 +34,26 @@ function allowed(capabilities: string[]): NavItem[] {
 }
 
 // Every page path, whatever the role. A path in here that the role cannot
-// open goes to Devices, as before; a path not in here is not a page at all.
+// open goes to the role's landing page; a path not in here is not a page at all.
 const PAGE_PATHS = new Set([...paletteDestinations(['view:all', 'manage:policy', 'manage:users', 'manage:ssh', 'view:audit', 'manage:keys', 'manage:devices']).map((d) => d.to), '/account'])
 
 export function resolveRoute(path: string, capabilities: string[]): { route: RouteId } | { redirect: string } | { notFound: true } {
   const p = path.length > 1 ? path.replace(/\/+$/, '') : path
-  if (p === '/' || p === '/devices') return { route: 'devices' }
+  // / is the landing page: the dashboard for roles that have one, devices otherwise
+  if (p === '/') return { route: hasDashboard(capabilities) ? 'dashboard' : 'devices' }
+  if (p === '/devices') return { route: 'devices' }
 
   const hit = allowed(capabilities).find((i) => i.to === p)
   if (hit) return { route: hit.id }
 
   // /login after a successful sign-in, or a page this role cannot open
-  if (p === '/login' || PAGE_PATHS.has(p)) return { redirect: '/devices' }
+  if (p === '/login' || PAGE_PATHS.has(p)) return { redirect: landingPath(capabilities) }
 
   return { notFound: true }
 }
 
-const PRIMARY: RouteId[] = ['devices', 'acl', 'ssh', 'people']
+// The phone tab bar holds four pages and More; with the dashboard first, SSH moves to More.
+const PRIMARY: RouteId[] = ['dashboard', 'devices', 'acl', 'people']
 
 export function navItems(capabilities: string[]) {
   const all = allowed(capabilities)

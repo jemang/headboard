@@ -2,13 +2,17 @@ import { ChevronRight } from 'lucide-react'
 import type { NeedItem } from '../lib/needs'
 import { Link } from '../lib/router'
 
-/** Everything waiting on a person. Renders nothing at all when nothing waits. */
-export function NeedsList({ items }: { items: NeedItem[] }) {
+/**
+ * Everything waiting on a person. Renders nothing at all when nothing waits.
+ * The dashboard also uses it, titled "Headscale", for connection notices that
+ * nobody can act on, so they do not read as work waiting on someone.
+ */
+export function NeedsList({ items, title = 'Waiting on you', id = 'needs', label = 'Needs you' }: { items: NeedItem[]; title?: string; id?: string; label?: string }) {
   if (items.length === 0) return null
 
   return (
-    <section id="needs" aria-label="Needs you" className="scroll-mt-24 overflow-hidden rounded-xl border border-attention/35 bg-attention/5">
-      <h2 className="px-4 pb-1 pt-3 text-sm font-semibold text-warn">Waiting on you</h2>
+    <section id={id} aria-label={label} className="scroll-mt-24 overflow-hidden rounded-xl border border-attention/35 bg-attention/5">
+      <h2 className="px-4 pb-1 pt-3 text-sm font-semibold text-warn">{title}</h2>
       <ul>
         {items.map((i) => {
           const body = (

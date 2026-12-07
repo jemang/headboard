@@ -37,7 +37,7 @@ export function Rail({
   return (
     <aside className="fixed inset-y-0 left-0 z-30 flex w-64 flex-col overflow-hidden border-r border-side-border bg-side-wash px-3 py-5">
       <RailArt />
-      <Link to="/devices" className="relative mb-8 flex items-center gap-3 px-3">
+      <Link to="/" className="relative mb-8 flex items-center gap-3 px-3">
         <BrandMark className="size-9 text-side-fg" />
         <span>
           <span className="block text-base font-semibold tracking-tight text-side-fg">Headboard</span>
