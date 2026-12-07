@@ -241,7 +241,15 @@ resolved, as a record of what happened.
 
 With an SMTP relay configured, each notification is also e-mailed. On their *Account* page every
 admin chooses which severities they get by e-mail (critical and important by default, info off) and
-may give an address other than their sign-in address; an address that cannot receive mail, such as
+may give an address other than their sign-in address. Below the severity switches every kind in the
+table further down has its own e-mail switch: turning one off (for example `node.offline`) mutes that
+kind's e-mail without muting the rest of its severity, and turning one on mails it even when its
+severity is off. A kind without a choice of its own is marked *default* and follows its severity
+switch; *Reset to default* clears a choice. `apikey.expiry` has two severities (14 and 7 days
+important, the rest critical): its choice covers all five reminders. The list, and the hints under
+the severity switches, come from one table in `internal/alerts/kinds.go`. The choices are read when
+an e-mail is sent, are saved with the PIN like the severity switches, and never change what is
+shown in-app; an address that cannot receive mail, such as
 the default `admin@headboard.local`, is skipped. In-app notifications are always on. A failed
 e-mail is retried with backoff (1 min, 5 min, 30 min, 2 h, 6 h) and never holds up a request; after
 three failures in a row Headboard raises an in-app-only notification about it, so a broken relay
@@ -263,6 +271,8 @@ land on the same notification; *until resolved* means it stays open, counting re
 condition clears. Every kind also has an hourly cap: beyond it, further events of that kind collect
 on one in-app-only *More of: …* notification.
 
+Each row below has its own e-mail switch on the *Account* page.
+
 | Kind | Severity | Trigger | Merge / repeat e-mail | Cap / h |
 | --- | --- | --- | --- | --- |
 | `auth.failed_logins` | critical | 5 failed sign-ins within 10 min from one address or for one account; its count is the number of attempts | 1 h, e-mailed again hourly | 10 |
@@ -283,7 +293,7 @@ on one in-app-only *More of: …* notification.
 | `headscale.recovered` | info | Headscale reachable again after a `headscale.down` | 10 min | 5 |
 | `headscale.version` | important | Headscale's version differs from the one Headboard was built for (startup check) | until resolved | 5 |
 | `node.expiring` | important | A device's node key expires within 7 days | until resolved | 20 |
-| `node.offline` | important | A tagged (server) device offline for 30 min | until resolved | 20 |
+| `node.offline` | important (or info) | A tagged (server) device offline for 30 min (configurable); each episode is listed, but one device is e-mailed at most once per 6 h | until resolved | 20 |
 | `preauthkey.expiring` | info | Pre-auth key expires within 3 days, or expired in the last day (used single-use keys skipped; checked hourly) | until resolved | 20 |
 | `database.size` | info | Headboard's database and its WAL above 512 MB (checked hourly) | until resolved | 2 |
 | `apikey.expiry` | important / critical | Headscale API key expiry schedule, above | until resolved | 20 |
@@ -302,6 +312,13 @@ Devices waiting to register are not visible to Headboard, so only pending accoun
 | `HEADBOARD_SMTP_FROM` | — | Required with a host, e.g. `Headboard <headboard@example.com>` |
 | `HEADBOARD_KEY_REMINDER_ALL_KEYS` | `false` | Also watch API keys other than Headboard's own |
 | `HEADBOARD_KEY_REMINDER_INTERVAL` | `1h` | How often the keys are checked |
+| `HEADBOARD_SERVER_OFFLINE_AFTER` | `30m` | How long a tagged device is offline before *Server is offline* is raised; at least `5m` |
+| `HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN` | `6h` | A device that goes offline again within this long of its last e-mail is listed in-app only; `0` e-mails every episode. Survives a restart |
+| `HEADBOARD_SERVER_OFFLINE_SEVERITY` | `important` | `important` or `info`. Info is not e-mailed unless an admin turned on info e-mail, so a real outage is then in-app only too |
+
+Tagged laptops and desktops that sleep go offline many times a day; raise the threshold, keep the
+cooldown, or set the severity to info. A bad value in these three logs a warning and uses the default;
+it never stops Headboard.
 
 ### Adding an identity provider
 

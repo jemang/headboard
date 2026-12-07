@@ -42,6 +42,12 @@ services:
       HEADBOARD_SMTP_FROM: ${HEADBOARD_SMTP_FROM:-}
       HEADBOARD_KEY_REMINDER_ALL_KEYS: ${HEADBOARD_KEY_REMINDER_ALL_KEYS:-false}
       HEADBOARD_KEY_REMINDER_INTERVAL: ${HEADBOARD_KEY_REMINDER_INTERVAL:-1h}
+      # "Server is offline": report after this long, e-mail one device at most
+      # once per cooldown (0 = every time), important or info. Bad values only
+      # log a warning.
+      HEADBOARD_SERVER_OFFLINE_AFTER: ${HEADBOARD_SERVER_OFFLINE_AFTER:-30m}
+      HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN: ${HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN:-6h}
+      HEADBOARD_SERVER_OFFLINE_SEVERITY: ${HEADBOARD_SERVER_OFFLINE_SEVERITY:-important}
       # Passkey sign-in: on by default for an https:// public URL. Set off to
       # turn it off; a public URL that cannot carry passkeys only logs a warning.
       HEADBOARD_PASSKEYS: ${HEADBOARD_PASSKEYS:-}
