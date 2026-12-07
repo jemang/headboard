@@ -447,6 +447,9 @@ For an existing deployment, complete this cutover deliberately:
 
 ## What it does
 
+- **Dashboard.** Owners, admins, network admins and auditors land on one page with what is
+  waiting on them, device and people counts, offline servers, keys expiring within 7 days, and
+  recent activity; each card shows only what the role may see. Members land on their devices.
 - **ACL builder.** Rules, groups, tags, hosts, SSH, auto-approvers and tests as forms, plus the raw
   HuJSON. Edits are applied as RFC-6902 patches to the document's syntax tree, so **comments and
   layout outside the field you changed stay byte-identical**. Nothing saves without showing the
