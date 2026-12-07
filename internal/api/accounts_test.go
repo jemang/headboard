@@ -1,7 +1,9 @@
 package api
 
 import (
+	"fmt"
 	"log/slog"
+	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
@@ -50,5 +52,40 @@ func TestSetAccountAdmissionRequiresUserManagement(t *testing.T) {
 	networkAdmin.Role = store.RoleNetworkAdmin
 	if _, err := setAccountAdmission(auth.WithPrincipal(ctx, auth.Principal{User: networkAdmin}), deps, target.ID, store.AdmissionRejected); err == nil {
 		t.Error("network admin changed account admission")
+	}
+}
+
+// Saving the role an account already has is not a change: no audit row
+// ("member → member"), and the account comes back as it was.
+func TestSetAccountRoleToTheSameRoleWritesNothing(t *testing.T) {
+	api, st, _ := sudoAPI(t)
+	u := localAdmin(t, st, "246813")
+	member, err := st.UpsertLogin(t.Context(), store.User{OIDCIssuer: "https://idp.example", OIDCSubject: "member", Email: "member@example.com"})
+	if err != nil {
+		t.Fatalf("member login: %v", err)
+	}
+	on := auth.WithPrincipal(t.Context(), auth.Principal{User: u, SudoUntil: time.Now().Add(time.Minute)})
+	path := fmt.Sprintf("/api/accounts/%d/role", member.ID)
+	roleAudits := func() int {
+		entries, err := st.ListAudit(t.Context(), store.AuditFilter{Action: "account.role"})
+		if err != nil {
+			t.Fatalf("ListAudit: %v", err)
+		}
+
+		return len(entries)
+	}
+
+	if resp := api.DoCtx(on, http.MethodPut, path, map[string]any{"role": string(member.Role)}); resp.Code != http.StatusOK {
+		t.Fatalf("same role: %d %s", resp.Code, resp.Body)
+	}
+	if n := roleAudits(); n != 0 {
+		t.Errorf("same role wrote %d audit rows, want 0", n)
+	}
+
+	if resp := api.DoCtx(on, http.MethodPut, path, map[string]any{"role": "admin"}); resp.Code != http.StatusOK {
+		t.Fatalf("real change: %d %s", resp.Code, resp.Body)
+	}
+	if n := roleAudits(); n != 1 {
+		t.Errorf("real change wrote %d audit rows, want 1", n)
 	}
 }

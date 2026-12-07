@@ -392,20 +392,80 @@ func TestPendingAccountSignsInWithAPasskey(t *testing.T) {
 	}
 }
 
-func TestPasskeySignInIsRateLimited(t *testing.T) {
-	rig := newPasskeyRig(t, true)
-	b := rig.browser("203.0.113.5")
-	for i := range passkeyLoginsPerMinute {
-		if w := b.do(http.MethodPost, "/auth/passkey/login/begin", nil); w.Code != http.StatusOK {
-			t.Fatalf("begin %d: %d", i, w.Code)
+// The sign-in page starts a passkey begin on every load for autofill, so a
+// begin is not a failure: only a failed finish counts against the strict
+// limit, and a loose cap on begins stops a script that loops on begin.
+func TestPasskeySignInLimitCountsOnlyFailedCeremonies(t *testing.T) {
+	begin := func(b *browser) int { return b.do(http.MethodPost, "/auth/passkey/login/begin", nil).Code }
+
+	t.Run("reloading the sign-in page does not block", func(t *testing.T) {
+		rig := newPasskeyRig(t, true)
+		b := rig.browser("203.0.113.5")
+		for i := range 5 * passkeyLoginsPerMinute {
+			if c := begin(b); c != http.StatusOK {
+				t.Fatalf("begin %d: %d", i, c)
+			}
 		}
+	})
+
+	t.Run("failed finishes count and stop begins", func(t *testing.T) {
+		rig := newPasskeyRig(t, true)
+		b := rig.browser("203.0.113.5")
+		for i := range passkeyLoginsPerMinute {
+			if c := begin(b); c != http.StatusOK {
+				t.Fatalf("begin %d: %d", i, c)
+			}
+			if w := b.do(http.MethodPost, "/auth/passkey/login/finish", []byte(`{}`)); w.Code != http.StatusUnauthorized {
+				t.Fatalf("bad finish %d: %d", i, w.Code)
+			}
+		}
+		if c := begin(b); c != http.StatusTooManyRequests {
+			t.Errorf("begin past the limit: %d, want 429", c)
+		}
+		// another address is not affected
+		if c := begin(rig.browser("203.0.113.6")); c != http.StatusOK {
+			t.Errorf("other address: %d", c)
+		}
+	})
+
+	t.Run("a script looping on begin is stopped", func(t *testing.T) {
+		rig := newPasskeyRig(t, true)
+		b := rig.browser("203.0.113.5")
+		for i := range passkeyLoginStarts {
+			if c := begin(b); c != http.StatusOK {
+				t.Fatalf("begin %d: %d", i, c)
+			}
+		}
+		if c := begin(b); c != http.StatusTooManyRequests {
+			t.Errorf("begin past the cap: %d, want 429", c)
+		}
+	})
+}
+
+// Steady normal traffic must not pile up: a fixed window resets on time even
+// when attempts keep coming, where a sliding one would never reset.
+func TestWindowLimiterResetsUnderSteadyTraffic(t *testing.T) {
+	l := newWindowLimiter(3, 50*time.Millisecond)
+	for range 3 {
+		l.fail("k")
 	}
-	if w := b.do(http.MethodPost, "/auth/passkey/login/begin", nil); w.Code != http.StatusTooManyRequests {
-		t.Errorf("begin past the limit: %d, want 429", w.Code)
+	if _, blocked := l.blocked("k"); !blocked {
+		t.Fatal("not blocked at the cap")
 	}
-	// another address is not affected
-	if w := rig.browser("203.0.113.6").do(http.MethodPost, "/auth/passkey/login/begin", nil); w.Code != http.StatusOK {
-		t.Errorf("other address: %d", w.Code)
+	time.Sleep(60 * time.Millisecond)
+	if _, blocked := l.blocked("k"); blocked {
+		t.Fatal("still blocked after the window")
+	}
+
+	// four attempts 20 ms apart span two windows, so neither holds three
+	// (a sliding window would count all four and block)
+	fixed := newWindowLimiter(3, 50*time.Millisecond)
+	for range 4 {
+		fixed.fail("k")
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, blocked := fixed.blocked("k"); blocked {
+		t.Error("fixed window blocked by attempts spread over two windows")
 	}
 }
 

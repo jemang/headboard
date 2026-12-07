@@ -29,11 +29,16 @@ const (
 
 	passkeyCeremony = 5 * time.Minute
 
-	// A sign-in begin or a failed finish counts against the address. Adding
-	// a passkey counts against the account: a failed finish strictly, and a
-	// begin only loosely, because closing the browser's prompt and pressing
-	// "Add a passkey" again is normal; the begin cap is for scripts.
+	// A failed sign-in finish counts strictly against the address. A begin
+	// counts only against a loose cap: the sign-in page starts one on every
+	// load for autofill, and several people can share one address, so the
+	// begin cap is sized for scripts, not for reloads.
+	//
+	// Adding a passkey counts against the account the same way: a failed
+	// finish strictly, a begin loosely, because closing the browser's prompt
+	// and pressing "Add a passkey" again is normal.
 	passkeyLoginsPerMinute        = 10
+	passkeyLoginStarts            = 300
 	passkeyRegistrationsPerMinute = 5
 	passkeyRegistrationStarts     = 30
 )
@@ -65,6 +70,7 @@ var (
 type passkeys struct {
 	wa            *webauthn.WebAuthn
 	logins        *limiter
+	loginStarts   *limiter
 	registrations *limiter
 	starts        *limiter
 }
@@ -97,6 +103,7 @@ func (a *Auth) EnablePasskeys(cfg PasskeyConfig) error {
 	a.passkeys = &passkeys{
 		wa:            wa,
 		logins:        newLimiter(passkeyLoginsPerMinute, time.Minute),
+		loginStarts:   newWindowLimiter(passkeyLoginStarts, time.Minute),
 		registrations: newLimiter(passkeyRegistrationsPerMinute, time.Minute),
 		starts:        newLimiter(passkeyRegistrationStarts, time.Minute),
 	}
@@ -328,10 +335,16 @@ func (a *Auth) beginPasskeyLogin(ctx context.Context, key string) (json.RawMessa
 		return nil, ErrPasskeysOff
 	}
 
+	// A begin is not a failure: the sign-in page starts one on each load.
+	// Failed finishes (below) count against the strict limit, which also
+	// stops begins; the loose cap stops a script that loops on begin.
 	if wait, blocked := a.passkeys.logins.blocked(key); blocked {
 		return nil, fmt.Errorf("%w: try again in %s", ErrTooManyAttempts, wait.Round(time.Second))
 	}
-	a.passkeys.logins.fail(key)
+	if wait, blocked := a.passkeys.loginStarts.blocked(key); blocked {
+		return nil, fmt.Errorf("%w: try again in %s", ErrTooManyAttempts, wait.Round(time.Second))
+	}
+	a.passkeys.loginStarts.fail(key)
 
 	options, session, err := a.passkeys.wa.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {

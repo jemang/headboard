@@ -3,13 +3,14 @@ package api
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/jemang/headboard/internal/hs"
 )
 
-func TestActivePreAuthKeysSkipsOnlyExpiredKeys(t *testing.T) {
+func TestActivePreAuthKeysSkipsExpiredAndUsedSingleUseKeys(t *testing.T) {
 	now := time.Date(2026, 8, 1, 10, 0, 0, 0, time.UTC)
 	past := now.Add(-time.Minute)
 	future := now.Add(time.Minute)
@@ -17,11 +18,17 @@ func TestActivePreAuthKeysSkipsOnlyExpiredKeys(t *testing.T) {
 	got := activePreAuthKeys([]hs.PreAuthKey{
 		{ID: "expired", Expiry: &past},
 		{ID: "without-expiry"},
-		{ID: "future", Expiry: &future, Used: true},
+		{ID: "used-single-use", Expiry: &future, Used: true},
+		{ID: "used-reusable", Expiry: &future, Used: true, Reusable: true},
+		{ID: "future", Expiry: &future},
 	}, now)
 
-	if len(got) != 2 || got[0].ID != "without-expiry" || got[1].ID != "future" {
-		t.Errorf("activePreAuthKeys = %+v, want without-expiry and future", got)
+	ids := make([]string, 0, len(got))
+	for _, k := range got {
+		ids = append(ids, k.ID)
+	}
+	if want := []string{"without-expiry", "used-reusable", "future"}; !slices.Equal(ids, want) {
+		t.Errorf("activePreAuthKeys = %v, want %v", ids, want)
 	}
 }
 

@@ -137,6 +137,12 @@ func init() {
 				return nil, huma.Error403Forbidden("only an owner can change owners")
 			}
 
+			// Saving the role it already has changes nothing: no write, no
+			// audit row ("member → member") and no session revocation.
+			if before.Role == in.Body.Role {
+				return &accountOutput{Body: before}, nil
+			}
+
 			// The last owner cannot be demoted. Losing every owner means
 			// nobody can ever grant the role back.
 			if before.Role == store.RoleOwner && in.Body.Role != store.RoleOwner {

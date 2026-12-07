@@ -124,6 +124,10 @@ type limiter struct {
 
 	max    int
 	window time.Duration
+	// fixed counts in windows that start at the first attempt. Without it
+	// each attempt pushes the window out, which suits failures but would
+	// never reset a counter that sees steady normal traffic.
+	fixed bool
 }
 
 type attempt struct {
@@ -133,6 +137,15 @@ type attempt struct {
 
 func newLimiter(max int, window time.Duration) *limiter {
 	return &limiter{attempts: map[string]*attempt{}, max: max, window: window}
+}
+
+// newWindowLimiter caps attempts per fixed window, for counting things that
+// are normal on their own, like starting a sign-in.
+func newWindowLimiter(max int, window time.Duration) *limiter {
+	l := newLimiter(max, window)
+	l.fixed = true
+
+	return l
 }
 
 // blocked reports whether a key is currently locked out.
@@ -164,13 +177,16 @@ func (l *limiter) fail(key string) {
 	defer l.mu.Unlock()
 
 	a, ok := l.attempts[key]
-	if !ok || time.Now().After(a.until) {
+	fresh := !ok || time.Now().After(a.until)
+	if fresh {
 		a = &attempt{}
 		l.attempts[key] = a
 	}
 
 	a.count++
-	a.until = time.Now().Add(l.window)
+	if fresh || !l.fixed {
+		a.until = time.Now().Add(l.window)
+	}
 
 	// Unbounded growth would be a memory leak an attacker controls, so
 	// expired entries are swept whenever the map gets large.

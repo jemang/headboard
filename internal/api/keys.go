@@ -283,10 +283,17 @@ func init() {
 	})
 }
 
+// activePreAuthKeys are the keys that can still enrol a device: not expired,
+// and not a single-use key that was already used (Headscale refuses those
+// with "authkey already used"). The same rule as the UI's preAuthHardening
+// and the pre-auth expiry alerts.
 func activePreAuthKeys(keys []hs.PreAuthKey, now time.Time) []hs.PreAuthKey {
 	active := make([]hs.PreAuthKey, 0, len(keys))
 	for _, key := range keys {
 		if key.Expiry != nil && !key.Expiry.After(now) {
+			continue
+		}
+		if key.Used && !key.Reusable {
 			continue
 		}
 		active = append(active, key)
