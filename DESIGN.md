@@ -223,7 +223,7 @@ A cool, low-chroma blue-grey neutral family (hue 220-235) under a teal shell (hu
 
 **The Dot And Label Rule.** Every status is an 8 px dot beside a word. A colour on its own means nothing.
 
-**The Absent Is Grey Rule.** Offline or not-yet-linked is grey, not red. Red is reserved for something that actually failed.
+**The Absent Is Grey Rule.** Offline or not-yet-linked is grey, not red. Red is reserved for something that actually failed. One exception: an offline server on the Dashboard is red, because a server is meant to be up, so its absence is a failure, not a person who went home.
 
 ## Typography
 
@@ -252,7 +252,7 @@ Desktop (64rem and up) is a fixed 256 px tinted rail on the left, a tinted top b
 
 Spacing steps are 4 / 8 / 12 / 16 / 24 / 32 px. Route blocks stack 20 px apart; sections stack their title and content 12 px apart.
 
-The Devices board is the landing page and the reference layout: health band, then the needs list (only when something waits), then the filter row (search, filter chips, sort), then the board. At 80rem and up the board shows six fixed columns: Device · Status · Addresses · Owner · Routes · Last seen. Between 48rem and 80rem it shows four (Device · Status · Addresses · Owner); route state (exit node, subnet routes, awaiting approval) moves under the device name beside its tags, and Last seen lives only in the sheet. Below 48rem each device is a two-line row: name and status on line one, mono IPv4 and owner on line two (for example `192.0.2.10 · alice@example.com`), with the copy button a sibling of the row's open button. Names and owners truncate with the full value in a tooltip.
+The Dashboard is the landing page for admins (members land on their devices); the Devices board is the reference layout: health band, then the needs list (only when something waits), then the filter row (search, filter chips, sort), then the board. At 80rem and up the board shows six fixed columns: Device · Status · Addresses · Owner · Routes · Last seen. Between 48rem and 80rem it shows four (Device · Status · Addresses · Owner); route state (exit node, subnet routes, awaiting approval) moves under the device name beside its tags, and Last seen lives only in the sheet. Below 48rem each device is a two-line row: name and status on line one, mono IPv4 and owner on line two (for example `192.0.2.10 · alice@example.com`), with the copy button a sibling of the row's open button. Names and owners truncate with the full value in a tooltip.
 
 Detail opens in a drawer, never a new page, so the list stays in view. Loading and empty states render inside the table frame so the page does not jump.
 
@@ -320,7 +320,7 @@ A 448 px raised dialog, 12 px radius, rising 8 px over 160 ms; bottom-anchored o
 The health band is one tinted line: health word, "N of M online", an amber "N need you" link, and "updated Ns ago" pushed to the end. On phone the header already shows Headscale's state, so the band starts at the online count. The needs list renders only when something waits. It is a 12 px frame with a 35 % amber border and 5 % amber fill, a "Waiting on you" heading in amber, and one row per item: an amber dot, a one-line reason, a muted detail line and a chevron. Each row links to the place to act.
 
 ### Status Flip (signature)
-When a live update changes a device's online or expiry state, only that label flips: each letter rotates in from 90 degrees on the X axis over 180 ms, staggered 18 ms per character (capped at 240 ms), while the dot cross-fades over 300 ms. Screen readers get the new text at once. Under reduced motion the new label just appears. No other row moves.
+When a live update changes a device's online or expiry state, only that label flips: each letter rotates in from 90 degrees on the X axis over 180 ms, staggered 18 ms per character (capped at 240 ms), while the dot cross-fades over 300 ms. Screen readers get the new text at once. Under reduced motion the new label just appears. When the board is split into Online and Offline groups, a flip also moves that row to the other group; keyboard focus follows the row to its new place (or the group header if the row is gone), and no other row changes order.
 
 ### Motion
 One easing, `cubic-bezier(0.22, 1, 0.36, 1)`, for everything: scrim fade 120 ms, drawer slide 180 ms, dialog and sheet rise 160 ms, letter flip 180 ms. Skeletons pulse softly over 1.6 s. `prefers-reduced-motion` reduces every animation and transition to nothing.
