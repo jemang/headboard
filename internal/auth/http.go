@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/juanfont/headscale/hscontrol/types"
@@ -120,6 +121,20 @@ func (a *Auth) Routes(mux *http.ServeMux, users UserLister, log *slog.Logger) {
 		}
 
 		user, returnTo, err := a.Callback(r.Context(), r, list, log)
+		if errors.Is(err, ErrReauthMismatch) {
+			// The person is still signed in as themselves; tell them on the
+			// page they came from rather than on the sign-in page.
+			var id *int64
+			label := ""
+			if cur, ok := a.CurrentUser(r.Context()); ok {
+				id, label = &cur.ID, cur.Email
+			}
+			log.Warn("re-authentication refused: the identity provider returned a different account", "user", label)
+			a.record(r, id, label, "auth.reauth_mismatch", map[string]string{"method": "oidc", "reason": "the identity provider returned a different account"}, log)
+			http.Redirect(w, r, a.appPath(reauthMismatchReturn(returnTo)), http.StatusSeeOther)
+
+			return
+		}
 		if err != nil {
 			log.Warn("login failed", "err", err)
 			a.record(r, nil, "", "auth.login_failed", map[string]string{"method": "oidc", "reason": "identity provider sign-in failed"}, log)
@@ -148,6 +163,22 @@ func (a *Auth) Routes(mux *http.ServeMux, users UserLister, log *slog.Logger) {
 
 		http.Redirect(w, r, a.cfg.BasePath+"/login", http.StatusSeeOther)
 	})
+}
+
+// reauthMismatchReturn adds reauth=mismatch to the page a re-confirmation
+// started from, so that page can say what went wrong. returnTo has already
+// been through safeReturnTo.
+func reauthMismatchReturn(returnTo string) string {
+	u, err := url.Parse(returnTo)
+	if err != nil || returnTo == "" {
+		u = &url.URL{Path: "/"}
+	}
+
+	q := u.Query()
+	q.Set("reauth", "mismatch")
+	u.RawQuery = q.Encode()
+
+	return u.String()
 }
 
 // record writes a sign-in event to the audit log. Best effort, like every

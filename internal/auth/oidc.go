@@ -89,6 +89,11 @@ func (a *Auth) AuthCodeURL(ctx context.Context, returnTo string, opts ...oauth2.
 // this session started with.
 var ErrStateMismatch = errors.New("oidc state mismatch")
 
+// ErrReauthMismatch is returned when a re-confirmation (?reauth=1) comes back
+// from the identity provider as a different identity than the account that
+// asked for it. Nothing is written and the session stays as it was.
+var ErrReauthMismatch = errors.New("oidc re-authentication returned a different identity")
+
 // Callback completes the login. It returns the account and where to send the
 // browser next.
 //
@@ -151,6 +156,18 @@ func (a *Auth) Callback(
 
 	if c.Subject == "" {
 		return store.User{}, "", errors.New("id_token has no subject")
+	}
+
+	// A re-confirmation must come back as the account that asked for it.
+	// Anyone else is refused before anything is written: no account is
+	// created or updated, and the session keeps the account it had. Signing
+	// the session in as the other identity would silently turn one person
+	// into another.
+	if reauthFor != 0 {
+		cur, ok := a.CurrentUser(ctx)
+		if !ok || cur.ID != reauthFor || cur.OIDCIssuer != idToken.Issuer || cur.OIDCSubject != c.Subject {
+			return store.User{}, returnTo, ErrReauthMismatch
+		}
 	}
 
 	u := store.User{
