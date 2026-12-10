@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { registrationDoneMessage, registrationIdHint } from '../lib/formHints'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, type Account, type Device, type Me, type Role, type TailnetUser } from '../lib/api'
+import { api, ApiError, ensureSudo, sudoActive, type Account, type Device, type Me, type Role, type TailnetUser } from '../lib/api'
 import { Badge, Button, Confirm, Drawer, Empty, ErrorNote, Input, Mono, Section, Status, IconButton } from '../components/ui'
 import { Cell, Row, SpanRow, Table } from '../components/Table'
 import { Loading, SkeletonRows } from '../components/Skeleton'
 import { useToast } from '../components/toastContext'
-import { Check, Fingerprint, KeyRound, Pencil, ShieldCheck, Trash2, UserPlus, UserRound, Users, X } from 'lucide-react'
+import { Check, Fingerprint, GitMerge, KeyRound, Pencil, ShieldCheck, Trash2, UserPlus, UserRound, Users, X } from 'lucide-react'
 import { canRemovePasskeys } from '../lib/passkey'
 import { countOf } from '../lib/plural'
 import { SshKeysSection } from '../components/SshKeysSection'
@@ -23,7 +23,8 @@ import { useHashScroll } from '../lib/useHashScroll'
 import { MD, useMediaQuery } from '../lib/useMediaQuery'
 import { CardList, ListRow } from '../components/ListRow'
 import { devicesForOwner } from '../lib/ownerDevices'
-import { duplicateUserNames } from '../lib/duplicateUserNames'
+import { duplicateAdvice, duplicateUserNames, mergePairs, userOptionLabel, type MergePair } from '../lib/duplicateUserNames'
+import { MergeUserDialog } from '../components/MergeUserDialog'
 import { TagSelector } from '../components/TagSelector'
 import { USER_NAME_MAX, USER_NAME_RULE, userNameProblem } from '../lib/userName'
 import { preAuthRevokeMessage, testEmailMessage } from '../lib/keyMessages'
@@ -44,6 +45,7 @@ export function People({ me }: { me: Me }) {
   const [newUser, setNewUser] = useState('')
   const [selectedUserID, setSelectedUserID] = useState<number | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<TailnetUser | null>(null)
+  const [mergeTarget, setMergeTarget] = useState<MergePair | null>(null)
 
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ['tailnet-users'] })
@@ -69,6 +71,30 @@ export function People({ me }: { me: Me }) {
       setSelectedUserID(null)
     },
     onError: toast.error,
+  })
+
+  const merge = useMutation({
+    mutationFn: async ({ pair, acceptNoRefresh }: { pair: MergePair; acceptNoRefresh: boolean }) => {
+      // Ask for the PIN first, like the dialog said, rather than sending a
+      // request the server refuses with sudo_required.
+      if (!(await ensureSudo(me.sudoUntil))) throw new ApiError(403, 'sudo PIN not entered', 'sudo_required')
+      return api.mergeTailnetUser(pair.remove.id, pair.keep.id, acceptNoRefresh)
+    },
+    onSuccess: (r) => {
+      invalidate()
+      void qc.invalidateQueries({ queryKey: ['devices'] })
+      toast.ok(`Merged into ${r.plan.keep.name}; the hand-made user is gone`)
+      if (r.warning) toast.error(r.warning)
+      setMergeTarget(null)
+      setSelectedUserID(null)
+    },
+    onError: (err) => {
+      // A refusal changed nothing; a stop partway is in the message. Either
+      // way the list may be out of date now.
+      invalidate()
+      setMergeTarget(null)
+      toast.error(err)
+    },
   })
 
   const renameUser = useMutation({
@@ -123,6 +149,8 @@ export function People({ me }: { me: Me }) {
   if (users.error && !users.data) return <ErrorNote error={users.error} />
 
   const duplicateNames = duplicateUserNames(users.data?.users ?? [])
+  const pairs = mergePairs(users.data?.users ?? [])
+  const canMerge = me.capabilities.includes('manage:users') && me.capabilities.includes('manage:devices')
   const duplicateEmails = duplicateAccountEmails(accounts.data?.accounts ?? [])
 
   const allAccounts = accounts.data?.accounts ?? []
@@ -236,6 +264,15 @@ export function People({ me }: { me: Me }) {
       </Section>
 
       <Section title="Headscale users" actions={<span className="text-xs text-muted-foreground">who owns devices</span>}>
+        {duplicateNames.size > 0 && (
+          <DuplicateNamesNotice
+            users={users.data?.users ?? []}
+            names={duplicateNames}
+            pairs={pairs}
+            canMerge={canMerge}
+            onMerge={setMergeTarget}
+          />
+        )}
         {!wide ? (
           users.isPending ? (
             <Loading label="Loading users"><SkeletonRows rows={3} cols={1} /></Loading>
@@ -270,8 +307,12 @@ export function People({ me }: { me: Me }) {
                     {duplicateNames.has(u.name.toLowerCase()) && (
                       <Badge tone="danger">duplicate name</Badge>
                     )}
+                    {u.providerId && duplicateNames.has(u.name.toLowerCase()) && <Badge>OIDC</Badge>}
                   </div>
                   {u.email && <div className="text-xs text-muted-foreground">{u.email}</div>}
+                  {duplicateNames.has(u.name.toLowerCase()) && (
+                    <div className="mt-1 max-w-prose text-xs text-danger">{duplicateAdvice(u, users.data?.users ?? [])}</div>
+                  )}
                 </Cell>
                 <Cell align="right">{u.devices}</Cell>
                 <Cell>
@@ -315,6 +356,9 @@ export function People({ me }: { me: Me }) {
         duplicateName={selectedUserID !== null && duplicateNames.has(
           (users.data?.users.find((u) => u.id === selectedUserID)?.name ?? '').toLowerCase(),
         )}
+        duplicateAdvice={duplicateAdvice(users.data?.users.find((u) => u.id === selectedUserID) ?? { id: -1, name: '', devices: 0 }, users.data?.users ?? [])}
+        mergePair={canMerge ? pairs.find((p) => p.remove.id === selectedUserID || p.keep.id === selectedUserID) : undefined}
+        onMerge={setMergeTarget}
         linkedAccount={accounts.data?.accounts.find((a) => a.headscaleUserId === selectedUserID)}
         accounts={accounts.data?.accounts ?? []}
         devices={devicesForOwner(devices.data?.devices ?? [], selectedUserID ?? -1)}
@@ -325,6 +369,15 @@ export function People({ me }: { me: Me }) {
         onDelete={(u) => setDeleteTarget(u)}
         onClose={() => setSelectedUserID(null)}
         canManageSsh={me.capabilities.includes('manage:ssh')}
+      />
+
+      <MergeUserDialog
+        pair={mergeTarget}
+        users={users.data?.users ?? []}
+        busy={merge.isPending}
+        needsPin={!sudoActive(me.sudoUntil)}
+        onConfirm={(pair, acceptNoRefresh) => merge.mutate({ pair, acceptNoRefresh })}
+        onCancel={() => setMergeTarget(null)}
       />
 
       <Confirm
@@ -373,7 +426,7 @@ function LinkSelect({ account, users, onChange }: { account: Account; users: Tai
       <option value="">— not linked —</option>
       {users.map((u) => (
         <option key={u.id} value={u.id}>
-          {u.name}
+          {userOptionLabel(u, users)}
         </option>
       ))}
     </select>
@@ -451,9 +504,68 @@ function AccountDrawer({
   )
 }
 
+/** Above the users table while names collide: what is wrong and what to do,
+ *  with the merge for each pair the server can merge. */
+function DuplicateNamesNotice({
+  users,
+  names,
+  pairs,
+  canMerge,
+  onMerge,
+}: {
+  users: TailnetUser[]
+  names: Set<string>
+  pairs: MergePair[]
+  canMerge: boolean
+  onMerge: (pair: MergePair) => void
+}) {
+  const unpaired = [...names].filter((n) => !pairs.some((p) => p.keep.name.toLowerCase() === n)).sort()
+
+  return (
+    <div role="region" aria-label="Duplicate user names" className="mb-4 space-y-3 rounded-xl border border-danger/40 bg-danger/5 p-4 text-sm">
+      <p>
+        <span className="font-medium">Policy rules naming these users fail.</span>{' '}
+        <span className="text-muted-foreground">
+          Two Headscale users share a name, so <span className="font-mono">name@</span> is ambiguous and Headscale
+          will not compile the policy until one name is left.
+        </span>
+      </p>
+      <ul className="space-y-2">
+        {pairs.map((p) => (
+          <li key={p.keep.id} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <span>
+              <span className="font-mono">{p.keep.name}</span>: one came from the identity provider, the other was made by
+              hand. Merge the hand-made one into it.
+            </span>
+            {canMerge ? (
+              <Button icon={GitMerge} onClick={() => onMerge(p)} ariaLabel={`Merge the hand-made ${p.remove.name} into ${p.keep.name} (OIDC)`}>
+                Merge into {p.keep.name} (OIDC)
+              </Button>
+            ) : (
+              <span className="text-xs text-muted-foreground">An admin can merge them.</span>
+            )}
+          </li>
+        ))}
+        {unpaired.map((n) => {
+          const count = users.filter((u) => u.name.toLowerCase() === n).length
+          return (
+            <li key={n}>
+              <span className="font-mono">{n}</span>: {count} users share this name and none or several came from the
+              identity provider, so they cannot be merged. Rename one, or delete the one nobody uses.
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
 function UserDrawer({
   user,
   duplicateName,
+  duplicateAdvice: advice,
+  mergePair,
+  onMerge,
   linkedAccount,
   accounts,
   devices,
@@ -467,6 +579,9 @@ function UserDrawer({
 }: {
   user: TailnetUser | undefined
   duplicateName: boolean
+  duplicateAdvice: string
+  mergePair: MergePair | undefined
+  onMerge: (pair: MergePair) => void
   linkedAccount: Account | undefined
   accounts: Account[]
   devices: Device[]
@@ -503,6 +618,16 @@ function UserDrawer({
     >
       {user && (
         <div className="space-y-6">
+          {duplicateName && advice && (
+            <div className="space-y-2 rounded-lg border border-danger/40 bg-danger/5 p-3 text-sm">
+              <p>{advice}</p>
+              {mergePair && (
+                <Button icon={GitMerge} onClick={() => onMerge(mergePair)}>
+                  Merge into {mergePair.keep.name} (OIDC)
+                </Button>
+              )}
+            </div>
+          )}
           <dl className="grid grid-cols-2 gap-3 text-sm">
             <Field label="Name">
               <span className="flex items-center gap-2">
@@ -1202,7 +1327,7 @@ function ApproveRegistration({ users }: { users: TailnetUser[] }) {
             <option value="">— as requested —</option>
             {users.map((u) => (
               <option key={u.id} value={u.name}>
-                {u.name}
+                {userOptionLabel(u, users)}
               </option>
             ))}
           </select>

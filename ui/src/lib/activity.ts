@@ -22,6 +22,7 @@ const arrow = (a: string, b: string) => `${a || 'none'} → ${b || 'none'}`
 function actorOf(label: string) {
   if (label === '') return 'Someone'
   if (label === 'cli') return 'Command line'
+  if (label === 'system') return 'Headboard'
   if (label.startsWith('agent:')) return `Agent ${label.slice('agent:'.length)}`
 
   return label
@@ -96,6 +97,8 @@ export function describeEntry(e: AuditEntry): Described {
       return out(`expired the key of ${target}`, undefined, 'warn')
     case 'device.delete':
       return out(`removed device ${target}`, undefined, 'danger')
+    case 'device.reassign':
+      return out(`moved device ${target} to ${str(after.owner) || 'another user'}`, arrow(str(before.owner), str(after.owner)), 'warn')
     case 'registration.approve':
       return out('approved a device registration', e.targetLabel ? `for ${e.targetLabel}` : undefined)
     case 'registration.reject':
@@ -138,6 +141,20 @@ export function describeEntry(e: AuditEntry): Described {
       return out(`renamed Headscale user ${str(before.name) || 'a user'} to ${target}`)
     case 'user.delete':
       return out(`deleted Headscale user ${target}`, undefined, 'danger')
+    case 'user.merge': {
+      const removed = (Array.isArray(after.removedRecords) ? after.removedRecords : []).map((d) => str(obj(d).name)).filter(Boolean)
+      const moved = obj(after.moved)
+      const parts = [
+        removed.length ? `removed old ${removed.length === 1 ? 'record' : 'records'} of ${removed.join(', ')}` : '',
+        str(moved.accountEmail) ? (moved.accountUnlinked ? `unlinked ${str(moved.accountEmail)}` : `moved the link of ${str(moved.accountEmail)}`) : '',
+        Number(moved.sshKeys) ? `moved ${Number(moved.sshKeys)} SSH ${Number(moved.sshKeys) === 1 ? 'key' : 'keys'}` : '',
+      ].filter(Boolean)
+      const how = e.actorLabel === 'system' ? 'automatically merged' : 'merged'
+      if (after.done === false) {
+        return out(`stopped partway merging the hand-made ${str(obj(before.remove).name) || target} into ${target}`, str(after.message) || parts.join('; '), 'danger')
+      }
+      return out(`${how} the hand-made Headscale user ${str(obj(before.remove).name) || target} into ${target} from the identity provider`, parts.join('; '), 'warn')
+    }
 
     case 'apikey.create':
       return out(`created API key ${target}`, undefined, 'warn')

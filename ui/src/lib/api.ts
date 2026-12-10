@@ -43,6 +43,22 @@ export function setSudoPrompt(prompt: (() => Promise<boolean>) | null) {
   sudoPrompt = prompt
 }
 
+/** Whether sudo is on now, given the session's sudoUntil. */
+export function sudoActive(until: string | undefined, now = Date.now()) {
+  return until !== undefined && Date.parse(until) > now + 5_000
+}
+
+/**
+ * Opens the PIN prompt before a dangerous request when sudo is off, so the
+ * person is asked first instead of the request being refused and retried.
+ * True when the request may go ahead; false when they cancelled.
+ */
+export async function ensureSudo(until: string | undefined): Promise<boolean> {
+  if (sudoActive(until) || !sudoPrompt) return true
+
+  return sudoPrompt()
+}
+
 /** The request never reached the server: offline, DNS, a dropped connection. */
 export class NetworkError extends Error {
   constructor() {
@@ -368,6 +384,55 @@ export interface TailnetUser {
   linkedAccountId?: number
 }
 
+/** One side of a user merge. */
+export interface MergeUserRef {
+  id: number
+  name: string
+  email?: string
+  providerId?: string
+}
+
+/** A device record named in a merge plan. */
+export interface MergeDevice {
+  id: number
+  name: string
+}
+
+/** What merging a hand-made user into the same-name provider user would do. */
+export interface MergePlan {
+  name: string
+  keep: MergeUserRef
+  remove: MergeUserRef
+  /** Old records of devices that already signed in again as keep; removed. */
+  stale: MergeDevice[]
+  /** Devices still under remove; Headscale cannot move them, so they block. */
+  waiting: MergeDevice[]
+  /** Pre-auth keys of remove that can still enrol; they block. */
+  activeKeys: string[]
+  /** Used or expired keys of remove; Headscale deletes them with the user. */
+  oldKeys: number
+  sameEmail: boolean
+  /** When the e-mails differ or one is missing: why it was not merged automatically. */
+  emailNote?: string
+  /** After the delete: 'save' re-saves the policy, 'file' cannot (policy in a file), 'none' has nothing to refresh. */
+  peerRefresh?: 'save' | 'file' | 'none'
+  /** The 'file' case in a sentence, shown before the merge. */
+  peerRefreshNote?: string
+  /** Why the merge cannot run now; absent when it can. */
+  problem?: string
+}
+
+export interface MergeResult {
+  plan: MergePlan
+  removedRecords: MergeDevice[]
+  moved: { sshKeys: number; sshRows: number; accountId?: number; accountEmail?: string; accountUnlinked?: boolean }
+  done: boolean
+  /** Headboard re-applied the policy, so connected devices got fresh peer lists. */
+  peersRefreshed: boolean
+  /** The refresh failed: devices may need to reconnect to see their peers. */
+  warning?: string
+}
+
 export interface AclRule {
   action: string
   src: string[]
@@ -619,8 +684,8 @@ export const api = {
     send<Device>('PUT', `/api/devices/${id}/routes`, { routes }),
   expireDevice: (id: number) => send<Device>('POST', `/api/devices/${id}/expire`),
   deleteDevice: (id: number) => send<void>('DELETE', `/api/devices/${id}`),
-  reassignDevice: (id: number, authId: string, user: string) =>
-    send<Device>('POST', `/api/devices/${id}/reassign`, { authId, user }),
+  reassignDevice: (id: number, authId: string, user: string, userId?: number) =>
+    send<Device>('POST', `/api/devices/${id}/reassign`, { authId, user, userId }),
 
   tailnetUsers: () => request<{ users: TailnetUser[] }>('/api/users'),
   createTailnetUser: (body: { name: string; displayName?: string; email?: string }) =>
@@ -628,6 +693,11 @@ export const api = {
   renameTailnetUser: (id: number, name: string) =>
     send<TailnetUser>('POST', `/api/users/${id}/rename`, { name }),
   deleteTailnetUser: (id: number) => send<void>('DELETE', `/api/users/${id}`),
+  /** What merging user `id` (hand-made, deleted) into `into` (kept) would do. */
+  userMergePlan: (id: number, into: number) => request<MergePlan>(`/api/users/${id}/merge?into=${into}`),
+  /** acceptNoRefresh confirms a merge after the page showed that peer lists cannot be refreshed. */
+  mergeTailnetUser: (id: number, into: number, acceptNoRefresh = false) =>
+    send<MergeResult>('POST', `/api/users/${id}/merge`, { into, acceptNoRefresh }),
 
   accounts: () => request<{ accounts: Account[] }>('/api/accounts'),
   linkAccount: (id: number, headscaleUserId: number | null) =>

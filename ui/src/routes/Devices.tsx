@@ -26,6 +26,7 @@ import { cn } from '../lib/cn'
 import { tagIssues, tagsToSave } from '../lib/tagEdit'
 import { registrationIdHint } from '../lib/formHints'
 import { reassignCommand } from '../lib/serverRegistrationCommand'
+import { reassignBlocked, userOptionLabel } from '../lib/duplicateUserNames'
 import { CHIP_REMOVE } from '../components/chipRemove'
 
 export function Devices({ me, needs }: { me: Me; needs: NeedItem[] }) {
@@ -946,23 +947,27 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
 // Headscale cannot change a node's owner, so moving a device is a fresh sign-in
 // that an admin approves for the new user; the server then removes the old node.
 function ReassignPanel({ device, onCancel, onDone }: { device: Device; onCancel: () => void; onDone: (moved: Device) => void }) {
-  const [user, setUser] = useState('')
+  const [userId, setUserId] = useState('')
   const [authId, setAuthId] = useState('')
   const [confirming, setConfirming] = useState(false)
   const users = useQuery({ queryKey: ['tailnet-users'], queryFn: api.tailnetUsers })
+  const allUsers = users.data?.users ?? []
+  const target = allUsers.find((u) => String(u.id) === userId)
+  const user = target?.name ?? ''
+  const blocked = reassignBlocked(target, allUsers)
   const registrationInfo = useQuery({ queryKey: ['registration-info'], queryFn: api.registrationInfo })
 
   const reassign = useMutation({
-    mutationFn: () => api.reassignDevice(device.id, authId.trim(), user),
+    mutationFn: () => api.reassignDevice(device.id, authId.trim(), user, target?.id),
     onSuccess: onDone,
     onSettled: () => setConfirming(false),
   })
 
   const command = registrationInfo.data?.headscalePublicUrl ? reassignCommand(registrationInfo.data.headscalePublicUrl) : ''
   const idHint = registrationIdHint(authId)
-  const ready = user !== '' && authId.trim().length > 13 && idHint === null
+  const ready = user !== '' && !blocked && authId.trim().length > 13 && idHint === null
   // By id: `owner` is Headscale's display username, which is the email when one is set.
-  const others = (users.data?.users ?? []).filter((u) => u.id !== device.ownerId)
+  const others = allUsers.filter((u) => u.id !== device.ownerId)
 
   return (
     <Section title="Reassign to another user">
@@ -974,16 +979,22 @@ function ReassignPanel({ device, onCancel, onDone }: { device: Device; onCancel:
         <label className="block">
           <span className="text-xs text-muted-foreground">1. New owner</span>
           <select
-            value={user}
-            onChange={(e) => setUser(e.target.value)}
-            className="mt-1 block h-10 w-full rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9 md:w-64"
+            value={userId}
+            onChange={(e) => setUserId(e.target.value)}
+            aria-describedby={blocked ? 'reassign-blocked' : undefined}
+            className="mt-1 block h-10 w-full rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9 md:w-auto md:min-w-64"
           >
             <option value="">— choose a user —</option>
             {others.map((u) => (
-              <option key={u.id} value={u.name}>{u.name}</option>
+              <option key={u.id} value={u.id}>{userOptionLabel(u, allUsers)}</option>
             ))}
           </select>
         </label>
+        {blocked && (
+          <p id="reassign-blocked" role="alert" className="rounded-lg border border-danger/40 bg-danger/5 p-3 text-sm">
+            {blocked}
+          </p>
+        )}
 
         <div>
           <p className="text-xs text-muted-foreground">2. On <span className="font-mono">{device.name}</span>, sign in again</p>
@@ -1019,7 +1030,7 @@ function ReassignPanel({ device, onCancel, onDone }: { device: Device; onCancel:
 
       <Confirm
         open={confirming}
-        title={`Move ${device.name} to ${user}?`}
+        title={`Move ${device.name} to ${target ? userOptionLabel(target, allUsers) : user}?`}
         body={
           <>
             <span className="font-mono">{device.name}</span> stops belonging to{' '}

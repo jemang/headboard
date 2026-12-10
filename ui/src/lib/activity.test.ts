@@ -27,6 +27,38 @@ describe('describeEntry', () => {
     )
   })
 
+  it('reads an automatic user merge as a sentence by Headboard', () => {
+    const d = describeEntry(
+      e({
+        action: 'user.merge',
+        actorLabel: 'system',
+        targetType: 'user',
+        targetLabel: 'dave',
+        before: { keep: { id: 4, name: 'dave' }, remove: { id: 3, name: 'dave' } },
+        after: { done: true, removedRecords: [{ id: 1, name: 'dave-a' }], moved: { sshKeys: 1, sshRows: 0, accountEmail: 'dave@one.example' }, oldKeys: 0 },
+      }),
+    )
+    expect(d.actor).toBe('Headboard')
+    expect(d.text).toBe('automatically merged the hand-made Headscale user dave into dave from the identity provider')
+    expect(d.detail).toBe('removed old record of dave-a; moved the link of dave@one.example; moved 1 SSH key')
+    expect(d.category).toBe('people')
+  })
+
+  it('reads a merge that stopped partway as danger with its message', () => {
+    const d = describeEntry(
+      e({ action: 'user.merge', targetType: 'user', targetLabel: 'dave', before: { remove: { name: 'dave' } }, after: { done: false, removedRecords: [], message: 'Headscale refused' } }),
+    )
+    expect(d.text).toBe('stopped partway merging the hand-made dave into dave')
+    expect(d.detail).toBe('Headscale refused')
+    expect(d.tone).toBe('danger')
+  })
+
+  it('reads a reassign as a move between owners', () => {
+    const d = describeEntry(e({ action: 'device.reassign', targetLabel: 'dave-b', before: { owner: 'dave' }, after: { owner: 'dave@one.example' } }))
+    expect(d.text).toBe('moved device dave-b to dave@one.example')
+    expect(d.detail).toBe('dave → dave@one.example')
+  })
+
   it('names a renamed device by its old and new name', () => {
     const d = describeEntry(e({ action: 'device.rename', targetLabel: 'web-1', before: { name: 'web-1' }, after: { name: 'web-2' } }))
     expect(d.text).toBe('renamed device web-1 to web-2')
