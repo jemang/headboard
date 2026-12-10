@@ -40,6 +40,8 @@ var kinds = []KindInfo{
 	{KindPreAuthChanged, "Pre-auth key changed", "A pre-auth key was created or expired, or all active ones were revoked.", notify.Important},
 	{KindPolicySaved, "Access policy saved", "Someone saved the access policy (who, never the content).", notify.Important},
 	{KindAccountChanged, "Account changed", "A role changed, access was set, or a Headscale-user link changed.", notify.Important},
+	{KindUserDuplicate, "Duplicate user name", "Two Headscale users share a name, so policy rules naming it are ambiguous; People shows how to merge them.", notify.Important},
+	{KindUserMerged, "Users merged", "A hand-made Headscale user was merged into the same-name user from the identity provider, by an admin or automatically.", notify.Important},
 	{KindPasskeyChanged, "Admin passkey changed", "An owner or admin added or removed a passkey, or an admin removed every passkey of an account.", notify.Important},
 
 	{KindDeviceChanged, "Device removed or moved", "A device was deleted or reassigned to another user.", notify.Info},

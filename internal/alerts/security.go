@@ -146,6 +146,9 @@ func (s *Sources) HandleAudit(ctx context.Context, e store.AuditEntry) {
 			ActorUserID: e.ActorUserID,
 		})
 
+	case "user.merge":
+		s.userMerged(ctx, e, actor)
+
 	case "device.delete", "device.reassign":
 		s.notify(ctx, notify.Event{
 			Kind: KindDeviceChanged, Severity: notify.Info,
@@ -365,6 +368,46 @@ func (s *Sources) login(ctx context.Context, e store.AuditEntry) {
 		Body:        "From " + e.IP + ", not seen for this admin before. If it was not them, end their sessions and reset their password.",
 		Link:        "/activity",
 		DedupeKey:   KindNewSource + ":" + id + ":" + e.IP,
+		ActorUserID: e.ActorUserID,
+	})
+}
+
+// userMerged notifies a merge, by an admin or automatic (actor "system"),
+// and says when one stopped partway.
+func (s *Sources) userMerged(ctx context.Context, e store.AuditEntry, actor string) {
+	var before struct {
+		Remove struct{ Name string } `json:"remove"`
+	}
+	var after struct {
+		Done    bool   `json:"done"`
+		Message string `json:"message"`
+		Warning string `json:"warning"`
+	}
+	_ = json.Unmarshal(e.Before, &before)
+	_ = json.Unmarshal(e.After, &after)
+
+	who := actor
+	if actor == "system" {
+		who = "Headboard"
+	}
+
+	title := fmt.Sprintf("%s merged the hand-made user %s into %s from the identity provider", who, before.Remove.Name, e.TargetLabel)
+	body := "Its devices, SSH keys and linked account now belong to " + e.TargetLabel + "."
+	if actor == "system" {
+		body = "Both had the same name and e-mail. " + body
+	}
+	if !after.Done {
+		title = fmt.Sprintf("Merging %s into %s stopped partway", before.Remove.Name, e.TargetLabel)
+		body = after.Message
+	}
+	if after.Warning != "" {
+		body += " " + after.Warning
+	}
+
+	s.notify(ctx, notify.Event{
+		Kind: KindUserMerged, Severity: notify.Important,
+		Title: title, Body: body, Link: "/people#users",
+		DedupeKey:   KindUserMerged + ":" + e.TargetID + ":" + strings.ToLower(before.Remove.Name),
 		ActorUserID: e.ActorUserID,
 	})
 }

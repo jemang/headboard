@@ -291,6 +291,13 @@ func run() error {
 		ServerOfflineSeverity: cfg.ServerOffline.Severity,
 	}
 	sources.Versions = versions
+	if cfg.AutoMergeUsers.Problem != "" {
+		log.Warn("auto-merge-users setting not usable; using the default", "problem", cfg.AutoMergeUsers.Problem)
+	}
+	if cfg.AutoMergeUsers.Enabled {
+		merger := &autoMerger{headscale: headscale, store: st, log: log, refresh: watcher.Refresh}
+		sources.AutoMerge = merger.merge
+	}
 
 	go versions.Run(ctx, versionProbeEvery)
 	st.OnAudit(sources.Observe)

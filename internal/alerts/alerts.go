@@ -19,6 +19,7 @@ import (
 	"github.com/jemang/headboard/internal/notify"
 	"github.com/jemang/headboard/internal/store"
 	"github.com/jemang/headboard/internal/tailnet"
+	"github.com/jemang/headboard/internal/usermerge"
 )
 
 // Thresholds. Constants rather than settings: they are the defaults the
@@ -62,6 +63,8 @@ const (
 	KindDatabaseSize     = "database.size"
 	KindPasskeyChanged   = "auth.passkey_changed"
 	KindPasskeyClone     = "auth.passkey_clone"
+	KindUserDuplicate    = "user.duplicate"
+	KindUserMerged       = "user.merged"
 	untilResolved        = 0
 	mergeQuickRepeats    = 10 * time.Minute
 	repeatAlarmRemailing = time.Hour
@@ -90,6 +93,8 @@ func init() {
 		KindDatabaseSize:    {Window: untilResolved, HourlyCap: 2},
 		KindPasskeyChanged:  {Window: mergeQuickRepeats, HourlyCap: 20},
 		KindPasskeyClone:    {Window: time.Hour, Remail: repeatAlarmRemailing, HourlyCap: 10},
+		KindUserDuplicate:   {Window: untilResolved, HourlyCap: 10},
+		KindUserMerged:      {Window: mergeQuickRepeats, HourlyCap: 20},
 	} {
 		notify.SetRule(kind, r)
 	}
@@ -155,12 +160,20 @@ type Sources struct {
 	// ServerOfflineSeverity is notify.Important (also when empty) or
 	// notify.Info, which does not e-mail unless an admin asked for info.
 	ServerOfflineSeverity string
+	// AutoMerge, when set, is offered each duplicate user name that is
+	// clearly one person (usermerge.Duplicate.AutoCandidate) together with
+	// the snapshot revision, and reports whether it merged the pair. Nil
+	// (HEADBOARD_AUTO_MERGE_USERS=off) only notifies.
+	AutoMerge func(ctx context.Context, d usermerge.Duplicate, revision uint64) bool
 
 	once  sync.Once
 	queue chan store.AuditEntry
 
-	mu           sync.Mutex
-	failures     map[string][]time.Time
+	mu       sync.Mutex
+	failures map[string][]time.Time
+	// skipLogged is the reason last logged per duplicate name, so a skipped
+	// automatic merge is logged once, not on every pass.
+	skipLogged   map[string]string
 	raised       map[string]bool
 	downSince    time.Time
 	downNotified time.Time

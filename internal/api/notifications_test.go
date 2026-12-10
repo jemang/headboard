@@ -319,7 +319,7 @@ func TestPerKindEmailChoices(t *testing.T) {
 
 	// every kind, effective from the severity switches, none overridden
 	got := r.prefs(t)
-	if len(got) != 22 {
+	if len(got) != 24 {
 		t.Fatalf("%d kinds", len(got))
 	}
 	if k := got["node.offline"]; k.sev != "important" || !k.email || k.overridden {

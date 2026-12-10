@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/juanfont/headscale/hscontrol/types"
@@ -90,6 +91,14 @@ type Policy struct {
 	// one. Used as a staleness hint; the write guard compares content
 	// hashes rather than trusting this.
 	UpdatedAt string
+}
+
+// InFile reports whether Headscale keeps this policy in a file
+// (policy.mode = file), where it refuses every write. Headscale v0.29.3 sends
+// updatedAt only for a policy stored in its database; read from a file it has
+// none. So a policy with text and no updatedAt came from a file.
+func (p Policy) InFile() bool {
+	return strings.TrimSpace(p.HuJSON) != "" && p.UpdatedAt == ""
 }
 
 // APIError is a non-2xx response from Headscale.

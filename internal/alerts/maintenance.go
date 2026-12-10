@@ -13,6 +13,7 @@ import (
 	"github.com/jemang/headboard/internal/notify"
 	"github.com/jemang/headboard/internal/policy"
 	"github.com/jemang/headboard/internal/tailnet"
+	"github.com/jemang/headboard/internal/usermerge"
 )
 
 // Check runs one pass over the maintenance sources.
@@ -31,6 +32,7 @@ func (s *Sources) Check(ctx context.Context) {
 			}
 			s.policy(ctx, snap.PolicyErr, snap.PolicySHA256, mgr)
 			s.nodes(ctx, snap.Nodes, now)
+			s.duplicates(ctx, snap.Users, snap.Revision)
 		}
 	}
 
@@ -394,4 +396,66 @@ func (s *Sources) databaseSize(ctx context.Context) {
 		Link:      "/activity",
 		DedupeKey: KindDatabaseSize,
 	})
+}
+
+// duplicates raises one notification per user name that more than one
+// Headscale user has, and settles it once the name is unique again. A pair
+// that is clearly one person is offered to AutoMerge first; once merged it
+// is not raised.
+func (s *Sources) duplicates(ctx context.Context, users []types.User, revision uint64) {
+	still := map[string]bool{}
+
+	for _, d := range usermerge.Duplicates(users) {
+		if s.AutoMerge != nil && d.AutoCandidate() && s.AutoMerge(ctx, d, revision) {
+			continue
+		}
+
+		if s.AutoMerge != nil {
+			s.logAutoSkip(d)
+		}
+
+		key := KindUserDuplicate + ":" + strings.ToLower(d.Name)
+		still[key] = true
+
+		body := fmt.Sprintf("%d Headscale users are named %s, so \"%s@\" in the policy is ambiguous and the policy may not compile.", len(d.Users), d.Name, d.Name)
+		if keep, _, ok := d.Pair(); ok {
+			body += fmt.Sprintf(" On the People page, merge the hand-made one into %s from the identity provider.", keep.Name)
+			if note := d.EmailNote(); note != "" {
+				body += " " + note
+			}
+		} else {
+			body += " Rename or remove the one that is not in use."
+		}
+
+		s.raise(ctx, notify.Event{
+			Kind: KindUserDuplicate, Severity: notify.Important,
+			Title: "Duplicate user name: " + d.Name,
+			Body:  body, Link: "/people#users", DedupeKey: key,
+		})
+	}
+
+	s.settle(ctx, KindUserDuplicate+":", still)
+}
+
+// logAutoSkip logs once per name and reason why the automatic merge left a
+// duplicate alone. The line names the user but no e-mail address.
+func (s *Sources) logAutoSkip(d usermerge.Duplicate) {
+	reason := d.AutoSkipReason()
+	if reason == "" || s.Log == nil {
+		return
+	}
+
+	name := strings.ToLower(d.Name)
+
+	s.mu.Lock()
+	if s.skipLogged == nil {
+		s.skipLogged = map[string]string{}
+	}
+	seen := s.skipLogged[name] == reason
+	s.skipLogged[name] = reason
+	s.mu.Unlock()
+
+	if !seen {
+		s.Log.Info("automatic user merge skipped", "name", d.Name, "reason", reason)
+	}
 }

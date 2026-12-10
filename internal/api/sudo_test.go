@@ -141,6 +141,7 @@ func TestDangerousActionsNeedSudo(t *testing.T) {
 		{http.MethodPost, "/api/me/password", map[string]any{"current": "correct horse battery", "new": "another long password"}},
 		{http.MethodPost, "/api/registrations/reject", map[string]any{"authId": "abcdefghijklmnop"}},
 		{http.MethodPost, "/api/users/1/rename", map[string]any{"name": "carol"}},
+		{http.MethodPost, "/api/users/1/merge", map[string]any{"into": 2}},
 		{http.MethodPost, "/api/key-reminders/test", nil},
 		{http.MethodPut, "/api/me/notifications", map[string]any{"email": "", "critical": false, "important": true, "info": false}},
 	}

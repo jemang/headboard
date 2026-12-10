@@ -275,3 +275,20 @@ func TestServerOfflineSeverity(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoMergeUsersDefaultsOnAndNeverFailsOnABadValue(t *testing.T) {
+	for _, tt := range []struct {
+		in      string
+		on      bool
+		problem bool
+	}{
+		{"", true, false}, {"on", true, false}, {" ON ", true, false}, {"yes", true, false},
+		{"off", false, false}, {"false", false, false}, {"0", false, false},
+		{"sometimes", true, true},
+	} {
+		got := loadAutoMergeUsers(tt.in)
+		if got.Enabled != tt.on || (got.Problem != "") != tt.problem {
+			t.Errorf("%q: %+v", tt.in, got)
+		}
+	}
+}

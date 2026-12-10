@@ -806,8 +806,8 @@ func TestServerOfflineCanBeInfo(t *testing.T) {
 
 func TestKindListCoversEveryKindOnce(t *testing.T) {
 	ks := Kinds()
-	if len(ks) != 22 {
-		t.Fatalf("%d kinds, want 22", len(ks))
+	if len(ks) != 24 {
+		t.Fatalf("%d kinds, want 24", len(ks))
 	}
 	seen := map[string]bool{}
 	count := map[string]int{}
@@ -821,7 +821,7 @@ func TestKindListCoversEveryKindOnce(t *testing.T) {
 			t.Errorf("%s: label %q description %q", k.Kind, k.Label, k.Description)
 		}
 	}
-	if count[notify.Critical] != 7 || count[notify.Important] != 11 || count[notify.Info] != 4 {
+	if count[notify.Critical] != 7 || count[notify.Important] != 13 || count[notify.Info] != 4 {
 		t.Errorf("per severity %v", count)
 	}
 	if seen[notify.KindMailFailing] {
@@ -830,7 +830,7 @@ func TestKindListCoversEveryKindOnce(t *testing.T) {
 	for _, kind := range []string{KindFailedLogins, KindSudoLocked, KindNewSource, KindAccountPending, KindAccountChanged,
 		KindAPIKeyChanged, KindPreAuthChanged, KindPolicySaved, KindPolicyBroken, KindPolicyTests, KindDeviceChanged,
 		KindRoutesPending, KindHeadscaleDown, KindHeadscaleBack, KindVersionMismatch, KindNodeExpiring, KindServerOffline,
-		KindPreAuthExpiring, KindDatabaseSize, KindPasskeyChanged, KindPasskeyClone, keyreminder.Kind} {
+		KindPreAuthExpiring, KindDatabaseSize, KindPasskeyChanged, KindPasskeyClone, KindUserDuplicate, KindUserMerged, keyreminder.Kind} {
 		if _, ok := LookupKind(kind); !ok {
 			t.Errorf("%s missing", kind)
 		}

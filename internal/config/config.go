@@ -102,6 +102,31 @@ type Config struct {
 
 	// ServerOffline tunes the "server is offline" notification.
 	ServerOffline ServerOffline
+
+	// AutoMergeUsers is HEADBOARD_AUTO_MERGE_USERS: merge a hand-made
+	// Headscale user into the same-name user from the identity provider
+	// when both carry the same e-mail (default on).
+	AutoMergeUsers AutoMergeUsers
+}
+
+// AutoMergeUsers is the automatic merge of duplicate Headscale users.
+type AutoMergeUsers struct {
+	Enabled bool
+	// Problem is a value that was not on or off; the default (on) is used.
+	// Like a bad mail setting, it never stops Headboard.
+	Problem string
+}
+
+// loadAutoMergeUsers reads HEADBOARD_AUTO_MERGE_USERS: on unless it says off.
+func loadAutoMergeUsers(mode string) AutoMergeUsers {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "on", "true", "1", "yes":
+		return AutoMergeUsers{Enabled: true}
+	case "off", "false", "0", "no":
+		return AutoMergeUsers{}
+	}
+
+	return AutoMergeUsers{Enabled: true, Problem: fmt.Sprintf("HEADBOARD_AUTO_MERGE_USERS: want on or off, got %q; using on", mode)}
 }
 
 // ServerOffline tunes the notification for a tagged device that went
@@ -305,6 +330,7 @@ func Load() (Config, error) {
 	}
 	c.KeyReminder = reminder
 	c.Passkeys = loadPasskeys(c.PublicURL, os.Getenv("HEADBOARD_PASSKEYS"))
+	c.AutoMergeUsers = loadAutoMergeUsers(os.Getenv("HEADBOARD_AUTO_MERGE_USERS"))
 	c.ServerOffline = loadServerOffline(os.Getenv("HEADBOARD_SERVER_OFFLINE_AFTER"), os.Getenv("HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN"), os.Getenv("HEADBOARD_SERVER_OFFLINE_SEVERITY"))
 
 	return c, c.validate()

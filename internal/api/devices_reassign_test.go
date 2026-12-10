@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -46,11 +47,15 @@ func ownedNode(id types.NodeID, owner string, mk key.MachinePublic) types.Node {
 
 const testAuthID = "hskey-authreq-abcdefghijklmnopqrstuvwx"
 
+var bob = func() types.User { u := types.User{Name: "bob"}; u.ID = 500; return u }()
+
+func aliceOf(n types.Node) types.User { return *n.User }
+
 func TestReassignDeletesTheOldNodeOnceTheSameMachineRegistered(t *testing.T) {
 	mk := key.NewMachine().Public()
 	m := &reassignMutator{registered: ownedNode(9, "bob", mk)}
 
-	got, err := reassignNode(t.Context(), m, ownedNode(1, "alice", mk), testAuthID, "bob")
+	got, err := reassignNode(t.Context(), m, ownedNode(1, "alice", mk), testAuthID, bob, []types.User{bob})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +74,7 @@ func TestReassignDeletesTheOldNodeOnceTheSameMachineRegistered(t *testing.T) {
 func TestReassignFromAnotherMachineRollsBackAndKeepsTheOldNode(t *testing.T) {
 	m := &reassignMutator{registered: ownedNode(9, "bob", key.NewMachine().Public())}
 
-	_, err := reassignNode(t.Context(), m, ownedNode(1, "alice", key.NewMachine().Public()), testAuthID, "bob")
+	_, err := reassignNode(t.Context(), m, ownedNode(1, "alice", key.NewMachine().Public()), testAuthID, bob, []types.User{bob})
 	if err == nil || !strings.Contains(err.Error(), "different machine") {
 		t.Fatalf("got %v, want a different-machine refusal", err)
 	}
@@ -82,7 +87,7 @@ func TestReassignFromAnotherMachineRollsBackAndKeepsTheOldNode(t *testing.T) {
 func TestReassignThatFailsToRegisterDeletesNothing(t *testing.T) {
 	m := &reassignMutator{registerErr: errors.New("no such auth id")}
 
-	if _, err := reassignNode(t.Context(), m, ownedNode(1, "alice", key.NewMachine().Public()), testAuthID, "bob"); err == nil {
+	if _, err := reassignNode(t.Context(), m, ownedNode(1, "alice", key.NewMachine().Public()), testAuthID, bob, []types.User{bob}); err == nil {
 		t.Fatal("a failed registration reported success")
 	}
 
@@ -98,7 +103,7 @@ func TestReassignSaysSoWhenTheOldNodeSurvives(t *testing.T) {
 		deleteErr:  map[types.NodeID]error{1: errors.New("boom")},
 	}
 
-	_, err := reassignNode(t.Context(), m, ownedNode(1, "alice", mk), testAuthID, "bob")
+	_, err := reassignNode(t.Context(), m, ownedNode(1, "alice", mk), testAuthID, bob, []types.User{bob})
 	if err == nil || !strings.Contains(err.Error(), "old device is still listed") {
 		t.Fatalf("got %v, want an error naming the leftover node", err)
 	}
@@ -108,11 +113,57 @@ func TestReassignRefusesTaggedNodesAndTheCurrentOwner(t *testing.T) {
 	mk := key.NewMachine().Public()
 
 	tagged := types.Node{ID: 1, MachineKey: mk, Tags: types.Strings{"tag:prod"}}
-	if _, err := reassignNode(t.Context(), &reassignMutator{}, tagged, testAuthID, "bob"); err == nil {
+	if _, err := reassignNode(t.Context(), &reassignMutator{}, tagged, testAuthID, bob, []types.User{bob}); err == nil {
 		t.Error("a tagged device was reassigned to a user")
 	}
 
-	if _, err := reassignNode(t.Context(), &reassignMutator{}, ownedNode(1, "alice", mk), testAuthID, "alice"); err == nil {
+	if _, err := reassignNode(t.Context(), &reassignMutator{}, ownedNode(1, "alice", mk), testAuthID, aliceOf(ownedNode(1, "alice", mk)), nil); err == nil {
 		t.Error("a device was reassigned to the user who already owns it")
+	}
+}
+
+// Two users named dave: the device is on the hand-made one, the target is the
+// one from the identity provider. The ids differ, so it is not "already
+// belongs"; Headscale registers by name and cannot pick one, so nothing is
+// registered and the message says what to do instead.
+func TestReassignToOneOfTwoSameNameUsersSaysWhatToDoInstead(t *testing.T) {
+	mk := key.NewMachine().Public()
+	old := ownedNode(1, "dave", mk) // user id 101, hand-made
+	oidc := types.User{Name: "dave", ProviderIdentifier: sql.NullString{String: "https://idp.example.com/dave", Valid: true}}
+	oidc.ID = 7
+	m := &reassignMutator{}
+
+	_, err := reassignNode(t.Context(), m, old, testAuthID, oidc, []types.User{*old.User, oidc})
+	if err == nil {
+		t.Fatal("reassign to one of two same-name users went through")
+	}
+
+	msg := err.Error()
+	if strings.Contains(msg, "already belongs") || !strings.Contains(msg, "tailscale up --force-reauth") || !strings.Contains(msg, "2 users are named dave") {
+		t.Errorf("message = %q", msg)
+	}
+	if len(m.deleted) != 0 {
+		t.Errorf("deleted %v; nothing should change", m.deleted)
+	}
+}
+
+func TestReassignTargetPrefersTheIdAndRefusesAGoneUser(t *testing.T) {
+	hand := types.User{Name: "dave"}
+	hand.ID = 3
+	oidc := types.User{Name: "dave", ProviderIdentifier: sql.NullString{String: "x", Valid: true}}
+	oidc.ID = 4
+	users := []types.User{hand, oidc}
+
+	if got, err := reassignTarget(users, 3, "dave"); err != nil || got.ID != 3 {
+		t.Errorf("by id: %v %v", got.ID, err)
+	}
+	if _, err := reassignTarget(users, 9, "dave"); err == nil {
+		t.Error("a gone user id was accepted")
+	}
+	if got, _ := reassignTarget(users, 0, "dave"); got.ID != 4 {
+		t.Errorf("by an ambiguous name: got %d, want the provider user so the refusal names it", got.ID)
+	}
+	if _, err := reassignTarget(users, 0, "erin"); err == nil {
+		t.Error("an unknown name was accepted")
 	}
 }
