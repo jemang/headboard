@@ -54,6 +54,9 @@ services:
       # Passkey sign-in: on by default for an https:// public URL. Set off to
       # turn it off; a public URL that cannot carry passkeys only logs a warning.
       HEADBOARD_PASSKEYS: ${HEADBOARD_PASSKEYS:-}
+      # Merge a hand-made Headscale user into the identity-provider user with the
+      # same name and e-mail (on/off). A bad value logs a warning and uses on.
+      HEADBOARD_AUTO_MERGE_USERS: ${HEADBOARD_AUTO_MERGE_USERS:-on}
 
     # Bound to loopback because HEADBOARD_PUBLIC_URL has to be https and TLS
     # belongs to whatever proxy already fronts this host. Publish it wider only

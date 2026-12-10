@@ -223,6 +223,7 @@ Everything is environment variables. The ones without a default must be set.
 | `HEADBOARD_ADDR` | `:3000` | Listen address |
 | `HEADBOARD_SMTP_HOST` | — | Turns on API key expiry e-mails — see below |
 | `HEADBOARD_PASSKEYS` | on for `https://` or `http://localhost` | `on` or `off`. Passkey sign-in — see below |
+| `HEADBOARD_AUTO_MERGE_USERS` | `on` | `on` or `off`. Merge a hand-made Headscale user into the same person's identity-provider user — see [Duplicate user names](#duplicate-user-names). A bad value logs a warning and uses `on` |
 
 ### Notifications
 
@@ -347,10 +348,50 @@ provider accepts several redirect URIs), or set both providers to the same *issu
 > `headscale users create` never has one. If someone's username collides with an existing CLI-seeded
 > user, Headscale's own OIDC handler creates a *second* row with that name rather than matching the
 > first — Headscale allows this (its uniqueness is on name **and** `provider_identifier` together).
-> Two Headscale users sharing a name makes any policy rule written as `name@` ambiguous, and
-> Headscale refuses to compile the policy until it's resolved. Headboard flags the collision with a
-> "duplicate name" badge in *People* — delete the stray CLI-seeded row, or rename one of them, before
-> it breaks the policy.
+#### Duplicate user names
+
+Two Headscale users sharing a name makes any policy rule written as `name@` ambiguous, and
+Headscale refuses to compile the policy until it's resolved. It usually happens when someone was
+added by hand in Headboard (or with the CLI) and later signs in through the identity provider,
+which creates a second user with the same name.
+
+*People → Headscale users* marks both rows and says what to do. When one of the two came from the
+identity provider and the other did not, the hand-made row has **Merge into *name* (OIDC)**. The
+dialog lists what happens first; the merge needs the sudo PIN, is written to the audit log as
+`user.merge`, and raises a *Users merged* notification. It:
+
+- keeps the identity-provider user and deletes the hand-made one, last;
+- removes the old records of devices that already signed in again as the kept user (same machine
+  key), then moves Headboard's SSH keys, SSH assignments and the linked Headboard account across.
+  If the kept user already has its own account, the other account is unlinked instead;
+- refuses, changing nothing, when a device of the hand-made user has not signed in again yet, when
+  one of its pre-auth keys can still enrol a device, or when both or neither user came from the
+  identity provider. The message says which device or key and what to do.
+
+Headscale (v0.29.3) cannot move a device to another user: a device changes owner only by signing
+in again as that user, which leaves its old record behind under the old user. While two users
+share a name, *Reassign* in the device drawer cannot help either: Headscale registers a device by
+user name only and refuses a name that is not unique. So the device's owner runs
+`tailscale up --force-reauth` and signs in with the identity provider, which puts the device on
+the identity-provider user; then the merge removes the old record. Deleting a user also deletes its pre-auth keys,
+so used or expired keys don't block the merge; tagged devices belong to no user and are not
+touched. After the delete, Headboard saves the policy again unchanged: Headscale v0.29.3 does not
+rebuild its peer lists when a user is deleted, so without this, devices of the kept user could
+miss each other until they reconnected. With `policy.mode: file` Headscale refuses every policy
+write, so the merge dialog says before anything changes that peer lists cannot be refreshed, and
+the merge needs that confirmed (an automatic merge goes ahead and its notification says so). Run
+`tailscale down` and `tailscale up` on affected devices, or restart their tailscaled. If the save
+fails for another reason, the result and the notification say the same; the raw Headscale error is
+only in the server log and the audit entry. If Headscale refuses a step, Headboard stops there, rolls back its own changes, and the
+message and audit entry say exactly which old records were already removed.
+
+With `HEADBOARD_AUTO_MERGE_USERS=on` (the default), the background maintenance pass does the same
+merge on its own, as actor `system`, but only when the names match (ignoring case), exactly one user
+came from the identity provider, **and** both carry the same non-empty e-mail. Every other duplicate
+gets an Important *Duplicate user name* notification, once per name, which clears when the names
+are unique again. A matching name alone is not enough: the name is the local part of an e-mail, and
+two different people can share it — `alice@one.example` and `alice@two.example` are both `alice` —
+so merging on the name would hand one person's devices and access to the other.
 
 ### Roles
 
