@@ -6,6 +6,9 @@ import {
   policyStateNotice,
   simulationRequest,
   testDestinationIssue,
+  grantsEmptyState,
+  policyTabHref,
+  tabFromParam,
 } from './grantEditor'
 
 const grant: Grant = { src: ['tag:agent'], dst: ['13.0.0.0/24'], ip: ['*'] }
@@ -107,5 +110,36 @@ describe('testDestinationIssue', () => {
     expect(testDestinationIssue('11.0.0.9/32:22', hosts)).toBe(
       '11.0.0.9/32 is written as a prefix — a test destination is a plain address, e.g. 11.0.0.9:22',
     )
+  })
+})
+
+describe('grantsEmptyState', () => {
+  it('does not claim nothing is set up while legacy ACLs are enforced', () => {
+    const e = grantsEmptyState(['acls', 'groups'])
+    expect(e.hint).toContain('legacy acls section')
+    expect(e.title).toBe('No grants')
+  })
+
+  it('says an empty grants section allows nothing, and no policy allows everything', () => {
+    expect(grantsEmptyState(['grants']).hint).toContain('no traffic is allowed')
+    expect(grantsEmptyState([]).hint).toContain('all devices communicate')
+  })
+})
+
+describe('tabFromParam (D2)', () => {
+  it('opens the tab named in ?tab=', () => {
+    expect(tabFromParam('hosts')).toBe('hosts')
+    expect(tabFromParam('raw')).toBe('raw')
+  })
+
+  it('falls back to Grants for a missing or unknown tab', () => {
+    expect(tabFromParam(null)).toBe('grants')
+    expect(tabFromParam('nope')).toBe('grants')
+    expect(tabFromParam('')).toBe('grants')
+  })
+
+  it('links the default tab without a parameter', () => {
+    expect(policyTabHref('grants')).toBe('/acl')
+    expect(policyTabHref('hosts')).toBe('/acl?tab=hosts')
   })
 })

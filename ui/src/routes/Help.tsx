@@ -6,14 +6,15 @@ import { Link } from '../lib/router'
 import { operatorCommand } from '../lib/operatorCommand'
 import { serverRegistrationCommand } from '../lib/serverRegistrationCommand'
 import { TagSelector } from '../components/TagSelector'
+import { policyQuery } from '../lib/policyQuery'
 
-export function Help() {
+export function Help({ capabilities }: { capabilities: string[] }) {
   const [selectedTags, setSelectedTags] = useState<string[]>([])
   const [cidrs, setCidrs] = useState('192.168.1.0/24')
   const [exitNode, setExitNode] = useState('')
   const [pingTarget, setPingTarget] = useState('')
   const registrationInfo = useQuery({ queryKey: ['registration-info'], queryFn: api.registrationInfo })
-  const policy = useQuery({ queryKey: ['policy'], queryFn: api.policy })
+  const policy = useQuery(policyQuery(capabilities))
   const url = registrationInfo.data?.headscalePublicUrl
 
   return (
@@ -60,7 +61,7 @@ export function Help() {
             note={<>Every tag must be allowed by your policy’s <code>tagOwners</code>, and the request still needs approval in <Link to="/keys" className="text-accent-700 underline underline-offset-2 dark:text-accent-400">Keys</Link>.</>}
           >
             <Field label="Tags declared in tag owners">
-              {policy.isPending
+              {policy.isLoading
                 ? <p className="text-xs text-muted-foreground">Loading saved tag owners…</p>
                 : <TagSelector tags={policy.data?.tokens.tags ?? []} value={selectedTags} onChange={setSelectedTags} />}
             </Field>

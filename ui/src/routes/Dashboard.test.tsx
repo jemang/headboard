@@ -84,6 +84,10 @@ describe('Dashboard', () => {
     expect(html).toContain('1 waiting for approval')
     expect(html).toContain('2 recipients')
     expect(html).toContain('href="/devices?device=2"') // offline server row
+    // relative on the row, the exact time on hover and for screen readers (#84)
+    const exact = `Last seen ${new Date('2026-12-06T10:00:00Z').toLocaleString()}`
+    expect(html).toContain(`title="${exact}"`)
+    expect(html).toContain(`<span class="sr-only"> (${exact})</span>`)
     expect(html).toContain('alice-laptop')
     expect(html).toMatch(/expires in (47 hours|2 days)/) // the server's wording
     expect(html).toContain('renamed device web-0 to web-1')

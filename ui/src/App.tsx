@@ -43,6 +43,7 @@ import { BrandMark } from './components/BrandMark'
 import { PasskeySignInButton } from './components/PasskeySignIn'
 import { PASSKEY_FAILED, browserEnv, isCancelled, passkeyLogin, passkeySupported, showsPasskey } from './lib/passkey'
 
+
 export function App() {
   const [applyUpdate, setApplyUpdate] = useState<(() => void) | null>(null)
 
@@ -190,7 +191,7 @@ function Shell() {
           {route === 'keys' && <Keys me={user} />}
           {route === 'activity' && <Activity />}
           {route === 'notifications' && <Notifications />}
-          {route === 'help' && <Help />}
+          {route === 'help' && <Help capabilities={user.capabilities} />}
           {route === 'account' && <Account me={user} />}
           {route === 'devices' && (
 <Devices me={user} needs={needs.items} />

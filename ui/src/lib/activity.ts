@@ -66,6 +66,8 @@ export function describeEntry(e: AuditEntry): Described {
       return out('failed to sign in', str(after.reason), 'warn')
     case 'auth.logout':
       return out('signed out')
+    case 'auth.reauth_mismatch':
+      return out('confirmed as a different account', 'refused: the identity provider returned another account', 'warn')
     case 'passkey.add':
       return out('added a passkey', str(after.name))
     case 'passkey.rename':

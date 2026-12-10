@@ -1,7 +1,7 @@
 import type { Device } from './api'
 
 export type DeviceFilter = 'all' | 'online' | 'offline' | 'routes' | 'expiring' | 'expired' | 'tagged' | 'servers-offline'
-export type DeviceSort = 'name' | 'lastSeen' | 'status'
+export type DeviceSort = 'default' | 'name' | 'lastSeen' | 'status'
 
 export const FILTERS: { id: DeviceFilter; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -31,6 +31,8 @@ export function expiresSoon(d: Device, now: number): boolean {
 }
 
 export const SORTS: { id: DeviceSort; label: string }[] = [
+  // Online by name, offline by last seen: see boardGroups.
+  { id: 'default', label: 'Default' },
   { id: 'name', label: 'Name' },
   { id: 'lastSeen', label: 'Last seen' },
   { id: 'status', label: 'Status' },
@@ -67,6 +69,7 @@ const rank = (d: Device) => (d.online ? 0 : d.expired ? 1 : 2)
 const seen = (d: Device) => (d.online ? Number.POSITIVE_INFINITY : d.lastSeen ? Date.parse(d.lastSeen) : 0)
 
 const order: Record<DeviceSort, (a: Device, b: Device) => number> = {
+  default: byName,
   name: byName,
   status: (a, b) => rank(a) - rank(b) || byName(a, b),
   // Infinity - Infinity is NaN for two online devices; fall through to name.
@@ -89,6 +92,63 @@ export function boardRows(devices: Device[], query: string, filter: DeviceFilter
       || (d.tags ?? []).some((t) => t.toLowerCase().includes(q))
       || d.ips.some((ip) => ip.includes(q)))
     .sort(order[sort])
+}
+
+/** A ?sort= value, or null when it names no sort. */
+export function sortFromParam(value: string | null): DeviceSort | null {
+  return SORTS.find((o) => o.id === value)?.id ?? null
+}
+
+const SORT_KEY = 'headboard:devices-sort'
+
+type SortStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+
+const storage = (): SortStorage | undefined => {
+  try {
+    return globalThis.localStorage
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The board's starting sort: ?sort= when it names one (a link wins), else the
+ * one this browser last chose, else Default.
+ */
+export function initialSort(param: string | null, store: SortStorage | undefined = storage()): DeviceSort {
+  let saved: string | null = null
+  try {
+    saved = store?.getItem(SORT_KEY) ?? null
+  } catch {
+    // Storage disabled: the board still works, it just forgets.
+  }
+
+  return sortFromParam(param) ?? sortFromParam(saved) ?? 'default'
+}
+
+/** Remembers a sort for this browser; Default is stored as nothing. */
+export function rememberSort(sort: DeviceSort, store: SortStorage | undefined = storage()) {
+  try {
+    if (sort === 'default') store?.removeItem(SORT_KEY)
+    else store?.setItem(SORT_KEY, sort)
+  } catch {
+    // As above: not remembered, nothing else breaks.
+  }
+}
+
+export type DeviceGroups = { online: Device[]; offline: Device[] }
+
+/**
+ * The board's rows split into online and offline, each keeping the chosen
+ * order. On Default the offline group runs most recently seen first: the
+ * machine that just dropped is the one an operator is looking for.
+ */
+export function boardGroups(rows: Device[], sort: DeviceSort): DeviceGroups {
+  const online = rows.filter((d) => d.online)
+  const offline = rows.filter((d) => !d.online)
+  if (sort === 'default') offline.sort(order.lastSeen)
+
+  return { online, offline }
 }
 
 /** Policy tags for the tag editor: matching the draft, not already chosen, at most 8. */

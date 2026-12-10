@@ -1,3 +1,4 @@
+import { Link } from '../lib/router'
 import { useEffect, useMemo, useState } from 'react'
 import { ChipRadios } from '../components/ChipRadios'
 import { unixUserProblem } from '../lib/formHints'
@@ -149,7 +150,12 @@ export function SshAccess() {
       )}
 
       {access.data?.servers.length === 0 && (
-        <Empty icon={KeyRound} title="No servers yet" hint="Add a single-IP entry in Access control → Hosts first." />
+        <Empty
+          icon={KeyRound}
+          title="No servers yet"
+          hint="Add a single-IP entry in Access control → Hosts first."
+          action={<Link to="/acl?tab=hosts" className="text-sm font-medium text-accent-700 underline-offset-4 hover:underline dark:text-accent-400">Open the Hosts tab</Link>}
+        />
       )}
 
       {servers.length > 0 && (

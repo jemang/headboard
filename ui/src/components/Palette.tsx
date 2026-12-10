@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api, type Me } from '../lib/api'
 import { useRouter } from '../lib/routerContext'
 import type { Theme } from '../lib/theme'
-import { paletteDestinations } from '../lib/paletteDestinations'
+import { paletteDestinations, policyTabDestinations } from '../lib/paletteDestinations'
 import { useInstall } from '../lib/install'
 
 interface Command {
@@ -78,6 +78,12 @@ export function Palette({
       group: 'Go to',
       run: () => navigate(d.to),
     }))
+    const policyTabs: Command[] = policyTabDestinations(me.capabilities).map((d) => ({
+      id: d.id,
+      label: d.label,
+      group: 'Go to',
+      run: () => navigate(d.to),
+    }))
 
     const machines: Command[] = (devices.data?.devices ?? []).map((d) => ({
       id: `device-${d.id}`,
@@ -89,6 +95,7 @@ export function Palette({
 
     return [
       ...pages,
+      ...policyTabs,
       ...machines,
       {
         id: 'theme',

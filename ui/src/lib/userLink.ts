@@ -23,3 +23,11 @@ export function userLink(user: TailnetUser, accounts: Account[]): UserLink {
 
   return { label: 'not linked — no OIDC identity, link by hand', ok: false }
 }
+
+/**
+ * An unlinked user is only worth amber when it owns devices: a CLI-made user
+ * with nothing on it waits on nobody, so it stays grey (Absent Is Grey).
+ */
+export function linkNeedsAttention(link: UserLink, devices: number): boolean {
+  return !link.ok && devices > 0
+}

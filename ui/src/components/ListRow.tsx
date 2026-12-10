@@ -13,6 +13,7 @@ export function ListRow({
   onOpen,
   openLabel,
   aside,
+  rowKey,
 }: {
   title: ReactNode
   meta?: ReactNode
@@ -20,6 +21,8 @@ export function ListRow({
   onOpen?: () => void
   openLabel?: string
   aside?: ReactNode
+  /** Identifies the row across re-renders (see useKeepRowFocus). */
+  rowKey?: string
 }) {
   const body = (
     <>
@@ -41,6 +44,7 @@ export function ListRow({
           type="button"
           onClick={onOpen}
           aria-label={openLabel}
+          data-row-key={rowKey}
           className="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left transition-colors active:bg-surface-2"
         >
           {body}

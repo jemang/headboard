@@ -15,19 +15,20 @@ import { apiKeyLifetime as keyLifetime, expiryFromDays, lifetimeTone } from '../
 import { reminderStatusLine } from '../lib/notifyPrefs'
 import { cn } from '../lib/cn'
 import { preAuthHardening, preAuthKeyState, preAuthSummary } from '../lib/preAuthHardening'
-import { userLink } from '../lib/userLink'
+import { linkNeedsAttention, userLink } from '../lib/userLink'
 import { serverRegistrationCommand, type ServerRegistrationKind } from '../lib/serverRegistrationCommand'
 import { Link } from '../lib/router'
 import { useRouter } from '../lib/routerContext'
 import { useHashScroll } from '../lib/useHashScroll'
 import { MD, useMediaQuery } from '../lib/useMediaQuery'
 import { CardList, ListRow } from '../components/ListRow'
-import { devicesForOwner } from '../lib/ownerDevices'
+import { devicesForOwner, ownerBoardHref } from '../lib/ownerDevices'
 import { duplicateAdvice, duplicateUserNames, mergePairs, userOptionLabel, type MergePair } from '../lib/duplicateUserNames'
 import { MergeUserDialog } from '../components/MergeUserDialog'
 import { TagSelector } from '../components/TagSelector'
 import { USER_NAME_MAX, USER_NAME_RULE, userNameProblem } from '../lib/userName'
 import { preAuthRevokeMessage, testEmailMessage } from '../lib/keyMessages'
+import { policyQuery } from '../lib/policyQuery'
 
 const roles: Role[] = ['owner', 'admin', 'network-admin', 'auditor', 'member']
 
@@ -263,7 +264,7 @@ export function People({ me }: { me: Me }) {
         )}
       </Section>
 
-      <Section title="Headscale users" actions={<span className="text-xs text-muted-foreground">who owns devices</span>}>
+      <Section title="Headscale users" actions={<span className="text-xs text-muted-foreground">who own devices</span>}>
         {duplicateNames.size > 0 && (
           <DuplicateNamesNotice
             users={users.data?.users ?? []}
@@ -314,7 +315,22 @@ export function People({ me }: { me: Me }) {
                     <div className="mt-1 max-w-prose text-xs text-danger">{duplicateAdvice(u, users.data?.users ?? [])}</div>
                   )}
                 </Cell>
-                <Cell align="right">{u.devices}</Cell>
+                <Cell align="right" muted={u.devices === 0}>
+                  {u.devices > 0 ? (
+                    // The row opens the user; the count opens their devices instead.
+                    <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                      <Link
+                        to={ownerBoardHref(u)}
+                        aria-label={`Show ${u.name}'s ${u.devices} device${u.devices === 1 ? '' : 's'} on the Devices board`}
+                        className="inline-flex min-w-6 justify-end font-medium text-accent-700 underline underline-offset-2 dark:text-accent-400"
+                      >
+                        {u.devices}
+                      </Link>
+                    </span>
+                  ) : (
+                    u.devices
+                  )}
+                </Cell>
                 <Cell>
                   <UserLinkStatus user={u} accounts={allAccounts} />
                 </Cell>
@@ -708,7 +724,7 @@ function UserDrawer({
           {canManageSsh && <SshKeysSection userId={user.id} userName={user.name} />}
 
           <Section title="Devices">
-            <OwnerDevices name={user.name} devices={devices} pending={devicesPending} error={devicesError} />
+            <OwnerDevices name={user.name} href={ownerBoardHref(user)} devices={devices} pending={devicesPending} error={devicesError} />
           </Section>
         </div>
       )}
@@ -790,11 +806,14 @@ function Field({ label, children, wide }: { label: string; children: React.React
 
 function OwnerDevices({
   name,
+  href,
   devices,
   pending,
   error,
 }: {
   name: string
+  /** The Devices board searched for this owner. */
+  href: string
   devices: Device[]
   pending: boolean
   error: unknown
@@ -816,8 +835,8 @@ function OwnerDevices({
         <p className="text-sm text-muted-foreground">
           Devices owned by <span className="font-medium text-foreground">{name}</span>
         </p>
-        <Link to="/devices" className="inline-flex min-h-11 items-center text-sm font-medium text-accent-700 underline underline-offset-2 md:min-h-0 dark:text-accent-400">
-          View full inventory
+        <Link to={href} className="inline-flex min-h-11 items-center text-sm font-medium text-accent-700 underline underline-offset-2 md:min-h-0 dark:text-accent-400">
+          Show on the Devices board
         </Link>
       </div>
       {devices.length === 0 ? (
@@ -927,7 +946,7 @@ export function Keys({ me }: { me: Me }) {
 
       <EnrolDevice />
 
-      {deviceManager && <ApproveRegistration users={users.data?.users ?? []} />}
+      {deviceManager && <ApproveRegistration users={users.data?.users ?? []} capabilities={me.capabilities} />}
 
       {admin && !hardening.compliant && (
         <Section title="Automatic enrolment risk">
@@ -1188,7 +1207,7 @@ function EnrolDevice() {
   )
 }
 
-function ApproveRegistration({ users }: { users: TailnetUser[] }) {
+function ApproveRegistration({ users, capabilities }: { users: TailnetUser[]; capabilities: string[] }) {
   const qc = useQueryClient()
   const [authId, setAuthId] = useState('')
   const [user, setUser] = useState('')
@@ -1198,7 +1217,7 @@ function ApproveRegistration({ users }: { users: TailnetUser[] }) {
   const [serverValue, setServerValue] = useState('')
   const [selectedTags, setSelectedTags] = useState<string[]>([])
   const registrationInfo = useQuery({ queryKey: ['registration-info'], queryFn: api.registrationInfo })
-  const policy = useQuery({ queryKey: ['policy'], queryFn: api.policy })
+  const policy = useQuery(policyQuery(capabilities))
 
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ['devices'] })
@@ -1265,7 +1284,7 @@ function ApproveRegistration({ users }: { users: TailnetUser[] }) {
           {serverKind === 'tagged' && (
             <label className="min-w-64 flex-1">
               <span className="text-xs text-muted-foreground">Tags declared in tag owners</span>
-              {policy.isPending
+              {policy.isLoading
                 ? <p className="mt-1 text-xs text-muted-foreground">Loading saved tag owners…</p>
                 : <TagSelector tags={policy.data?.tokens.tags ?? []} value={selectedTags} onChange={setSelectedTags} />}
             </label>
@@ -1358,5 +1377,5 @@ function UserLinkStatus({ user, accounts, short = false }: { user: TailnetUser; 
   const l = userLink(user, accounts)
   const label = !short ? l.label : l.account ? 'linked' : l.ok ? 'on sign-in' : 'not linked'
 
-  return <Status ok={l.ok} warn={!l.ok} label={label} />
+  return <Status ok={l.ok} warn={linkNeedsAttention(l, user.devices)} label={label} />
 }

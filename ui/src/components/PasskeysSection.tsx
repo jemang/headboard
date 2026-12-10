@@ -5,6 +5,7 @@ import { api, ApiError, type Me, type Passkey } from '../lib/api'
 import { browserEnv, createPasskey, isCancelled, passkeySupported, reauthHref, stepUpFor, type PasskeyEnv } from '../lib/passkey'
 import { Badge, Button, Confirm, Empty, ErrorNote, IconButton, Input, Section } from './ui'
 import { useToast } from './toastContext'
+import { ReauthMismatchNote } from './ReauthMismatchNote'
 import { Loading, SkeletonRows } from './Skeleton'
 
 function when(iso?: string): string | null {
@@ -138,6 +139,7 @@ export function PasskeysSection({ me, enabled, env = browserEnv() }: { me: Me; e
           <p className="text-sm text-muted-foreground">This browser cannot create passkeys. Try a current Chrome, Edge, Firefox or Safari.</p>
         ) : stepUp === 'reauth' ? (
           <div className="space-y-2 rounded-xl border border-border bg-surface-1 p-3 text-sm">
+            <ReauthMismatchNote />
             <p>To add or remove a passkey, confirm who you are at your identity provider first. You come back here afterwards.</p>
             <Button variant="primary" onClick={() => window.location.assign(reauthHref())}>
               Confirm with your identity provider

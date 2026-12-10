@@ -13,10 +13,13 @@ export function Table({
   columns,
   children,
   className,
+  bodies = false,
 }: {
   columns: (string | { label: string; align?: 'left' | 'right' })[]
   children: ReactNode
   className?: string
+  /** Children are `GroupBody` sections rather than rows. */
+  bodies?: boolean
 }) {
   return (
     <div className={cn('overflow-x-auto rounded-xl border border-border bg-surface-1 shadow-card', className)}>
@@ -42,7 +45,7 @@ export function Table({
             })}
           </tr>
         </thead>
-        <tbody>{children}</tbody>
+        {bodies ? children : <tbody>{children}</tbody>}
       </table>
     </div>
   )
@@ -56,11 +59,14 @@ export function Row({
   children,
   onClick,
   label,
+  rowKey,
 }: {
   children: ReactNode
   onClick?: () => void
   /** What activating this row does, for screen readers. */
   label?: string
+  /** Identifies the row across re-renders (see useKeepRowFocus). */
+  rowKey?: string
 }) {
   if (!onClick) {
     return <tr className="border-t border-border">{children}</tr>
@@ -69,6 +75,7 @@ export function Row({
   return (
     <tr
       tabIndex={0}
+      data-row-key={rowKey}
       role="button"
       aria-label={label}
       onClick={onClick}
@@ -118,5 +125,34 @@ export function SpanRow({ columns, children }: { columns: number; children: Reac
         {children}
       </td>
     </tr>
+  )
+}
+
+/**
+ * A titled group of rows inside one table, so the columns of every group line
+ * up under the same header. The title row is a row-group header for screen
+ * readers ("Online, 8 devices").
+ */
+export function GroupBody({
+  columns,
+  title,
+  group,
+  children,
+}: {
+  columns: number
+  title: ReactNode
+  /** Names the group, so focus can fall back to its own header (see useKeepRowFocus). */
+  group?: string
+  children: ReactNode
+}) {
+  return (
+    <tbody data-group={group}>
+      <tr className="border-t border-border bg-surface-2/60">
+        <th colSpan={columns} scope="rowgroup" tabIndex={-1} data-group-header className="px-4 py-2 text-left text-sm font-semibold focus:outline-none">
+          {title}
+        </th>
+      </tr>
+      {children}
+    </tbody>
   )
 }

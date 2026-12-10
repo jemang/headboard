@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Device } from './api'
-import { boardRows, filterFromParam as fromParam, tagSuggestions } from './board'
+import { boardGroups, boardRows, initialSort, rememberSort, sortFromParam, filterFromParam as fromParam, tagSuggestions } from './board'
 
 const d = (over: Partial<Device>): Device => ({
   id: 1, name: 'a', hostname: 'a', ips: ['100.64.0.1'], online: false, expired: false, ephemeral: false, exitNode: false, mine: false, ...over,
@@ -83,5 +83,81 @@ describe('tagSuggestions', () => {
     expect(tagSuggestions(['tag:ci', 'tag:prod', 'tag:db'], 'P', ['tag:db'])).toEqual(['tag:prod'])
     expect(tagSuggestions(['tag:ci', 'tag:db'], '', ['tag:db'])).toEqual(['tag:ci'])
     expect(tagSuggestions(Array.from({ length: 12 }, (_, i) => `tag:t${i}`), 'tag', [])).toHaveLength(8)
+  })
+})
+
+describe('boardGroups', () => {
+  const set = [
+    d({ id: 1, name: 'web-1', online: true }),
+    d({ id: 2, name: 'api-1', online: true }),
+    d({ id: 3, name: 'alice-laptop', lastSeen: '2026-10-12T09:00:00Z' }),
+    d({ id: 4, name: 'bob-desktop', expired: true, lastSeen: '2026-10-12T11:00:00Z' }),
+    d({ id: 5, name: 'carol-phone' }),
+  ]
+  const groups = (sort: Parameters<typeof boardRows>[3], filter: Parameters<typeof boardRows>[2] = 'all', query = '') =>
+    boardGroups(boardRows(set, query, filter, sort), sort)
+
+  it('splits online from offline, offline most recently seen first on Default', () => {
+    const g = groups('default')
+    expect(names(g.online)).toEqual(['api-1', 'web-1'])
+    expect(names(g.offline)).toEqual(['bob-desktop', 'alice-laptop', 'carol-phone'])
+  })
+
+  it('applies a chosen sort inside each group', () => {
+    expect(names(groups('name').offline)).toEqual(['alice-laptop', 'bob-desktop', 'carol-phone'])
+    expect(names(groups('lastSeen').offline)).toEqual(['bob-desktop', 'alice-laptop', 'carol-phone'])
+    expect(names(groups('status').offline)).toEqual(['bob-desktop', 'alice-laptop', 'carol-phone'])
+    expect(names(groups('name').online)).toEqual(['api-1', 'web-1'])
+  })
+
+  it('keeps filters and search: a filter can empty one group', () => {
+    expect(groups('default', 'online').offline).toEqual([])
+    expect(groups('default', 'offline').online).toEqual([])
+    const g = groups('default', 'all', 'alice')
+    expect(names(g.offline)).toEqual(['alice-laptop'])
+    expect(g.online).toEqual([])
+  })
+
+  it('does not reorder the rows it was given', () => {
+    const rows = boardRows(set, '', 'all', 'default')
+    const before = names(rows)
+    boardGroups(rows, 'default')
+    expect(names(rows)).toEqual(before)
+  })
+})
+
+describe('the remembered sort (D1)', () => {
+  const memory = () => {
+    const m = new Map<string, string>()
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k), m }
+  }
+
+  it('starts on Default, then on what this browser chose', () => {
+    const store = memory()
+    expect(initialSort(null, store)).toBe('default')
+    rememberSort('lastSeen', store)
+    expect(initialSort(null, store)).toBe('lastSeen')
+  })
+
+  it('lets ?sort= win over the saved choice, and ignores unknown values', () => {
+    const store = memory()
+    rememberSort('status', store)
+    expect(initialSort('name', store)).toBe('name')
+    expect(initialSort('bogus', store)).toBe('status')
+    expect(sortFromParam('bogus')).toBeNull()
+  })
+
+  it('forgets the choice when reset to Default', () => {
+    const store = memory()
+    rememberSort('name', store)
+    rememberSort('default', store)
+    expect(store.m.size).toBe(0)
+    expect(initialSort(null, store)).toBe('default')
+  })
+
+  it('works when storage throws', () => {
+    const broken = { getItem: () => { throw new Error('denied') }, setItem: () => { throw new Error('denied') }, removeItem: () => { throw new Error('denied') } }
+    expect(initialSort(null, broken)).toBe('default')
+    expect(() => rememberSort('name', broken)).not.toThrow()
   })
 })

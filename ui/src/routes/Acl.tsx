@@ -11,32 +11,28 @@ import { TestsTab } from './AclTests'
 import { useToast } from '../components/toastContext'
 import { Loading, Skeleton } from '../components/Skeleton'
 import { cascadePolicyDeletion, type CascadeResult, grantsWithPendingChanges, newMapEntryPatch, schemaWithPendingChanges } from '../lib/policyDraft'
-import { grantStageOp, jumpTarget, policyStateNotice, type PolicyTab } from '../lib/grantEditor'
+import { grantsEmptyState, grantStageOp, jumpTarget, POLICY_TABS, policyStateNotice, policyTabHref, tabFromParam, type PolicyTab } from '../lib/grantEditor'
+import { useRouter } from '../lib/routerContext'
 import { Link } from '../lib/router'
 import { ArrowRight, Eye, Plus, Save, Trash2, Undo2 } from 'lucide-react'
+import { retryUnlessDenied } from '../lib/policyQuery'
 
-const tabs: { id: PolicyTab; label: string }[] = [
-  { id: 'grants', label: 'Grants' },
-  { id: 'groups', label: 'Groups' },
-  { id: 'tags', label: 'Tags' },
-  { id: 'hosts', label: 'Hosts' },
-  { id: 'ssh', label: 'SSH' },
-  { id: 'auto', label: 'Routing approvals' },
-  { id: 'tests', label: 'Tests' },
-  { id: 'raw', label: 'Raw HuJSON' },
-]
 
 export function Acl() {
   const qc = useQueryClient()
   const toast = useToast()
-  const [tab, setTab] = useState<PolicyTab>('grants')
+  // The tab lives in the URL (?tab=hosts), so it can be linked to and survives a reload.
+  const { search, navigate } = useRouter()
+  const tab = tabFromParam(search.get('tab'))
+  const setTab = (t: PolicyTab) => navigate(policyTabHref(t), { replace: true })
   const wide = useMediaQuery(MD)
   const [pending, setPending] = useState<PatchOp[]>([])
   const [rawDraft, setRawDraft] = useState<string | null>(null)
   const [highlight, setHighlight] = useState<string | null>(null)
   const [note, setNote] = useState('')
 
-  const policy = useQuery({ queryKey: ['policy'], queryFn: api.policy })
+  // Only routed for manage:policy; a 403 here would not change on a retry.
+  const policy = useQuery({ queryKey: ['policy'], queryFn: api.policy, retry: retryUnlessDenied })
 
   const preview = useMutation({
     mutationFn: (body: { sha256: string; ops?: PatchOp[]; hujson?: string }) =>
@@ -113,7 +109,7 @@ export function Acl() {
 
       <PolicyStateNotice policy={p} onRaw={() => setTab('raw')} />
 
-      <Tabs items={tabs} value={tab} onChange={setTab} label="Policy sections" idBase="acl" panels="active" />
+      <Tabs items={POLICY_TABS} value={tab} onChange={setTab} label="Policy sections" idBase="acl" panels="active" />
 
       <div role="tabpanel" id={`acl-panel-${tab}`} aria-labelledby={`acl-tab-${tab}`} className="space-y-4">
 
@@ -296,10 +292,7 @@ function GrantsTab({
       }
     >
       {grants.length === 0 && (
-        <Empty
-          title="No grants yet"
-          hint="Add a grant to define who can reach a device, subnet, or service."
-        />
+        <Empty {...grantsEmptyState(policy.sections ?? [])} />
       )}
       <ol className="space-y-2">
         {grants.map((grant, i) => (

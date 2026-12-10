@@ -1,3 +1,5 @@
+import { POLICY_TABS, policyTabHref } from './grantEditor'
+
 /** The pages the palette can jump to, gated by the same capabilities as the
  *  sidebar in App.tsx so the two never disagree about what a role can open. */
 export function paletteDestinations(capabilities: string[]) {
@@ -18,4 +20,11 @@ export function paletteDestinations(capabilities: string[]) {
   ]
     .filter((d) => d.show)
     .map(({ id, label, short, to }) => ({ id, label, short, to }))
+}
+
+/** Palette shortcuts straight to an Access control tab ("Access control: Hosts"). */
+export function policyTabDestinations(capabilities: string[]) {
+  if (!capabilities.includes('manage:policy')) return []
+
+  return POLICY_TABS.map((t) => ({ id: `acl-${t.id}`, label: `Access control: ${t.label}`, to: policyTabHref(t.id) }))
 }

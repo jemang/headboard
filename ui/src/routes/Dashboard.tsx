@@ -10,6 +10,7 @@ import { HealthWord } from '../components/shell/HealthWord'
 import { connectionPresentation } from '../lib/headscaleConnection'
 import { describeEntry } from '../lib/activity'
 import { SEVERITY, shortTime } from '../lib/notifications'
+import { seenAgo } from '../lib/seenAgo'
 import { isConnectionNotice, type NeedItem } from '../lib/needs'
 import { cn } from '../lib/cn'
 import {
@@ -24,6 +25,7 @@ import {
   openNotifications,
   peopleStats,
   type Tone,
+  offlineServersNote,
 } from '../lib/dashboard'
 
 const linkText = 'font-medium text-accent-700 underline-offset-4 hover:underline dark:text-accent-400'
@@ -102,7 +104,7 @@ export function Dashboard({ me, needs, health, healthUnavailable }: { me: Me; ne
                 query={devices}
                 value={stats?.offlineServers.length}
                 tone={stats ? countTone(stats.offlineServers.length, 'danger') : undefined}
-                sub="tagged devices"
+                sub={offlineServersNote(stats?.offlineServers.length)}
               />
               <Tile
                 label={`Keys expiring in ${EXPIRING_DAYS} days`}
@@ -166,7 +168,7 @@ export function Dashboard({ me, needs, health, healthUnavailable }: { me: Me; ne
             rows={stats?.offlineServers}
             empty="Every tagged device is online."
             seeAll="/devices?filter=servers-offline"
-            render={(d) => <DeviceRow device={d} detail={d.lastSeen ? `last seen ${shortTime(d.lastSeen)}` : 'never seen'} tone="danger" />}
+            render={(d) => <DeviceRow device={d} detail={d.lastSeen ? `last seen ${seenAgo(d.lastSeen)}` : 'never seen'} exact={d.lastSeen ? `Last seen ${new Date(d.lastSeen).toLocaleString()}` : undefined} tone="danger" />}
           />
           <ShortList
             id="dash-expiring"
@@ -250,7 +252,7 @@ export function Tile({
       ) : (
         <span className={cn('mt-1 block font-semibold tabular-nums', small ? 'text-base' : 'text-2xl', tone && toneText[tone])}>{value}</span>
       )}
-      {sub && !waiting && !failed && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{sub}</span>}
+      {sub && !waiting && !failed && <span className="mt-0.5 block text-xs text-muted-foreground">{sub}</span>}
     </>
   )
 
@@ -324,14 +326,16 @@ export function ShortList<T>({
   )
 }
 
-function DeviceRow({ device, detail, tone }: { device: Device; detail: string; tone: 'warn' | 'danger' }) {
+/** `exact` is the precise time behind a relative detail: a hover tooltip, and read out with the row. */
+function DeviceRow({ device, detail, exact, tone }: { device: Device; detail: string; exact?: string; tone: 'warn' | 'danger' }) {
   return (
-    <Link to={`/devices?device=${device.id}`} className="flex min-h-14 items-center gap-3 px-4 py-2.5 transition-colors hover:bg-surface-2">
+    <Link to={`/devices?device=${device.id}`} title={exact} className="flex min-h-14 items-center gap-3 px-4 py-2.5 transition-colors hover:bg-surface-2">
       <span aria-hidden className={cn('size-2 shrink-0 rounded-full', tone === 'danger' ? 'bg-danger' : 'bg-attention')} />
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium">{device.name}</span>
         <span className="block truncate text-xs text-muted-foreground">
           {detail}
+          {exact && <span className="sr-only"> ({exact})</span>}
           {device.owner ? ` · ${device.owner}` : ''}
         </span>
       </span>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Account, AppNotification, Device } from './api'
 import { boardRows } from './board'
-import { countTone, dashboardCards, expiresIn, deviceStats, hasDashboard, headboardKey, landingPath, openNotifications, peopleStats } from './dashboard'
+import { countTone, dashboardCards, expiresIn, deviceStats, hasDashboard, headboardKey, landingPath, offlineServersNote, openNotifications, peopleStats } from './dashboard'
 
 const owner = ['view:self', 'view:all', 'manage:devices', 'manage:policy', 'manage:users', 'manage:keys', 'view:audit', 'manage:owners', 'manage:ssh']
 const admin = owner.filter((c) => c !== 'manage:owners')
@@ -104,5 +104,13 @@ describe('the other cards', () => {
     expect(countTone(0)).toBeUndefined()
     expect(countTone(2)).toBe('warn')
     expect(countTone(1, 'danger')).toBe('danger')
+  })
+})
+
+describe('offlineServersNote (#95)', () => {
+  it('reads as a sentence, not a count of tags', () => {
+    expect(offlineServersNote(0)).toBe('no tagged device is offline')
+    expect(offlineServersNote(1)).toBe('tagged device offline')
+    expect(offlineServersNote(3)).toBe('tagged devices offline')
   })
 })

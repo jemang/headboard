@@ -122,3 +122,8 @@ export type Tone = 'ok' | 'warn' | 'danger' | undefined
 export function countTone(n: number, bad: 'warn' | 'danger' = 'warn'): Tone {
   return n > 0 ? bad : undefined
 }
+
+/** The line under the Offline servers count: "0 · tagged devices" read as a count of tags (#95). */
+export function offlineServersNote(count: number | undefined): string {
+  return count === 0 ? 'no tagged device is offline' : count === 1 ? 'tagged device offline' : 'tagged devices offline'
+}

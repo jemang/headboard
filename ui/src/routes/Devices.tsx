@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ChipRadios } from '../components/ChipRadios'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type Device, type DeviceRules, type EffectiveRule, type Me } from '../lib/api'
 import { Badge, Button, Confirm, Drawer, Empty, ErrorNote, Input, Mono, Section, Status, IconButton } from '../components/ui'
-import { Cell, Row, SpanRow, Table } from '../components/Table'
+import { Cell, GroupBody, Row, SpanRow, Table } from '../components/Table'
 import { CardList, ListRow } from '../components/ListRow'
 import { HealthBand } from '../components/HealthBand'
 import { NeedsList } from '../components/NeedsList'
@@ -12,7 +12,7 @@ import { useToast } from '../components/toastContext'
 import { devicePulse } from '../lib/devicePulse'
 import { accessibleDevices, ownedDevices, type AccessibleDevice } from '../lib/deviceAccess'
 import { approveRoutes, revokeRoutes, routeSummary } from '../lib/deviceRouting'
-import { boardRows, filterFromParam, FILTERS, SORTS, tagSuggestions, type DeviceFilter, type DeviceSort } from '../lib/board'
+import { boardGroups, boardRows, filterFromParam, FILTERS, initialSort, rememberSort, sortFromParam, SORTS, tagSuggestions, type DeviceFilter, type DeviceSort } from '../lib/board'
 import type { NeedItem } from '../lib/needs'
 import { Link } from '../lib/router'
 import { useRouter } from '../lib/routerContext'
@@ -28,14 +28,41 @@ import { registrationIdHint } from '../lib/formHints'
 import { reassignCommand } from '../lib/serverRegistrationCommand'
 import { reassignBlocked, userOptionLabel } from '../lib/duplicateUserNames'
 import { CHIP_REMOVE } from '../components/chipRemove'
+import { seenAgo } from '../lib/seenAgo'
+import { forgetDevice } from '../lib/forgetDevice'
+import { useKeepRowFocus } from '../lib/keepRowFocus'
+import { policyQuery } from '../lib/policyQuery'
 
 export function Devices({ me, needs }: { me: Me; needs: NeedItem[] }) {
   const { search, navigate } = useRouter()
   const selected = Number(search.get('device')) || null
   const section = search.get('section')
-  const [query, setQuery] = useState('')
+  const qParam = search.get('q')
+  const sortParam = search.get('sort')
+  // ?q= fills the search box (People links an owner's device count here).
+  const [query, setQuery] = useState(() => qParam ?? '')
   const [filter, setFilter] = useState<DeviceFilter>(() => filterFromParam(search.get('filter'), me.capabilities.includes('view:all')))
-  const [sort, setSort] = useState<DeviceSort>('name')
+  // ?sort= wins; otherwise the sort this browser chose last time.
+  const [sort, setSortState] = useState<DeviceSort>(() => initialSort(sortParam))
+  const setSort = (next: DeviceSort) => {
+    setSortState(next)
+    rememberSort(next)
+    // A choice made here replaces the link's ?sort=, so a reload keeps it.
+    if (sortParam !== null) {
+      const rest = new URLSearchParams(search)
+      rest.delete('sort')
+      navigate(`/devices${rest.size ? `?${rest}` : ''}`, { replace: true })
+    }
+  }
+
+  // A new ?q= or ?sort= while the board is already open (the palette, a link).
+  useEffect(() => {
+    if (qParam !== null) setQuery(qParam)
+  }, [qParam])
+  useEffect(() => {
+    const fromLink = sortFromParam(sortParam)
+    if (fromLink) setSortState(fromLink)
+  }, [sortParam])
   const wide = useMediaQuery(MD)
 
   const devices = useQuery({ queryKey: ['devices'], queryFn: api.devices })
@@ -131,12 +158,14 @@ export function Devices({ me, needs }: { me: Me; needs: NeedItem[] }) {
       <FilterRow query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} sort={sort} setSort={setSort} admin={admin} />
 
       {admin ? (
-        <DeviceBoard rows={rows} flips={flips} wide={wide} pending={devices.isPending} filtered={filtered} onSelect={open} />
+        <DeviceBoard rows={rows} sort={sort} flips={flips} wide={wide} pending={devices.isPending} filtered={filtered} onSelect={open} />
       ) : (
         <>
           <Section title="My devices" actions={<span className="text-xs text-muted-foreground">machines owned by you</span>}>
             <DeviceBoard
               rows={rows.filter((device) => device.mine)}
+              sort={sort}
+              headingLevel="h3"
               flips={flips}
               wide={wide}
               pending={devices.isPending}
@@ -205,16 +234,22 @@ function FilterRow({
       <div className="min-w-0 md:order-last md:basis-full">
         <ChipRadios items={chips} value={filter} onChange={setFilter} />
       </div>
-      <label className="flex items-center gap-2 text-sm text-muted-foreground md:ml-auto">
-        Sort
-        <select
-          value={sort}
-          onChange={(e) => setSort(e.target.value as DeviceSort)}
-          className="h-10 rounded-lg border border-border bg-surface-1 px-2 text-sm text-foreground md:h-9"
-        >
-          {SORTS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-        </select>
-      </label>
+      <div className="flex items-center gap-2 md:ml-auto">
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+          Sort
+          <select
+            value={sort}
+            onChange={(e) => setSort(e.target.value as DeviceSort)}
+            className="h-10 rounded-lg border border-border bg-surface-1 px-2 text-sm text-foreground md:h-9"
+          >
+            {SORTS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+          </select>
+        </label>
+        {/* The choice is remembered, so going back to Default is one click. */}
+        {sort !== 'default' && (
+          <Button variant="ghost" onClick={() => setSort('default')}>Reset sort</Button>
+        )}
+      </div>
     </div>
   )
 }
@@ -223,12 +258,7 @@ function lastSeen(d: Device) {
   if (d.online) return 'now'
   if (!d.lastSeen) return '—'
 
-  const minutes = Math.round((Date.parse(d.lastSeen) - Date.now()) / 60000)
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
-  if (Math.abs(minutes) < 60) return rtf.format(minutes, 'minute')
-  if (Math.abs(minutes) < 60 * 48) return rtf.format(Math.round(minutes / 60), 'hour')
-
-  return rtf.format(Math.round(minutes / 1440), 'day')
+  return seenAgo(d.lastSeen)
 }
 
 
@@ -247,23 +277,30 @@ function RouteBadges({ d }: { d: Device }) {
 
 function DeviceBoard({
   rows,
+  sort,
   flips,
   wide,
   pending,
   filtered,
   onSelect,
+  headingLevel = 'h2',
   emptyHint = 'Enrol one from the Keys page to see it here.',
 }: {
   rows: Device[]
+  sort: DeviceSort
   wide: boolean
   pending: boolean
   filtered: boolean
   onSelect: (id: number) => void
   flips: Map<number, { field: FlipField; key: number }>
+  /** h3 when the board sits under a section title (a member's My devices). */
+  headingLevel?: 'h2' | 'h3'
   /** What to do when there are none; an unlinked member cannot enrol yet. */
   emptyHint?: string
 }) {
   const full = useMediaQuery(XL)
+  const baseId = useId()
+  const keepFocus = useKeepRowFocus()
   const empty = (
     <Empty
       icon={Laptop}
@@ -272,24 +309,49 @@ function DeviceBoard({
     />
   )
 
+  // Online first, then offline. A group the filter or search emptied is
+  // hidden; with nothing narrowing the board an empty group says so in one line.
+  const split = boardGroups(rows, sort)
+  const groups = ([
+    { key: 'online', online: true, rows: split.online, none: 'No devices online right now.' },
+    { key: 'offline', online: false, rows: split.offline, none: 'Nothing is offline.' },
+  ] as const).filter((g) => g.rows.length > 0 || !filtered)
+  const title = (g: (typeof groups)[number]) => (
+    <GroupTitle online={g.online} count={g.rows.length} note={!g.online && sort === 'default' && g.rows.length > 0 ? 'most recently seen first' : undefined} />
+  )
+  const status = (d: Device) => <FlipStatus online={d.online} expired={d.expired} flip={flips.get(d.id)?.field ?? null} flipKey={flips.get(d.id)?.key} />
+
   if (!wide) {
     if (pending) return <Loading label="Loading devices"><SkeletonRows rows={4} cols={1} /></Loading>
     if (rows.length === 0) return empty
+    const Heading = headingLevel
 
     return (
-      <CardList label="Devices">
-        {rows.map((d) => (
-          <ListRow
-            key={d.id}
-            title={d.name}
-            trailing={<FlipStatus online={d.online} expired={d.expired} flip={flips.get(d.id)?.field ?? null} flipKey={flips.get(d.id)?.key} />}
-            meta={<><span className="font-mono">{d.ips[0] ?? ''}</span> · {d.owner ?? 'tagged'}</>}
-            onOpen={() => onSelect(d.id)}
-            openLabel={`Open ${d.name}`}
-            aside={d.ips[0] && <Mono compact value={d.ips[0]} label={`${d.name} address`} />}
-          />
+      <div className="space-y-5" {...keepFocus}>
+        {groups.map((g) => (
+          <section key={g.key} data-group={g.key} aria-labelledby={`${baseId}-${g.key}`} className="space-y-2">
+            <Heading id={`${baseId}-${g.key}`} tabIndex={-1} data-group-header className="px-1 text-sm font-semibold focus:outline-none">{title(g)}</Heading>
+            {g.rows.length === 0 ? (
+              <p className="px-1 text-sm text-muted-foreground">{g.none}</p>
+            ) : (
+              <CardList label={g.online ? 'Online devices' : 'Offline devices'}>
+                {g.rows.map((d) => (
+                  <ListRow
+                    key={d.id}
+                    title={d.name}
+                    trailing={status(d)}
+                    meta={<><span className="font-mono">{d.ips[0] ?? ''}</span>{!d.online && <> · {lastSeen(d)}</>} · {d.owner ?? 'tagged'}</>}
+                    onOpen={() => onSelect(d.id)}
+                    openLabel={`Open ${d.name}`}
+                    rowKey={String(d.id)}
+                    aside={d.ips[0] && <Mono compact value={d.ips[0]} label={`${d.name} address`} />}
+                  />
+                ))}
+              </CardList>
+            )}
+          </section>
         ))}
-      </CardList>
+      </div>
     )
   }
 
@@ -297,47 +359,76 @@ function DeviceBoard({
   // routes and last seen stay in the sheet and the needs list there.
   const cols = full ? ['Device', 'Status', 'Addresses', 'Owner', 'Routes', 'Last seen'] : ['Device', 'Status', 'Addresses', 'Owner']
 
-  return (
-    <Table columns={cols}>
-      {pending ? (
+  if (pending || rows.length === 0) {
+    return (
+      <Table columns={cols}>
         <SpanRow columns={cols.length}>
-          <Loading label="Loading devices">
-            <SkeletonRows rows={4} cols={cols.length} />
-          </Loading>
+          {pending ? (
+            <Loading label="Loading devices">
+              <SkeletonRows rows={4} cols={cols.length} />
+            </Loading>
+          ) : empty}
         </SpanRow>
-      ) : rows.length === 0 ? (
-        <SpanRow columns={cols.length}>{empty}</SpanRow>
-      ) : rows.map((d) => (
-        <Row key={d.id} onClick={() => onSelect(d.id)} label={`Open ${d.name}`}>
-          <Cell>
-            <div className="max-w-44 truncate font-medium xl:max-w-52 2xl:max-w-64" title={d.name}>{d.name}</div>
-            {((d.tags ?? []).length > 0 || (!full && hasRoutes(d))) && (
-              <div className="mt-1 flex max-w-64 flex-wrap gap-1">
-                {d.tags?.map((t) => <Badge key={t} tone="accent">{t}</Badge>)}
-                {/* No Routes column below xl, so route state rides under the name. */}
-                {!full && <RouteBadges d={d} />}
-              </div>
-            )}
-          </Cell>
-          <Cell><FlipStatus online={d.online} expired={d.expired} flip={flips.get(d.id)?.field ?? null} flipKey={flips.get(d.id)?.key} /></Cell>
-          <Cell>
-            {/* Copy buttons stop here so Enter or a click on them never opens the row. */}
-            <div className="flex flex-col gap-0.5" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-              {d.ips.map((ip) => <Mono key={ip} value={ip} />)}
-            </div>
-          </Cell>
-          <Cell muted><div className="max-w-40 truncate xl:max-w-48 2xl:max-w-56" title={d.owner}>{d.owner ?? <span className="text-xs">tagged</span>}</div></Cell>
-          {full && <Cell>
-            <div className="flex flex-wrap gap-1">
-              <RouteBadges d={d} />
-            </div>
-          </Cell>}
-          {full && <Cell muted>
-            <span title={d.lastSeen ? new Date(d.lastSeen).toLocaleString() : undefined}>{lastSeen(d)}</span>
-          </Cell>}
-        </Row>
+      </Table>
+    )
+  }
+
+  // One table with a titled body per group, so the columns line up across both.
+  return (
+    <div {...keepFocus}>
+    <Table columns={cols} bodies>
+      {groups.map((g) => (
+        <GroupBody key={g.key} group={g.key} columns={cols.length} title={title(g)}>
+          {g.rows.length === 0 ? (
+            <tr className="border-t border-border">
+              <td colSpan={cols.length} className="px-4 py-3 text-sm text-muted-foreground">{g.none}</td>
+            </tr>
+          ) : g.rows.map((d) => (
+            <Row key={d.id} onClick={() => onSelect(d.id)} label={`Open ${d.name}`} rowKey={String(d.id)}>
+              <Cell>
+                <div className="max-w-44 truncate font-medium xl:max-w-52 2xl:max-w-64" title={d.name}>{d.name}</div>
+                {((d.tags ?? []).length > 0 || (!full && hasRoutes(d))) && (
+                  <div className="mt-1 flex max-w-64 flex-wrap gap-1">
+                    {d.tags?.map((t) => <Badge key={t} tone="accent">{t}</Badge>)}
+                    {/* No Routes column below xl, so route state rides under the name. */}
+                    {!full && <RouteBadges d={d} />}
+                  </div>
+                )}
+              </Cell>
+              <Cell>{status(d)}</Cell>
+              <Cell>
+                {/* Copy buttons stop here so Enter or a click on them never opens the row. */}
+                <div className="flex flex-col gap-0.5" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                  {d.ips.map((ip) => <Mono key={ip} value={ip} />)}
+                </div>
+              </Cell>
+              <Cell muted><div className="max-w-40 truncate xl:max-w-48 2xl:max-w-56" title={d.owner}>{d.owner ?? <span className="text-xs">tagged</span>}</div></Cell>
+              {full && <Cell>
+                <div className="flex flex-wrap gap-1">
+                  <RouteBadges d={d} />
+                </div>
+              </Cell>}
+              {full && <Cell muted>
+                <span title={d.lastSeen ? new Date(d.lastSeen).toLocaleString() : undefined}>{lastSeen(d)}</span>
+              </Cell>}
+            </Row>
+          ))}
+        </GroupBody>
       ))}
     </Table>
+    </div>
+  )
+}
+
+/** "● Online (8)": the dot-plus-label status vocabulary, with the count. */
+function GroupTitle({ online, count, note }: { online: boolean; count: number; note?: string }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2">
+      <span aria-hidden className={cn('size-2 shrink-0 rounded-full', online ? 'bg-ok' : 'bg-muted-foreground/40')} />
+      <span>{online ? 'Online' : 'Offline'}</span>
+      <span className="font-normal tabular-nums text-muted-foreground">({count})</span>
+      {note && <span className="text-xs font-normal text-muted-foreground">{note}</span>}
+    </span>
   )
 }
 
@@ -359,6 +450,7 @@ function AccessibleBoard({
   hasOwnedDevices: boolean
   unlinked?: boolean
 }) {
+  const baseId = useId()
   const empty = (
     <Empty
       icon={Laptop}
@@ -367,6 +459,13 @@ function AccessibleBoard({
     />
   )
 
+  // The same Online / Offline split as My devices, by name: Headscale's peer
+  // list carries no last-seen time to order the offline group by.
+  const groups = ([
+    { key: 'online', online: true, rows: rows.filter((d) => d.online), none: 'None of these is online right now.' },
+    { key: 'offline', online: false, rows: rows.filter((d) => !d.online), none: 'Nothing is offline.' },
+  ] as const).filter((g) => g.rows.length > 0 || !filtered)
+
   if (!wide) {
     if (pending) return <Loading label="Calculating device access"><SkeletonRows rows={3} cols={1} /></Loading>
     if (rows.length === 0) return empty
@@ -374,44 +473,71 @@ function AccessibleBoard({
     // The source devices stay on the row: a phone may reach a peer that the
     // laptop cannot, so a source-free list would be misleading.
     return (
-      <CardList label="Devices I can access">
-        {rows.map((d) => (
-          <ListRow
-            key={d.id}
-            title={d.name}
-            trailing={<Status ok={d.online} label={d.online ? 'online' : 'offline'} />}
-            meta={<><span className="font-mono">{d.ips[0] ?? ''}</span> · from {d.sources.join(', ')}</>}
-            aside={d.ips[0] && <Mono compact value={d.ips[0]} label={`${d.name} address`} />}
-          />
+      <div className="space-y-5">
+        {groups.map((g) => (
+          <section key={g.key} aria-labelledby={`${baseId}-${g.key}`} className="space-y-2">
+            <h3 id={`${baseId}-${g.key}`} className="px-1 text-sm font-semibold"><GroupTitle online={g.online} count={g.rows.length} /></h3>
+            {g.rows.length === 0 ? (
+              <p className="px-1 text-sm text-muted-foreground">{g.none}</p>
+            ) : (
+              <CardList label={g.online ? 'Online devices I can access' : 'Offline devices I can access'}>
+                {g.rows.map((d) => (
+                  <ListRow
+                    key={d.id}
+                    title={d.name}
+                    trailing={<Status ok={d.online} label={d.online ? 'online' : 'offline'} />}
+                    meta={<><span className="font-mono">{d.ips[0] ?? ''}</span> · from {d.sources.join(', ')}</>}
+                    aside={d.ips[0] && <Mono compact value={d.ips[0]} label={`${d.name} address`} />}
+                  />
+                ))}
+              </CardList>
+            )}
+          </section>
         ))}
-      </CardList>
+      </div>
+    )
+  }
+
+  const cols = ['Device', 'Owner', 'Addresses', 'Status', 'Accessible from']
+
+  if (pending || rows.length === 0) {
+    return (
+      <Table columns={cols}>
+        <SpanRow columns={cols.length}>
+          {pending ? (
+            <Loading label="Calculating device access">
+              <SkeletonRows rows={3} cols={cols.length} />
+            </Loading>
+          ) : empty}
+        </SpanRow>
+      </Table>
     )
   }
 
   return (
-    <Table columns={['Device', 'Owner', 'Addresses', 'Status', 'Accessible from']}>
-      {pending ? (
-        <SpanRow columns={5}>
-          <Loading label="Calculating device access">
-            <SkeletonRows rows={3} cols={5} />
-          </Loading>
-        </SpanRow>
-      ) : rows.length === 0 ? (
-        <SpanRow columns={5}>{empty}</SpanRow>
-      ) : rows.map((d) => (
-        <Row key={d.id}>
-          <Cell>
-            <div className="font-medium">{d.name}</div>
-          </Cell>
-          <Cell muted>{d.owner ?? <span className="text-xs">tagged</span>}</Cell>
-          <Cell>
-            <div className="flex flex-col gap-0.5">{d.ips.map((ip) => <Mono key={ip} value={ip} />)}</div>
-          </Cell>
-          <Cell>
-            <Status ok={d.online} label={d.online ? 'online' : 'offline'} />
-          </Cell>
-          <Cell muted>{d.sources.join(', ')}</Cell>
-        </Row>
+    <Table columns={cols} bodies>
+      {groups.map((g) => (
+        <GroupBody key={g.key} columns={cols.length} title={<GroupTitle online={g.online} count={g.rows.length} />}>
+          {g.rows.length === 0 ? (
+            <tr className="border-t border-border">
+              <td colSpan={cols.length} className="px-4 py-3 text-sm text-muted-foreground">{g.none}</td>
+            </tr>
+          ) : g.rows.map((d) => (
+            <Row key={d.id}>
+              <Cell>
+                <div className="font-medium">{d.name}</div>
+              </Cell>
+              <Cell muted>{d.owner ?? <span className="text-xs">tagged</span>}</Cell>
+              <Cell>
+                <div className="flex flex-col gap-0.5">{d.ips.map((ip) => <Mono key={ip} value={ip} />)}</div>
+              </Cell>
+              <Cell>
+                <Status ok={d.online} label={d.online ? 'online' : 'offline'} />
+              </Cell>
+              <Cell muted>{d.sources.join(', ')}</Cell>
+            </Row>
+          ))}
+        </GroupBody>
       ))}
     </Table>
   )
@@ -432,7 +558,7 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
 
   // Same query the Access control page uses, so the suggestion list is the
   // tagOwners actually declared in policy rather than freehand guessing.
-  const policy = useQuery({ queryKey: ['policy'], queryFn: api.policy })
+  const policy = useQuery(policyQuery(me.capabilities))
   const knownTags = policy.data?.tokens.tags ?? []
   const issues = editingTags === null ? [] : tagIssues(tagsToSave(editingTags, tagDraft), policy.data ? knownTags : undefined)
   const suggestions = editingTags === null ? [] : tagSuggestions(knownTags, tagDraft, editingTags)
@@ -470,16 +596,23 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
   }, [listOpen])
   const [tab, setTab] = useState<'inbound' | 'outbound' | 'peers'>('inbound')
 
+  // Set while Remove device or Reassign runs and after it succeeds (a
+  // reassign deletes the old node): the server announces the removal on the
+  // live stream, often before the request answers, and that must not refetch
+  // a device that no longer exists (#87, #92).
+  const [removedId, setRemovedId] = useState<number | null>(null)
+  const live = id !== null && id !== removedId
+
   const device = useQuery({
     queryKey: ['device', id],
     queryFn: () => api.device(id as number),
-    enabled: id !== null,
+    enabled: live,
   })
 
   const rules = useQuery({
     queryKey: ['device-rules', id],
     queryFn: () => api.deviceRules(id as number),
-    enabled: id !== null,
+    enabled: live,
   })
 
   const invalidate = () => {
@@ -528,13 +661,17 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
 
   const remove = useMutation({
     mutationFn: () => api.deleteDevice(id as number),
+    onMutate: () => setRemovedId(id),
     onSuccess: () => {
       setConfirmDelete(false)
       onClose()
-      invalidate()
+      if (id !== null) forgetDevice(qc, id)
       toast.ok('Device removed')
     },
-    onError: toast.error,
+    onError: (err) => {
+      setRemovedId(null)
+      toast.error(err)
+    },
   })
 
   const d = device.data
@@ -606,10 +743,12 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
             <ReassignPanel
               device={d}
               onCancel={() => setReassigning(false)}
+              onStart={() => setRemovedId(id)}
+              onFailed={() => setRemovedId(null)}
               onDone={(moved) => {
                 setReassigning(false)
                 onClose()
-                void qc.invalidateQueries({ queryKey: ['devices'] })
+                if (id !== null) forgetDevice(qc, id)
                 void qc.invalidateQueries({ queryKey: ['tailnet-users'] })
                 toast.ok(`${moved.name} now belongs to ${moved.owner ?? 'its new owner'} at ${moved.ips[0] ?? 'a new address'}`)
               }}
@@ -946,7 +1085,20 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
 
 // Headscale cannot change a node's owner, so moving a device is a fresh sign-in
 // that an admin approves for the new user; the server then removes the old node.
-function ReassignPanel({ device, onCancel, onDone }: { device: Device; onCancel: () => void; onDone: (moved: Device) => void }) {
+function ReassignPanel({
+  device,
+  onCancel,
+  onStart,
+  onFailed,
+  onDone,
+}: {
+  device: Device
+  onCancel: () => void
+  /** The old node is about to go: stop the drawer's queries for it. */
+  onStart: () => void
+  onFailed: () => void
+  onDone: (moved: Device) => void
+}) {
   const [userId, setUserId] = useState('')
   const [authId, setAuthId] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -959,6 +1111,8 @@ function ReassignPanel({ device, onCancel, onDone }: { device: Device; onCancel:
 
   const reassign = useMutation({
     mutationFn: () => api.reassignDevice(device.id, authId.trim(), user, target?.id),
+    onMutate: onStart,
+    onError: onFailed,
     onSuccess: onDone,
     onSettled: () => setConfirming(false),
   })

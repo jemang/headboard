@@ -2,6 +2,28 @@ import type { AclSchema, Grant, PatchOp, SimulationRequest } from './api'
 
 export type PolicyTab = 'grants' | 'groups' | 'tags' | 'hosts' | 'auto' | 'ssh' | 'tests' | 'raw'
 
+/** The Access control tabs, in display order. Grants is the default. */
+export const POLICY_TABS: { id: PolicyTab; label: string }[] = [
+  { id: 'grants', label: 'Grants' },
+  { id: 'groups', label: 'Groups' },
+  { id: 'tags', label: 'Tags' },
+  { id: 'hosts', label: 'Hosts' },
+  { id: 'ssh', label: 'SSH' },
+  { id: 'auto', label: 'Routing approvals' },
+  { id: 'tests', label: 'Tests' },
+  { id: 'raw', label: 'Raw HuJSON' },
+]
+
+/** ?tab= on /acl: a known tab, or the default for anything else. */
+export function tabFromParam(value: string | null): PolicyTab {
+  return POLICY_TABS.find((t) => t.id === value)?.id ?? 'grants'
+}
+
+/** The link that opens a tab: /acl for the default, /acl?tab=hosts otherwise. */
+export function policyTabHref(tab: PolicyTab): string {
+  return tab === 'grants' ? '/acl' : `/acl?tab=${tab}`
+}
+
 export type PolicyNotice = {
   tone: 'info' | 'warn'
   message: string
@@ -29,6 +51,25 @@ export function policyStateNotice(sections: string[], schema: AclSchema): Policy
   }
 
   return { tone: 'info', message: 'Headscale default: all devices may communicate.' }
+}
+
+/**
+ * The Grants tab's empty state, in the same terms as the policy notice above
+ * it: with legacy ACLs enforced, "no grants" does not mean "nothing allowed".
+ */
+export function grantsEmptyState(sections: string[]): { title: string; hint: string } {
+  if (sections.includes('acls')) {
+    return {
+      title: 'No grants',
+      hint: 'Access comes from the legacy acls section, which this form does not edit. Change it in Raw HuJSON, or add a grant here.',
+    }
+  }
+
+  if (sections.includes('grants')) {
+    return { title: 'No grants', hint: 'The grants section is empty, so no traffic is allowed. Add a grant to let someone reach a device, subnet, or service.' }
+  }
+
+  return { title: 'No grants yet', hint: 'Until there is one, Headscale lets all devices communicate. Add a grant to define who can reach a device, subnet, or service.' }
 }
 
 export function grantStageOp(index: number | 'new', grant: Grant, hasGrantsSection: boolean): PatchOp {

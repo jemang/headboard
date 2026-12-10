@@ -71,6 +71,13 @@ describe('describeEntry', () => {
     expect(d.detail).toBe('tag:a → tag:a, tag:b')
   })
 
+  it('marks a refused re-confirmation as a warning', () => {
+    const d = describeEntry(e({ action: 'auth.reauth_mismatch', actorLabel: 'ops@example.com', after: { method: 'oidc' } }))
+    expect(d.text).toBe('confirmed as a different account')
+    expect(d.tone).toBe('warn')
+    expect(d.category).toBe('signin')
+  })
+
   it('says who could not sign in, and why, without an account', () => {
     const d = describeEntry(e({ action: 'auth.login_failed', actorLabel: '', after: { method: 'password', reason: 'bad credentials' } }))
     expect(d.actor).toBe('Someone')

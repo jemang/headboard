@@ -9,6 +9,7 @@ import { cn } from '../lib/cn'
 import { useModal } from '../lib/modal'
 import { countdown, eraseDigit, pinSetupStatus, typeDigit } from '../lib/sudo'
 import { Button, IconButton } from './ui'
+import { ReauthMismatchNote } from './ReauthMismatchNote'
 
 /**
  * Six boxes, one digit each, like a one-time-code form. Digits show as dots:
@@ -277,6 +278,7 @@ export function PinSetupScreen({ me }: { me: Me }) {
 
         {identityFirst ? (
           <div className="space-y-3">
+            <ReauthMismatchNote />
             <p className="text-sm">First, confirm it is you by signing in again at your identity provider.</p>
             <Button variant="primary" onClick={() => window.location.assign(withBase('/auth/oidc?reauth=1&return_to=/'))}>
               Confirm with your identity provider
