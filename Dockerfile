@@ -88,8 +88,10 @@ EXPOSE 3000
 # orchestrator learns about a broken API key or an unreachable control plane
 # rather than only about a dead process. The address is fixed here because
 # HEADBOARD_ADDR is a container-internal detail; override the check if you
-# change it.
+# change it. The path follows HEADBOARD_PUBLIC_URL's, as Config.BasePath does:
+# served under /manage, the check has to ask /manage/api/health.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-    CMD wget -q --spider http://127.0.0.1:3000/api/health || exit 1
+    CMD p=$(printf %s "${HEADBOARD_PUBLIC_URL:-}" | sed -E 's#^[A-Za-z][A-Za-z0-9+.-]*://[^/]*##; s#/+$##'); \
+        wget -q --spider "http://127.0.0.1:3000$p/api/health" || exit 1
 
 ENTRYPOINT ["headboard"]
