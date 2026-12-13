@@ -25,7 +25,7 @@ back:
 Nothing about ACL semantics is re-implemented, so alias expansion, `autogroup:self`, tag
 resolution and rule reduction stay correct on the day Headscale changes them.
 
-**The trade:** Headboard is compiled against one Headscale version (`v0.29.3`). Upgrade the server
+**The trade:** Headboard is compiled against one Headscale version (`v0.29.8`). Upgrade the server
 and the `go.mod` pin together.
 
 ## Screenshots

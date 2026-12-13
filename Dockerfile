@@ -21,7 +21,7 @@ RUN pnpm build
 # Pinned to the patch. Headscale is a compile-time dependency here, not just an
 # HTTP peer, and its toolchain requirement is exact — a floating 1.26-alpine
 # would silently move underneath a release build.
-FROM --platform=$BUILDPLATFORM golang:1.26.9-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 WORKDIR /src
 # Dependencies are their own layer so source edits do not re-download the
 # Headscale tree, which is large.

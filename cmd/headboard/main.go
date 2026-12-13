@@ -57,7 +57,7 @@ var version = "0.1.0-dev"
 // into this binary. It must track the `github.com/juanfont/headscale` version
 // in go.mod: the policy evaluation Headboard reports is only correct for the
 // server running this version.
-const headscaleVersion = "v0.29.3"
+const headscaleVersion = "v0.29.8"
 
 // servedUnder mounts everything below a path prefix, so Headboard can share a
 // hostname with Headscale behind one proxy:

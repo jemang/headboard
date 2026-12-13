@@ -10,7 +10,7 @@
 
 services:
   headscale-dev:
-    image: ghcr.io/juanfont/headscale:v0.29.3
+    image: ghcr.io/juanfont/headscale:v0.29.8
     command: serve
     environment:
       TS_DEBUG_KEY_PATH: /etc/headscale/debug.key

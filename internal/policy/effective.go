@@ -86,7 +86,14 @@ func (m *Manager) Outbound(id types.NodeID) ([]EffectiveRule, error) {
 
 	var out []tailcfg.FilterRule
 
-	for _, peer := range m.pm.BuildPeerMap(m.views)[id] {
+	// BuildPeerMap returns peer IDs since Headscale v0.29.8. byID is built
+	// from the same nodes as views, so the lookup only guards against a miss.
+	for _, peerID := range m.pm.BuildPeerMap(m.views)[id] {
+		peer, ok := m.byID[peerID]
+		if !ok {
+			continue
+		}
+
 		rules, err := m.pm.FilterForNode(peer)
 		if err != nil {
 			return nil, fmt.Errorf("filter for peer %d: %w", peer.ID(), err)
@@ -157,7 +164,12 @@ func (m *Manager) Peers(id types.NodeID) ([]Peer, error) {
 
 	peers := make([]Peer, 0, len(peerMap[id]))
 
-	for _, p := range peerMap[id] {
+	for _, peerID := range peerMap[id] {
+		p, ok := m.byID[peerID]
+		if !ok {
+			continue
+		}
+
 		ips := make([]string, 0, 2)
 		for _, ip := range p.IPs() {
 			ips = append(ips, ip.String())
