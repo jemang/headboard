@@ -8,7 +8,7 @@ import { markSignedOut } from '../lib/session'
 import { cn } from '../lib/cn'
 import { useModal } from '../lib/modal'
 import { countdown, eraseDigit, pinSetupStatus, typeDigit } from '../lib/sudo'
-import { Button, IconButton } from './ui'
+import { Button } from './ui'
 import { ReauthMismatchNote } from './ReauthMismatchNote'
 
 /**
@@ -163,20 +163,21 @@ export function SudoPromptHost() {
         aria-modal="true"
         aria-label="Confirm with your PIN"
         onSubmit={submit}
-        className="relative z-50 w-full max-w-sm space-y-5 rounded-2xl border border-border bg-surface-0 px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-7 text-center shadow-raised animate-rise"
+        className="relative z-50 w-full max-w-sm space-y-5 rounded-xl border border-border bg-surface-0 px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-7 text-center shadow-raised animate-rise"
       >
         <div>
-          <h3 className="text-display font-semibold">Confirm it's you</h3>
-          <p className="mt-1.5 text-sm text-muted-foreground">Enter your sudo PIN. It stays on for 5 minutes.</p>
+          <h3 className="text-display font-semibold">Enter your PIN to continue</h3>
+          <p className="mt-1.5 text-sm text-muted-foreground">The change you just made needs your sudo PIN. It then stays on for 5 minutes.</p>
         </div>
         <PinField label="Sudo PIN" value={pin} onChange={setPin} autoFocus center onComplete={(typed) => void submit(undefined, typed)} />
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-        <Button type="submit" variant="primary" disabled={pin.length !== 6 || busy} className="min-w-32">
-          {busy ? 'Checking…' : 'Confirm'}
-        </Button>
+        <div className="flex justify-center gap-2">
+          <Button onClick={() => close(false)}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={pin.length !== 6 || busy} className="min-w-32 justify-center">
+            {busy ? 'Checking…' : 'Confirm'}
+          </Button>
+        </div>
         <p className="text-xs text-muted-foreground">Forgot it? An admin with access to the server can clear it.</p>
-        {/* Last in the DOM so the modal's first-control focus lands on the PIN, not here. */}
-        <IconButton icon={X} label="Cancel" variant="ghost" onClick={() => close(false)} className="absolute right-2 top-2" />
       </form>
     </div>,
     document.body,
@@ -271,8 +272,7 @@ export function PinSetupScreen({ me }: { me: Me }) {
           </span>
           <h1 className="text-display font-semibold">Set your sudo PIN</h1>
           <p className="mx-auto mt-2 max-w-sm text-sm text-muted-foreground">
-            Your role can change the network, so Headboard asks for this 6-digit PIN before dangerous actions like
-            removing devices or changing roles, the policy, keys and SSH access. Once entered, it stays on for 5 minutes.
+            A 6-digit PIN for dangerous actions: removing devices, changing roles, policy, keys and SSH access. It stays on for 5 minutes.
           </p>
         </div>
 
@@ -294,7 +294,7 @@ export function PinSetupScreen({ me }: { me: Me }) {
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-border bg-surface-1 px-3 text-sm focus:border-accent-500 focus:outline-none"
+                  className="h-11 w-full rounded-lg border border-border bg-surface-1 px-3 text-sm focus:border-accent-500 focus:outline-none"
                 />
               </label>
             )}

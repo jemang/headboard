@@ -14,11 +14,10 @@ describe('Button', () => {
     expect(renderToStaticMarkup(<Button variant="danger-solid">Delete</Button>)).toContain('bg-danger')
   })
 
-  it('shares the control height: 40px on a phone with a 44px tap area, 36px on desktop', () => {
+  it('shares the control height: 44px on a phone (Thumb Floor), 36px on desktop', () => {
     const html = renderToStaticMarkup(<Button>Go</Button>)
-    expect(html).toContain('h-10')
+    expect(html).toContain('h-11')
     expect(html).toContain('md:h-9')
-    expect(html).toContain('after:-inset-0.5')
   })
 })
 

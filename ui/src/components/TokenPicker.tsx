@@ -73,7 +73,7 @@ export function TokenPicker({
   }
 
   return (
-    <div className="relative flex min-h-10 flex-1 flex-wrap md:min-h-9 items-center gap-1 rounded-lg border border-border bg-surface-1 px-1.5 py-1 transition-colors focus-within:border-accent-500">
+    <div className="relative flex min-h-11 flex-1 flex-wrap md:min-h-9 items-center gap-1 rounded-lg border border-border bg-surface-1 px-1.5 py-1 transition-colors focus-within:border-accent-500">
       {values.map((v, i) => {
         const issue = validateToken(v, tokens, slot)
 

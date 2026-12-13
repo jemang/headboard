@@ -252,7 +252,9 @@ func (s *Sources) nodes(ctx context.Context, nodes []types.Node, now time.Time) 
 			still[key] = true
 			s.raise(ctx, notify.Event{
 				Kind: KindNodeExpiring, Severity: notify.Important,
-				Title: fmt.Sprintf("Device %s expires in %s", nodeName(n), duration(n.Expiry.Sub(now))),
+				// An absolute time: a notification is read long after it is raised,
+				// and "expires in 94 minutes" would be wrong by then.
+				Title: fmt.Sprintf("Device %s expires %s", nodeName(n), when(*n.Expiry)),
 				Body:  "Its node key expires " + n.Expiry.UTC().Format("2006-01-02 15:04 MST") + "; it drops off the tailnet unless it signs in again or its expiry is turned off.",
 				Link:  link, DedupeKey: key,
 			})
@@ -302,7 +304,7 @@ func (s *Sources) serverOfflineAfter() time.Duration {
 // serverOfflineSeverity is the configured severity. An open notification
 // takes it on at the first check after a restart: the event merges into it.
 func (s *Sources) serverOfflineSeverity() string {
-	if s.ServerOfflineSeverity == notify.Info {
+	if s.ServerOfflineSeverity != nil && s.ServerOfflineSeverity() == notify.Info {
 		return notify.Info
 	}
 
@@ -354,7 +356,7 @@ func (s *Sources) preAuthKeys(ctx context.Context, now time.Time) {
 			still[key] = true
 			s.raise(ctx, notify.Event{
 				Kind: KindPreAuthExpiring, Severity: notify.Info,
-				Title: fmt.Sprintf("Pre-auth key %s%s expires in %s", k.ID, owner, duration(left)),
+				Title: fmt.Sprintf("Pre-auth key %s%s expires %s", k.ID, owner, when(*k.Expiry)),
 				Link:  "/keys#preauth", DedupeKey: key,
 			})
 		case left <= 0 && left > -24*time.Hour:
@@ -405,12 +407,14 @@ func (s *Sources) databaseSize(ctx context.Context) {
 func (s *Sources) duplicates(ctx context.Context, users []types.User, revision uint64) {
 	still := map[string]bool{}
 
+	auto := s.AutoMerge != nil && (s.AutoMergeEnabled == nil || s.AutoMergeEnabled())
+
 	for _, d := range usermerge.Duplicates(users) {
-		if s.AutoMerge != nil && d.AutoCandidate() && s.AutoMerge(ctx, d, revision) {
+		if auto && d.AutoCandidate() && s.AutoMerge(ctx, d, revision) {
 			continue
 		}
 
-		if s.AutoMerge != nil {
+		if auto {
 			s.logAutoSkip(d)
 		}
 

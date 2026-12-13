@@ -52,8 +52,11 @@ export function Table({
 }
 
 /**
- * A row. `onClick` makes it keyboard-reachable as well as clickable — the
- * device table has always opened a drawer on click and was mouse-only.
+ * A row. `onClick` makes the whole row clickable for a mouse. Keyboard and
+ * screen-reader users open it through a real button inside it (mark it
+ * data-row-open): a row with role="button" around copy buttons would nest
+ * interactive content. A click on that button bubbles here, so it needs no
+ * handler of its own.
  */
 export function Row({
   children,
@@ -74,18 +77,10 @@ export function Row({
 
   return (
     <tr
-      tabIndex={0}
       data-row-key={rowKey}
-      role="button"
-      aria-label={label}
+      data-row-label={label}
       onClick={onClick}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          onClick()
-        }
-      }}
-      className="cursor-pointer border-t border-border transition-colors hover:bg-accent-500/8 focus-visible:bg-accent-500/10 active:bg-surface-2"
+      className="cursor-pointer border-t border-border transition-colors hover:bg-accent-500/8 focus-within:bg-accent-500/10 active:bg-surface-2"
     >
       {children}
     </tr>

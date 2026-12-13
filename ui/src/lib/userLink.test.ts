@@ -18,7 +18,7 @@ describe('userLink', () => {
 
   it('says an OIDC user links on first sign-in, and a CLI user needs a hand link', () => {
     expect(userLink(user({ providerId: 'oidc/abc' }), [])).toMatchObject({ ok: true, label: 'links on first sign-in' })
-    expect(userLink(user({}), [account({ headscaleUserId: 8 })])).toMatchObject({ ok: false, label: 'not linked — no OIDC identity, link by hand' })
+    expect(userLink(user({}), [account({ headscaleUserId: 8 })])).toMatchObject({ ok: false, label: 'not linked: link an account above' })
   })
 })
 

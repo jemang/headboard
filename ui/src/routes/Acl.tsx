@@ -5,6 +5,7 @@ import { MD, useMediaQuery } from '../lib/useMediaQuery'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type Grant, type PatchOp, type Policy, type PolicyPreview, type SshRule } from '../lib/api'
 import { Button, Badge, Confirm, Empty, ErrorNote, Input, Section, IconButton } from '../components/ui'
+import { Tip } from '../components/Tip'
 import { TokenPicker } from '../components/TokenPicker'
 import { validateTokens } from '../lib/tokenValidation'
 import { TestsTab } from './AclTests'
@@ -260,7 +261,7 @@ function PolicyStateNotice({ policy, onRaw }: { policy: Policy; onRaw: () => voi
   return (
     <div className={notice.tone === 'warn' ? 'rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm' : 'rounded-lg border border-accent-500/25 bg-accent-500/5 p-3 text-sm'}>
       <p>{notice.message}</p>
-      {notice.rawLabel && <Button variant="ghost" className="mt-1" onClick={onRaw}>{notice.rawLabel}</Button>}
+      {notice.rawLabel && <Button className="mt-2" onClick={onRaw}>{notice.rawLabel}</Button>}
     </div>
   )
 }
@@ -403,6 +404,7 @@ function GrantRow({
           <Button
             disabled={!dirty || src.length === 0 || dst.length === 0 || ip.length === 0 || blocking}
             onClick={() => queue(grantStageOp(index, next, true))}
+            title="Add to the pending changes; nothing reaches Headscale until Save policy"
           >
             Stage
           </Button>
@@ -420,7 +422,12 @@ function GrantRow({
           ))}
         </ul>
       )}
-      {routeGuidance && grant.app === undefined && <p className="mt-2 text-xs text-muted-foreground">Policy permission is separate from routing: advertise and approve the route, enable forwarding, and have clients accept routes. See <Link to="/devices" className="text-accent-700 underline underline-offset-2 dark:text-accent-400">Devices</Link> and Routing approvals.</p>}
+      {routeGuidance && grant.app === undefined && (
+        <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+          The route must also be approved on <Link to="/devices" className="text-accent-700 underline underline-offset-2 dark:text-accent-400">Devices</Link>.
+          <Tip label="Why routing is separate" content="Policy permission is separate from routing: advertise and approve the route, enable forwarding on the router, and have clients accept routes." />
+        </p>
+      )}
     </li>
   )
 }
@@ -553,7 +560,7 @@ function MapListRow({
       <code className="w-full break-all font-mono text-xs sm:w-48 sm:shrink-0">{name}</code>
       <TokenPicker values={values} onChange={setValues} tokens={policy.tokens} slot={slot} label={`Members of ${name}`} />
       <div className="flex items-center gap-2">
-        <Button disabled={!dirty || issues.length > 0} onClick={() => onStage(values)}>
+        <Button disabled={!dirty || issues.length > 0} onClick={() => onStage(values)} title="Add to the pending changes; nothing reaches Headscale until Save policy">
           Stage
         </Button>
         <IconButton icon={Trash2} variant="danger" label={`Delete ${name}`} onClick={onDelete} />
@@ -617,6 +624,7 @@ function HostRow({ host, value, queue }: { host: string; value: string; queue: (
       <Button
         disabled={cidr.trim() === '' || cidr === value}
         onClick={() => queue({ op: 'replace', path: `/hosts/${escape(host)}`, value: cidr.trim() })}
+        title="Add to the pending changes; nothing reaches Headscale until Save policy"
       >
         Stage
       </Button>
@@ -686,7 +694,7 @@ function SshRow({
             aria-label="SSH rule action"
             value={action}
             onChange={(event) => setAction(event.target.value)}
-            className="block h-10 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
+            className="block h-11 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
           >
             <option value="accept">accept</option>
             <option value="check">check</option>
@@ -737,12 +745,12 @@ function AutoApproversTab({
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">These entries approve route advertisements automatically. They do not grant traffic; use a Grant for access permission.</p>
+      <p className="text-sm text-muted-foreground">Approve route advertisements automatically. They grant no traffic; use a Grant for that.</p>
       <AutoApproverMap
         title="Routes"
         entries={auto?.routes ?? {}}
         policy={policy}
-        placeholder="10.0.0.0/24"
+        placeholder="e.g. 172.16.0.0/16"
         onAdd={(name) => queueAutoApproverMap(queue, auto, 'routes', name)}
         onStage={(name, owners) => queue({ op: 'replace', path: `/autoApprovers/routes/${escape(name)}`, value: owners })}
         onDelete={(name) => queue({ op: 'remove', path: `/autoApprovers/routes/${escape(name)}` })}

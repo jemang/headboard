@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/alexedwards/scs/v2"
@@ -52,8 +53,10 @@ type Config struct {
 	// HTTP development.
 	SecureCookies bool
 
-	// SessionLifetime is how long a login lasts.
-	SessionLifetime time.Duration
+	// SessionLifetime is how long a login lasts. It is asked at each sign-in
+	// (the session lifetime setting), so a change applies to the next login
+	// and existing sessions keep the deadline they were given. Nil means 12h.
+	SessionLifetime func() time.Duration
 
 	// BasePath scopes the session cookie when Headboard is served under a
 	// path rather than at a site root. It matters most when something else
@@ -98,8 +101,10 @@ type Auth struct {
 	verifier *oidc.IDTokenVerifier
 	oauth    oauth2.Config
 
-	// Set by EnablePasskeys. Nil when passkeys are off.
+	// Set by EnablePasskeys. Nil when the public URL cannot carry passkeys.
 	passkeys *passkeys
+	// passkeysOff is the passkeys setting turned off.
+	passkeysOff atomic.Bool
 }
 
 // ErrDisabled is returned when a request needs OIDC but it is not configured.
@@ -108,13 +113,15 @@ var ErrDisabled = errors.New("oidc is not configured")
 // New wires up sessions. It never fails on a missing identity provider,
 // because password login does not need one.
 func New(cfg Config, st *store.Store) *Auth {
-	if cfg.SessionLifetime <= 0 {
-		cfg.SessionLifetime = 12 * time.Hour
+	if cfg.SessionLifetime == nil {
+		cfg.SessionLifetime = func() time.Duration { return 12 * time.Hour }
 	}
 
 	sessions := scs.New()
 	sessions.Store = st.Sessions()
-	sessions.Lifetime = cfg.SessionLifetime
+	// The lifetime of a session before sign-in (OIDC state, re-auth); login
+	// sets each authenticated session's own deadline.
+	sessions.Lifetime = cfg.SessionLifetime()
 	sessions.Cookie.Name = "headboard_session"
 	sessions.Cookie.HttpOnly = true
 	sessions.Cookie.Path = cfg.BasePath + "/"
@@ -221,6 +228,8 @@ func (a *Auth) login(ctx context.Context, u store.User) error {
 	if err := a.sessions.RenewToken(ctx); err != nil {
 		return fmt.Errorf("renewing session: %w", err)
 	}
+
+	a.sessions.SetDeadline(ctx, time.Now().Add(a.cfg.SessionLifetime()).UTC())
 
 	a.sessions.Put(ctx, sessionKeyUserID, u.ID)
 	a.sessions.Put(ctx, sessionKeyCredVersion, u.CredVersion)

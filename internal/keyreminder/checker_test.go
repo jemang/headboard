@@ -177,7 +177,7 @@ func TestCheckerIgnoresKeysWithoutExpiryAndOtherKeysByDefault(t *testing.T) {
 		t.Errorf("notifications = %+v", r.notes.got)
 	}
 
-	r.checker.AllKeys = true
+	r.checker.AllKeys = func() bool { return true }
 	r.checker.Check(t.Context())
 	if len(r.notes.got) != 1 || !strings.Contains(r.notes.got[0].Title, "otherKey01") || strings.Contains(r.notes.got[0].Title, "own") {
 		t.Errorf("with AllKeys = %+v", r.notes.got)

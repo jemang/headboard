@@ -7,7 +7,7 @@ export function paletteDestinations(capabilities: string[]) {
 
   return [
     // The landing page for every role that sees the whole tailnet (lib/dashboard.ts).
-    { id: 'dashboard', label: 'Dashboard', short: 'Home', to: '/dashboard', show: can('view:all') },
+    { id: 'dashboard', label: 'Dashboard', short: 'Dashboard', to: '/dashboard', show: can('view:all') },
     { id: 'devices', label: can('view:all') ? 'Devices' : 'My devices', short: 'Devices', to: '/devices', show: true },
     { id: 'acl', label: 'Access control', short: 'Access', to: '/acl', show: can('manage:policy') },
     { id: 'people', label: 'People', short: 'People', to: '/people', show: can('manage:users') },
@@ -15,7 +15,9 @@ export function paletteDestinations(capabilities: string[]) {
     { id: 'keys', label: 'Keys', short: 'Keys', to: '/keys', show: true },
     { id: 'activity', label: 'Activity', short: 'Activity', to: '/activity', show: can('view:audit') },
     // Owners and admins (the roles that manage keys) are the recipients.
-    { id: 'notifications', label: 'Notifications', short: 'Alerts', to: '/notifications', show: can('manage:keys') },
+    { id: 'notifications', label: 'Notifications', short: 'Notifications', to: '/notifications', show: can('manage:keys') },
+    // Owner only: options that change Headboard for everyone.
+    { id: 'settings', label: 'Settings', short: 'Settings', to: '/settings', show: can('manage:settings') },
     { id: 'help', label: 'Help', short: 'Help', to: '/help', show: can('manage:devices') },
   ]
     .filter((d) => d.show)

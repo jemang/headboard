@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { registrationDoneMessage, registrationIdHint } from '../lib/formHints'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, ensureSudo, sudoActive, type Account, type Device, type Me, type Role, type TailnetUser } from '../lib/api'
-import { Badge, Button, Confirm, Drawer, Empty, ErrorNote, Input, Mono, Section, Status, IconButton } from '../components/ui'
+import { Badge, Button, Confirm, Drawer, EnvText, Empty, ErrorNote, Input, Mono, Section, Status } from '../components/ui'
+import { Tip } from '../components/Tip'
 import { Cell, Row, SpanRow, Table } from '../components/Table'
 import { Loading, SkeletonRows } from '../components/Skeleton'
 import { useToast } from '../components/toastContext'
@@ -14,6 +15,8 @@ import { duplicateAccountEmails } from '../lib/duplicateAccountEmails'
 import { apiKeyLifetime as keyLifetime, expiryFromDays, lifetimeTone } from '../lib/apiKeyControls'
 import { reminderStatusLine } from '../lib/notifyPrefs'
 import { cn } from '../lib/cn'
+import { expiresIn } from '../lib/dashboard'
+import { linkSuggestion } from '../lib/linkSuggestion'
 import { preAuthHardening, preAuthKeyState, preAuthSummary } from '../lib/preAuthHardening'
 import { linkNeedsAttention, userLink } from '../lib/userLink'
 import { serverRegistrationCommand, type ServerRegistrationKind } from '../lib/serverRegistrationCommand'
@@ -31,6 +34,15 @@ import { preAuthRevokeMessage, testEmailMessage } from '../lib/keyMessages'
 import { policyQuery } from '../lib/policyQuery'
 
 const roles: Role[] = ['owner', 'admin', 'network-admin', 'auditor', 'member']
+
+/** What a role can do, for the confirmation before changing someone's role. */
+const ROLE_POWER: Record<Role, string> = {
+  owner: 'Owners can do everything, including making or removing other owners and changing Settings.',
+  admin: 'Admins manage devices, policy, people, keys and SSH access.',
+  'network-admin': 'Network admins manage devices, routes and policy, but not people, keys or SSH access.',
+  auditor: 'Auditors can read everything and change nothing.',
+  member: 'Members see only their own devices and what those devices can reach.',
+}
 
 /** Headscale users and Headboard accounts, side by side — because linking them
  *  is the one thing that has to happen for a member to see anything. */
@@ -120,10 +132,18 @@ export function People({ me }: { me: Me }) {
     mutationFn: ({ id, r }: { id: number; r: Role }) => api.setAccountRole(id, r),
     onSuccess: (a) => {
       invalidate()
+      setRoleChange(null)
       toast.ok(`${a.email} is now ${a.role}`)
     },
     onError: toast.error,
   })
+  // A role change is a change of power, so it is confirmed first; the select
+  // only proposes it.
+  const [roleChange, setRoleChange] = useState<{ account: Account; r: Role } | null>(null)
+  const proposeRole = (id: number, r: Role) => {
+    const account = allAccounts.find((a) => a.id === id)
+    if (account && account.role !== r) setRoleChange({ account, r })
+  }
   const admission = useMutation({
     mutationFn: ({ id, state }: { id: number; state: 'active' | 'rejected' }) => api.setAccountAdmission(id, state),
     onSuccess: (account) => { invalidate(); toast.ok(`${account.email} is ${account.admission}`) },
@@ -164,11 +184,14 @@ export function People({ me }: { me: Me }) {
   return (
     <div className="space-y-6">
       <header>
-        <h1 className="text-display font-semibold lg:text-page">People</h1>
-        <p className="text-sm text-muted-foreground">
-          Headscale users own devices. Headboard accounts are OIDC identities with a role. They have
-          to be linked, and a user created with the CLI has no OIDC identity to match.
-        </p>
+        <h1 className="flex items-center gap-2 text-display font-semibold lg:text-page">
+          People
+          <Tip
+            label="About accounts and users"
+            content="An account signs in to Headboard and has a role. A Headscale user owns devices. Link each account to its user so policy and SSH access apply to the right person. Sign-ins through the identity provider link themselves; users made with the headscale CLI are linked by hand."
+          />
+        </h1>
+        <p className="text-sm text-muted-foreground">Accounts sign in to Headboard; Headscale users own devices.</p>
       </header>
 
       {accounts.error && <ErrorNote error={accounts.error} />}
@@ -213,7 +236,7 @@ export function People({ me }: { me: Me }) {
                   key={a.id}
                   title={a.displayName || a.email}
                   meta={`${a.email} · ${a.role}`}
-                  trailing={<Badge tone={a.admission === 'active' ? 'accent' : 'danger'}>{a.admission}</Badge>}
+                  trailing={<span className="flex items-center gap-2">{duplicateEmails.has(a.email.toLowerCase()) && <DuplicateEmail />}<AdmissionStatus admission={a.admission} /></span>}
                   onOpen={() => openAccount(a.id)}
                   openLabel={`Open ${a.email}`}
                 />
@@ -237,17 +260,18 @@ export function People({ me }: { me: Me }) {
                       </button>
                       <div className="flex items-center gap-2 text-xs text-muted-foreground">
                         {a.email}
-                        {duplicateEmails.has(a.email.toLowerCase()) && <Badge tone="danger">duplicate email</Badge>}
+                        {duplicateEmails.has(a.email.toLowerCase()) && <DuplicateEmail />}
                       </div>
                     </Cell>
                     <Cell>
-                      <Badge tone={a.admission === 'active' ? 'accent' : 'danger'}>{a.admission}</Badge>
+                      <AdmissionStatus admission={a.admission} />
                     </Cell>
                     <Cell>
-                      <RoleSelect account={a} me={me} onChange={(r) => role.mutate({ id: a.id, r })} />
+                      <RoleSelect account={a} me={me} onChange={(r) => proposeRole(a.id, r)} />
                     </Cell>
                     <Cell>
                       <LinkSelect account={a} users={users.data?.users ?? []} onChange={(hsID) => link.mutate({ id: a.id, hsID })} />
+                      <LinkHint account={a} users={users.data?.users ?? []} busy={link.isPending} onLink={(hsID) => link.mutate({ id: a.id, hsID })} />
                     </Cell>
                   </Row>
             ))
@@ -304,7 +328,7 @@ export function People({ me }: { me: Me }) {
               <Row key={u.id} onClick={() => setSelectedUserID(u.id)} label={`Open ${u.name}`}>
                 <Cell>
                   <div className="flex items-center gap-2">
-                    <div className="font-medium">{u.name}</div>
+                    <button type="button" data-row-open aria-label={`Open ${u.name}`} className="text-left font-medium">{u.name}</button>
                     {duplicateNames.has(u.name.toLowerCase()) && (
                       <Badge tone="danger">duplicate name</Badge>
                     )}
@@ -343,6 +367,16 @@ export function People({ me }: { me: Me }) {
         <NewUserForm value={newUser} onChange={setNewUser} busy={create.isPending} onCreate={() => create.mutate(newUser)} />
       </Section>
 
+      <Confirm
+        open={roleChange !== null}
+        title={roleChange ? `Make ${roleChange.account.email} ${roleChange.r === 'admin' || roleChange.r === 'auditor' || roleChange.r === 'owner' ? `an ${roleChange.r}` : `a ${roleChange.r}`}?` : ''}
+        body={roleChange ? `${ROLE_POWER[roleChange.r]} Their role changes from ${roleChange.account.role} on their next request.` : ''}
+        confirmLabel="Change role"
+        busy={role.isPending}
+        onConfirm={() => roleChange && role.mutate({ id: roleChange.account.id, r: roleChange.r })}
+        onCancel={() => setRoleChange(null)}
+      />
+
       <AccountDrawer
         id={accountParam === null ? null : Number(accountParam)}
         accounts={allAccounts}
@@ -350,7 +384,7 @@ export function People({ me }: { me: Me }) {
         users={users.data?.users ?? []}
         me={me}
         busy={admission.isPending}
-        onRole={(id, r) => role.mutate({ id, r })}
+        onRole={proposeRole}
         onLink={(id, hsID) => link.mutate({ id, hsID })}
         onDecide={decide}
         onRemovePasskeys={(a) => (canRemovePasskeys(a, me, passkeysEnabled) ? () => setUnpasskey(a) : undefined)}
@@ -413,6 +447,42 @@ export function People({ me }: { me: Me }) {
   )
 }
 
+/** Admission as the dot-and-label status: active green, pending amber, rejected red. */
+function AdmissionStatus({ admission }: { admission: Account['admission'] }) {
+  return <Status ok={admission === 'active'} warn={admission === 'pending'} bad={admission === 'rejected'} label={admission} />
+}
+
+/** Two accounts with one e-mail are one person signing in two ways; the tip says what to do. */
+function DuplicateEmail() {
+  return (
+    <Tip
+      label="Duplicate e-mail"
+      className="text-danger hover:text-danger"
+      content="Another account has this e-mail: the same person signed in through a different identity provider address. Open the stray account and reject it, or change its role to member."
+    >
+      <Badge tone="danger">duplicate email</Badge>
+    </Tip>
+  )
+}
+
+/** A one-click link to the Headscale user this unlinked account most likely is. */
+function LinkHint({ account, users, busy, onLink }: { account: Account; users: TailnetUser[]; busy: boolean; onLink: (hsID: number) => void }) {
+  // A rejected account signs in to nothing, so linking it would only mislead.
+  const match = account.admission === 'rejected' ? null : linkSuggestion(account, users)
+  if (!match) return null
+
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={() => onLink(match.id)}
+      className="mt-1 flex min-h-11 items-center text-xs font-medium text-accent-700 underline-offset-4 hover:underline disabled:opacity-50 md:min-h-0 dark:text-accent-400"
+    >
+      Link to {match.name}?
+    </button>
+  )
+}
+
 function RoleSelect({ account, me, onChange }: { account: Account; me: Me; onChange: (r: Role) => void }) {
   return (
     <select
@@ -420,7 +490,7 @@ function RoleSelect({ account, me, onChange }: { account: Account; me: Me; onCha
       value={account.role}
       disabled={account.id === me.user.id}
       onChange={(e) => onChange(e.target.value as Role)}
-      className="h-10 w-full rounded-lg border border-border bg-surface-1 px-2 text-sm disabled:opacity-50 md:h-9 md:w-auto"
+      className="h-11 w-full rounded-lg border border-border bg-surface-1 px-2 text-sm disabled:opacity-50 md:h-9 md:w-auto"
     >
       {roles.map((r) => (
         <option key={r} value={r}>
@@ -437,7 +507,7 @@ function LinkSelect({ account, users, onChange }: { account: Account; users: Tai
       aria-label={`Headscale user for ${account.email}`}
       value={account.headscaleUserId ?? ''}
       onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
-      className="h-10 w-full rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9 md:w-auto"
+      className="h-11 w-full rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9 md:w-auto"
     >
       <option value="">— not linked —</option>
       {users.map((u) => (
@@ -487,10 +557,16 @@ function AccountDrawer({
       title={a ? a.displayName || a.email : 'Account'}
       icon={UserRound}
       subtitle={a && <span className="text-xs">{a.email}</span>}
-      actions={a?.admission === 'pending' && a.id !== me.user.id && (
+      actions={a && a.id !== me.user.id && (
+        // Admission can always be changed: a rejected account can be let back
+        // in, and an active one shut out.
         <>
-          <Button variant="primary" icon={Check} disabled={busy} onClick={() => onDecide(a.id, 'active')}>Approve</Button>
-          <Button variant="danger" icon={X} disabled={busy} onClick={() => onDecide(a.id, 'rejected')} className="ml-auto">Reject</Button>
+          {a.admission !== 'active' && (
+            <Button variant="primary" icon={Check} disabled={busy} onClick={() => onDecide(a.id, 'active')}>{a.admission === 'rejected' ? 'Let back in' : 'Approve'}</Button>
+          )}
+          {a.admission !== 'rejected' && (
+            <Button variant="danger" icon={X} disabled={busy} onClick={() => onDecide(a.id, 'rejected')} className="ml-auto">Reject</Button>
+          )}
         </>
       )}
     >
@@ -498,7 +574,7 @@ function AccountDrawer({
       {a && (
         <dl className="grid gap-4 text-sm">
           <Field label="Admission">
-            <Badge tone={a.admission === 'active' ? 'accent' : a.admission === 'pending' ? 'warn' : 'danger'}>{a.admission}</Badge>
+            <AdmissionStatus admission={a.admission} />
           </Field>
           <Field label="Signed up">{new Date(a.createdAt).toLocaleString()}</Field>
           <Field label="Role">
@@ -507,6 +583,7 @@ function AccountDrawer({
           </Field>
           <Field label="Linked Headscale user">
             <LinkSelect account={a} users={users} onChange={(hsID) => onLink(a.id, hsID)} />
+            <LinkHint account={a} users={users} busy={busy} onLink={(hsID) => onLink(a.id, hsID)} />
           </Field>
           {removePasskeys && (
             <Field label="Passkeys">
@@ -619,17 +696,14 @@ function UserDrawer({
       icon={UserRound}
       subtitle={user?.email && <span className="break-all text-xs">{user.email}</span>}
       actions={user && renaming === null && (
-        <>
-          <IconButton icon={Pencil} label="Rename" onClick={() => setRenaming(user.name)} />
-          <IconButton
-            icon={Trash2}
-            variant="danger"
-            label={user.devices > 0 ? `Delete user — ${user.name} still owns devices; remove or reassign them first` : 'Delete user'}
-            disabled={user.devices > 0}
-            onClick={() => onDelete(user)}
-            className="ml-auto"
-          />
-        </>
+        <div className="flex w-full flex-wrap items-center gap-2">
+          <Button icon={Pencil} onClick={() => setRenaming(user.name)}>Rename</Button>
+          {/* A disabled control says why, in words beside it, not only in a tooltip. */}
+          {user.devices > 0 && <span className="ml-auto text-xs text-muted-foreground">Owns {user.devices} device{user.devices === 1 ? '' : 's'}; remove or reassign them to delete.</span>}
+          <Button icon={Trash2} variant="danger" disabled={user.devices > 0} onClick={() => onDelete(user)} className={user.devices > 0 ? '' : 'ml-auto'}>
+            Delete user
+          </Button>
+        </div>
       )}
     >
       {user && (
@@ -675,7 +749,7 @@ function UserDrawer({
                     link.mutate({ id: Number(e.target.value), hsID: user.id })
                   }
                 }}
-                className="h-10 w-full rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
+                className="h-11 w-full rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
               >
                 <option value="">— not linked —</option>
                 {accounts.map((a) => (
@@ -798,7 +872,7 @@ function NameProblem({ id, problem }: { id: string; problem: string | null }) {
 function Field({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
   return (
     <div className={wide ? 'col-span-2 min-w-0' : 'min-w-0'}>
-      <dt className="text-eyebrow font-semibold uppercase text-muted-foreground">{label}</dt>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="mt-0.5">{children}</dd>
     </div>
   )
@@ -902,6 +976,14 @@ export function Keys({ me }: { me: Me }) {
     onSuccess: (res) => toast.ok(testEmailMessage(res.recipients)),
     onError: toast.error,
   })
+  const expireKey = useMutation({
+    mutationFn: (id: string) => api.expirePreAuthKey(id),
+    onSuccess: (_, id) => {
+      void qc.invalidateQueries({ queryKey: ['preauth-keys'] })
+      toast.ok(`Pre-auth key ${id} revoked`)
+    },
+    onError: toast.error,
+  })
   const revokePreAuth = useMutation({
     mutationFn: api.revokeActivePreAuthKeys,
     onSuccess: (result) => {
@@ -927,14 +1009,17 @@ export function Keys({ me }: { me: Me }) {
         </p>
       </header>
 
-      <nav aria-label="Sections" className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0 [&::-webkit-scrollbar]:hidden">
+      {/* In-page links, named like the headings they jump to; styled as links so
+          they are not mistaken for the filter chips on other pages. */}
+      <nav aria-label="Sections" className="-mx-4 flex gap-x-5 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0 [&::-webkit-scrollbar]:hidden">
         {[
           { to: '/keys#enrol', label: 'Enrol a device', show: true },
+          { to: '/keys#server', label: 'Enrol a server', show: deviceManager },
           { to: '/keys#approve', label: 'Approve a registration', show: deviceManager },
           { to: '/keys#preauth', label: 'Pre-auth keys', show: admin },
-          { to: '/keys#apikeys', label: 'API keys', show: admin },
+          { to: '/keys#apikeys', label: 'Headscale API keys', show: admin },
         ].filter((c) => c.show).map((c) => (
-          <Link key={c.to} to={c.to} className="inline-flex h-10 shrink-0 items-center whitespace-nowrap rounded-full border border-border px-3 text-sm text-muted-foreground hover:text-foreground md:h-9">
+          <Link key={c.to} to={c.to} className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap text-sm font-medium text-accent-700 underline-offset-4 hover:underline md:min-h-6 dark:text-accent-400">
             {c.label}
           </Link>
         ))}
@@ -950,11 +1035,11 @@ export function Keys({ me }: { me: Me }) {
 
       {admin && !hardening.compliant && (
         <Section title="Automatic enrolment risk">
-          <div className="space-y-3 rounded-lg border border-danger/40 bg-danger/10 p-3 text-sm">
+          <div className="space-y-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm">
             <p>{hardening.active.length} active pre-auth key{hardening.active.length === 1 ? '' : 's'} can still enrol a device without approval.</p>
             {confirmRevokeKeys ? (
               <div className="flex flex-wrap gap-2"><Button variant="primary" disabled={revokePreAuth.isPending} onClick={() => revokePreAuth.mutate()}>{revokePreAuth.isPending ? 'Revoking…' : 'Revoke all active keys'}</Button><Button variant="ghost" onClick={() => setConfirmRevokeKeys(false)}>Cancel</Button></div>
-            ) : <Button onClick={() => setConfirmRevokeKeys(true)}>Continue to revoke</Button>}
+            ) : <Button onClick={() => setConfirmRevokeKeys(true)}>Revoke all…</Button>}
           </div>
         </Section>
       )}
@@ -963,12 +1048,38 @@ export function Keys({ me }: { me: Me }) {
         {/* On a phone an empty table frame only clips its own message. */}
         {!wide && keys.isSuccess && keys.data.keys.length === 0 ? (
           <Empty icon={KeyRound} title="No pre-auth keys" hint="Headboard does not create pre-auth keys: every device joins through Enrol a device and is approved above." />
+        ) : !wide && keys.isSuccess ? (
+          // A phone gets stacked rows: a five-column table would scroll sideways and clip Expires.
+          <ul className="divide-y divide-border rounded-xl border border-border bg-surface-1">
+            {keys.data.keys.map((k) => {
+              const state = preAuthKeyState(k)
+
+              return (
+                <li key={k.id} className="flex items-center gap-3 px-4 py-3 text-sm">
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-xs">{k.id}</span>
+                      <span className="font-medium">{k.user}</span>
+                      {state === 'active' && <Badge tone="danger">can enrol</Badge>}
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      {k.expiry ? (state === 'expired' ? 'expired' : expiresIn(k.expiry, Date.now())) : 'no expiry'}
+                      {k.reusable ? ' · reusable' : ''}{k.used ? ' · used' : ''}{(k.tags ?? []).length ? ` · ${(k.tags ?? []).join(', ')}` : ''}
+                    </span>
+                  </span>
+                  {state === 'active' && (
+                    <Button variant="danger" disabled={expireKey.isPending} onClick={() => expireKey.mutate(k.id)}>Revoke</Button>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
         ) : (
-        <Table columns={['User', 'Flags', 'Tags', 'Expires']}>
+        <Table columns={['Key', 'User', 'Flags', 'Tags', 'Expires', '']}>
           {keys.isPending ? (
-            <SpanRow columns={4}>
+            <SpanRow columns={6}>
               <Loading label="Loading keys">
-                <SkeletonRows rows={2} cols={4} />
+                <SkeletonRows rows={2} cols={6} />
               </Loading>
             </SpanRow>
           ) : keys.data?.keys.length ? (
@@ -977,6 +1088,8 @@ export function Keys({ me }: { me: Me }) {
 
               return (
               <Row key={k.id}>
+                {/* The id notifications name ("pre-auth key 3"), so a row can be matched to one. */}
+                <Cell><span className="font-mono text-xs">{k.id}</span></Cell>
                 <Cell>{k.user}</Cell>
                 <Cell>
                   <div className="flex flex-wrap gap-1">
@@ -997,14 +1110,20 @@ export function Keys({ me }: { me: Me }) {
                   </div>
                 </Cell>
                 <Cell muted>
-                  {k.expiry ? new Date(k.expiry).toLocaleString() : '—'}
-                  {state === 'expired' && <span className="sr-only"> (expired)</span>}
+                  {k.expiry ? <span title={new Date(k.expiry).toLocaleString()}>{state === 'expired' ? 'expired' : expiresIn(k.expiry, Date.now())}</span> : '—'}
+                </Cell>
+                <Cell align="right">
+                  {state === 'active' && (
+                    <Button variant="danger" disabled={expireKey.isPending} onClick={() => expireKey.mutate(k.id)}>
+                      Revoke
+                    </Button>
+                  )}
                 </Cell>
               </Row>
               )
             })
           ) : (
-            <SpanRow columns={4}>
+            <SpanRow columns={6}>
               <Empty
                 icon={KeyRound}
                 title="No pre-auth keys"
@@ -1017,11 +1136,12 @@ export function Keys({ me }: { me: Me }) {
       </Section>}
 
       {admin && (
-        <Section id="apikeys" title="Headscale API keys">
-          <div className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-sm">
-            Use an API key only for trusted server-to-server automation. It grants full administrator
-            access to this tailnet, cannot enrol a device, and has no read-only scope on Headscale v0.29.
-          </div>
+        <Section
+          id="apikeys"
+          title="Headscale API keys"
+          tip={<Tip label="About API keys" content="It grants full administrator access to this tailnet, cannot enrol a device, and has no read-only scope on Headscale v0.29." />}
+        >
+          <p className="text-sm text-muted-foreground">For trusted server-to-server automation only: a key is full admin access.</p>
 
           <div className="flex flex-wrap items-end gap-2">
             <label className="block">
@@ -1032,7 +1152,7 @@ export function Keys({ me }: { me: Me }) {
                   setApiKeyLifetime(event.target.value)
                   setConfirmApiKey(false)
                 }}
-                className="mt-1 block h-10 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
+                className="mt-1 block h-11 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
               >
                 <option value="30">30 days</option>
                 <option value="90">90 days</option>
@@ -1060,7 +1180,7 @@ export function Keys({ me }: { me: Me }) {
               disabled={!apiKeyExpiry || createApi.isPending}
               onClick={() => setConfirmApiKey(true)}
             >
-              Continue
+              Create API key…
             </Button>
           </div>
 
@@ -1104,7 +1224,7 @@ export function Keys({ me }: { me: Me }) {
           {keyReminder.data && (
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <span className={cn('flex-1', reminderStatusLine(keyReminder.data).tone === 'warn' && 'text-warn')} data-testid="reminder-status">
-                {reminderStatusLine(keyReminder.data).text}
+                <EnvText text={reminderStatusLine(keyReminder.data).text} />
               </span>
               {keyReminder.data.enabled && (
                 <Button
@@ -1192,10 +1312,12 @@ function EnrolDevice() {
     : ''
 
   return (
-    <Section id="enrol" title="Enrol a device" actions={<span className="text-xs text-muted-foreground">manual approval required</span>}>
-      <p className="text-sm text-muted-foreground">
-        Run this on your server. It creates a pending request only; send its <code>hskey-authreq-…</code> ID to an owner, admin, or network admin for approval.
-      </p>
+    <Section
+      id="enrol"
+      title="Enrol a device"
+      tip={<Tip label="How enrolment works" content="Running the command creates a pending request only. Send its hskey-authreq-… ID to an owner, admin or network admin, who approves it below." />}
+    >
+      <p className="text-sm text-muted-foreground">Run this on the device; it joins once approved.</p>
       {registrationInfo.error && <ErrorNote error={registrationInfo.error} />}
       {command ? (
         <div className="flex items-center gap-2 rounded-md bg-surface-2 px-2 py-1.5">
@@ -1255,15 +1377,15 @@ function ApproveRegistration({ users, capabilities }: { users: TailnetUser[]; ca
     : ''
 
   return (
-    <Section id="approve" title="Approve a registration">
-      <p className="text-sm text-muted-foreground">
-        Generate a tagged-server, subnet-router, or exit-node command. Running it creates a pending
-        request; it cannot join until you paste its <code>hskey-authreq-…</code> ID below and approve it.
-      </p>
+    <>
+    <Section
+      id="server"
+      title="Enrol a server"
+      tip={<Tip label="About server commands" content="A command for a tagged server, subnet router or exit node. Running it creates a pending request that joins only after you approve its hskey-authreq-… ID below." />}
+    >
+      {(registrationInfo.error || policy.error) && <ErrorNote error={registrationInfo.error ?? policy.error} />}
 
-      {(approve.error || reject.error || registrationInfo.error || policy.error) && <ErrorNote error={approve.error ?? reject.error ?? registrationInfo.error ?? policy.error} />}
-
-      <div className="space-y-3 rounded-lg border border-border bg-surface-0 p-3">
+      <div className="space-y-3 rounded-lg border border-border bg-surface-1 p-3">
         <div className="flex flex-wrap items-end gap-2">
           <label>
             <span className="text-xs text-muted-foreground">Server type</span>
@@ -1274,7 +1396,7 @@ function ApproveRegistration({ users, capabilities }: { users: TailnetUser[]; ca
                 setServerValue('')
                 setSelectedTags([])
               }}
-              className="mt-1 block h-10 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
+              className="mt-1 block h-11 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
             >
               <option value="tagged">Tagged server</option>
               <option value="subnet">Subnet router</option>
@@ -1310,6 +1432,10 @@ function ApproveRegistration({ users, capabilities }: { users: TailnetUser[]; ca
           </p>
         )}
       </div>
+    </Section>
+
+    <Section id="approve" title="Approve a registration">
+      {(approve.error || reject.error) && <ErrorNote error={approve.error ?? reject.error} />}
 
       {done && (
         <p role="status" className="rounded-md border border-ok/40 bg-ok/10 px-3 py-2 text-sm">
@@ -1341,7 +1467,7 @@ function ApproveRegistration({ users, capabilities }: { users: TailnetUser[]; ca
             aria-label="Assign to user"
             value={user}
             onChange={(e) => setUser(e.target.value)}
-            className="block h-10 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
+            className="block h-11 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
           >
             <option value="">— as requested —</option>
             {users.map((u) => (
@@ -1369,6 +1495,7 @@ function ApproveRegistration({ users, capabilities }: { users: TailnetUser[]; ca
         </div>
       </div>
     </Section>
+    </>
   )
 }
 

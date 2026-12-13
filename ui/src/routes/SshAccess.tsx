@@ -5,11 +5,13 @@ import { unixUserProblem } from '../lib/formHints'
 import { fieldProblem } from '../lib/fieldProblem'
 import { countOf } from '../lib/plural'
 import { cn } from '../lib/cn'
+import { seenAgo } from '../lib/seenAgo'
 import { useRouter } from '../lib/routerContext'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, CircleAlert, Info, KeyRound, Link2, Link2Off, Plus, RotateCw, Search, Server, Trash2 } from 'lucide-react'
 import { api, type SshAccess as SshAccessData, type SshAgent, type SshServer } from '../lib/api'
 import { Badge, Button, Confirm, Empty, ErrorNote, Input, Menu, Mono, Section, Status, IconButton } from '../components/ui'
+import { Tip } from '../components/Tip'
 import { TagSelector } from '../components/TagSelector'
 import { useToast } from '../components/toastContext'
 import { CommandCard } from './Help'
@@ -134,11 +136,11 @@ export function SshAccess() {
   return (
     <div className="space-y-6">
       <header>
-        <h1 className="text-display font-semibold lg:text-page">SSH access</h1>
-        <p className="max-w-3xl text-sm text-muted-foreground">
-          Choose who may log in as which unix user on each server. Servers come from the Hosts tab in Access control;
-          an agent on the Proxmox host or server writes the keys. Changes reach servers within about 30 seconds.
-        </p>
+        <h1 className="flex items-center gap-2 text-display font-semibold lg:text-page">
+          SSH access
+          <Tip label="How SSH access works" content="Servers come from the Hosts tab in Access control; an agent on the Proxmox host or server writes the keys. Changes reach servers within about 30 seconds. Who may connect over the tailnet is the SSH tab in Access control." />
+        </h1>
+        <p className="text-sm text-muted-foreground">Who may log in as which unix user on each server.</p>
       </header>
 
       {access.error ? <ErrorNote error={access.error} /> : null}
@@ -154,7 +156,7 @@ export function SshAccess() {
           icon={KeyRound}
           title="No servers yet"
           hint="Add a single-IP entry in Access control → Hosts first."
-          action={<Link to="/acl?tab=hosts" className="text-sm font-medium text-accent-700 underline-offset-4 hover:underline dark:text-accent-400">Open the Hosts tab</Link>}
+          action={<Link to="/acl?tab=hosts" className="inline-flex min-h-11 items-center text-sm font-medium text-accent-700 underline-offset-4 hover:underline md:min-h-0 dark:text-accent-400">Open the Hosts tab</Link>}
         />
       )}
 
@@ -223,9 +225,7 @@ export function SshAccess() {
 
       {access.data && access.data.orphans.length > 0 && (
         <Section title="No longer in the policy">
-          <p className="-mt-1 text-sm text-muted-foreground">
-            These were removed from Access control → Hosts. Headboard still holds their unix-user rows or binding until you remove them.
-          </p>
+          <p className="-mt-1 text-sm text-muted-foreground">Removed from Access control › Hosts; their logins stay until you remove them.</p>
           <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-1 shadow-card">
             {access.data.orphans.map((o) => (
               <li key={o.hostName} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 sm:px-4">
@@ -558,9 +558,9 @@ export function AgentsSection() {
   return (
     <Section title="Agents">
       <div className="space-y-4">
-        <p className="text-sm text-muted-foreground">
-          One agent per Proxmox host (it writes into every container) or per plain server. Adding a normal tailnet
-          device still needs only <code className="font-mono">tailscale up</code>.
+        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          One agent per Proxmox host or plain server.
+          <Tip label="About agents" content="An agent on a Proxmox host writes keys into every container. A normal tailnet device still needs only tailscale up." />
         </p>
 
         <form
@@ -635,17 +635,18 @@ export function AgentsSection() {
         <ul className="divide-y divide-border rounded-lg border border-border">
           {agents.data?.agents.map((a) => (
             <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 text-sm">
-              <span className="font-medium">{a.name}</span>
+              <span className="font-mono font-medium">{a.name}</span>
               <Status ok={a.online} label={a.online ? 'online' : a.mode ? 'offline' : 'never connected'} />
               {a.mode && <Badge tone="neutral">{a.mode}</Badge>}
               {a.version && !a.versionMatch && <Badge tone="danger">agent {a.version} ≠ Headboard</Badge>}
               <span className="text-muted-foreground">
-                {a.lastSeenAt ? `seen ${new Date(a.lastSeenAt).toLocaleString()}` : 'never seen'} · {countOf(a.discovered.length, 'target')} ·{' '}
-                {a.bindings} bound{a.pendingClears > 0 ? ` · ${a.pendingClears} clears pending` : ''}
+                {a.lastSeenAt ? <span title={new Date(a.lastSeenAt).toLocaleString()}>seen {seenAgo(a.lastSeenAt)}</span> : 'never seen'} · writes keys to{' '}
+                {countOf(a.bindings, 'server')} of {a.discovered.length} found
+                {a.pendingClears > 0 ? ` · ${countOf(a.pendingClears, 'removal')} pending` : ''}
               </span>
               <span className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
-                <Button variant="ghost" icon={RotateCw} onClick={() => setRotating(a)} className="flex-1 justify-center sm:flex-none">Rotate token</Button>
-                <IconButton icon={Trash2} variant="danger" label={`Revoke ${a.name}`} onClick={() => setRevoking(a)} />
+                <Button variant="ghost" icon={RotateCw} onClick={() => setRotating(a)}>Rotate token</Button>
+                <Button variant="danger" icon={Trash2} onClick={() => setRevoking(a)}>Revoke</Button>
               </span>
               {a.warnings.length > 0 && (
                 <ul className="w-full space-y-0.5 text-xs text-danger">

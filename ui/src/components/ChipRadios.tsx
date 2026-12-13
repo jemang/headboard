@@ -74,7 +74,7 @@ export function ChipRadios<T extends string>({
             tabIndex={checked ? 0 : -1}
             onClick={() => onChange(c.id)}
             className={cn(
-              'inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-sm transition-colors md:h-9',
+              'inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-sm transition-colors md:h-9',
               checked
                 ? 'border-accent-500/50 bg-accent-500/15 font-medium text-accent-700 dark:text-accent-400'
                 : 'border-border text-muted-foreground hover:text-foreground',

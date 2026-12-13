@@ -99,10 +99,11 @@ export function Mono({
         void copyText(value).then(setCopied)
       }}
       className={cn(
-        // min-h-6: at least 24px tall to tap (WCAG 2.2 target size) without loosening a list of addresses.
-        'group inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-1 font-mono text-xs transition-colors hover:bg-surface-2',
+        // min-h-6: at least 24px tall to tap (WCAG 2.2 target size) without loosening a list of addresses;
+        // on a phone, where this is the copy control, the 44px thumb floor.
+        'group inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-1 font-mono text-xs transition-colors hover:bg-surface-2 max-md:min-h-11',
         // Standalone copy buttons are controls and share the control size.
-        compact && 'size-10 justify-center rounded-lg border border-border px-0 md:size-9',
+        compact && 'size-11 justify-center rounded-lg border border-border px-0 md:size-9',
         copied && 'bg-ok/15 text-ok',
         className,
       )}
@@ -164,7 +165,7 @@ export function Button({
       className={cn(
         // One control height for every button and field: 40px on a phone (a 2px invisible
         // margin makes the tap area 44px), 36px on desktop.
-        'btn relative inline-flex h-10 min-h-0 items-center gap-1.5 rounded-lg px-3 text-sm font-medium shadow-none after:absolute after:-inset-0.5 md:h-9 md:after:hidden',
+        'btn relative inline-flex h-11 min-h-0 items-center gap-1.5 rounded-lg px-3 text-sm font-medium shadow-none md:h-9',
         'transition-[background-color,border-color,opacity] duration-100',
         'disabled:cursor-not-allowed disabled:opacity-50',
         variant === 'default' &&
@@ -212,7 +213,7 @@ export function IconButton({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        'relative inline-grid size-10 shrink-0 place-items-center rounded-lg transition-colors after:absolute after:-inset-0.5 md:size-9 md:after:hidden',
+        'relative inline-grid size-11 shrink-0 place-items-center rounded-lg transition-colors md:size-9',
         'disabled:cursor-not-allowed disabled:opacity-40',
         variant === 'default' && 'border border-border bg-surface-1 text-muted-foreground hover:bg-surface-2 hover:text-foreground',
         variant === 'ghost' && 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
@@ -269,7 +270,7 @@ export function Menu({
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="relative inline-grid size-10 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors after:absolute after:-inset-0.5 hover:bg-surface-2 hover:text-foreground md:size-9 md:after:hidden"
+        className="relative inline-grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground md:size-9"
       >
         <MoreVertical aria-hidden className="size-4" strokeWidth={1.5} />
       </button>
@@ -285,7 +286,7 @@ export function Menu({
                 it.onSelect()
               }}
               className={cn(
-                'flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm outline-none transition-colors md:min-h-9',
+                'flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left text-sm outline-none transition-colors md:min-h-9',
                 it.danger ? 'text-danger hover:bg-danger/10 focus-visible:bg-danger/10' : 'hover:bg-surface-2 focus-visible:bg-surface-2',
               )}
             >
@@ -340,7 +341,7 @@ export function Input({
       // eslint-disable-next-line jsx-a11y/no-autofocus
       autoFocus={autoFocus}
       className={cn(
-        'input h-10 min-h-0 rounded-lg border border-border bg-surface-1 px-3 text-sm shadow-none md:h-9',
+        'input h-11 min-h-0 rounded-lg border border-border bg-surface-1 px-3 text-sm shadow-none md:h-9',
         'transition-colors placeholder:text-muted-foreground',
         'focus:border-accent-500 focus:outline-none',
         invalid && 'border-danger focus:border-danger',
@@ -510,16 +511,31 @@ export function ErrorNote({ error }: { error: unknown }) {
   )
 }
 
-export function Section({ title, children, actions, id }: { title: string; children: ReactNode; actions?: ReactNode; id?: string }) {
+export function Section({ title, children, actions, id, tip }: { title: string; children: ReactNode; actions?: ReactNode; id?: string; tip?: ReactNode }) {
   return (
     // A titled block, not a card: the table or list inside is the only frame,
     // so nothing ends up as a card inside a card.
     <section id={id} className="scroll-mt-24 space-y-3">
-      <div className="flex min-h-8 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 className="shrink-0 text-title text-foreground">{title}</h2>
+      <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        {/* The ⓘ sits beside the title it explains; actions stay at the far end. */}
+        <h2 className="flex shrink-0 items-center gap-1.5 text-title text-foreground">
+          {title}
+          {tip}
+        </h2>
         {actions}
       </div>
       {children}
     </section>
+  )
+}
+
+/** Text that names environment variables: each HEADBOARD_… or HEADSCALE_… name is set in mono (Mono Means Technical). */
+export function EnvText({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/((?:HEADBOARD|HEADSCALE)_[A-Z_]+)/).map((part, i) =>
+        i % 2 === 1 ? <code key={i} className="font-mono text-[0.95em]">{part}</code> : part,
+      )}
+    </>
   )
 }

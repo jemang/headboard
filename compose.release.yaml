@@ -33,7 +33,7 @@ services:
       # <HEADBOARD_PUBLIC_URL>/auth/callback.
       HEADBOARD_PUBLIC_URL: ${HEADBOARD_PUBLIC_URL:?set HEADBOARD_PUBLIC_URL in .env}
       HEADBOARD_POLL_INTERVAL: ${HEADBOARD_POLL_INTERVAL:-5s}
-      HEADBOARD_SESSION_LIFETIME: ${HEADBOARD_SESSION_LIFETIME:-12h}
+      HEADBOARD_SESSION_LIFETIME: ${HEADBOARD_SESSION_LIFETIME:-}
       HEADBOARD_ADMIN_EMAIL: ${HEADBOARD_ADMIN_EMAIL:-admin@headboard.local}
       # One boot with this at 1 mints a new owner password and prints it —
       # the way back in when the password or the identity provider is lost.
@@ -50,20 +50,20 @@ services:
       HEADBOARD_SMTP_USERNAME: ${HEADBOARD_SMTP_USERNAME:-}
       HEADBOARD_SMTP_PASSWORD: ${HEADBOARD_SMTP_PASSWORD:-}
       HEADBOARD_SMTP_FROM: ${HEADBOARD_SMTP_FROM:-}
-      HEADBOARD_KEY_REMINDER_ALL_KEYS: ${HEADBOARD_KEY_REMINDER_ALL_KEYS:-false}
-      HEADBOARD_KEY_REMINDER_INTERVAL: ${HEADBOARD_KEY_REMINDER_INTERVAL:-1h}
+      HEADBOARD_KEY_REMINDER_ALL_KEYS: ${HEADBOARD_KEY_REMINDER_ALL_KEYS:-}
+      HEADBOARD_KEY_REMINDER_INTERVAL: ${HEADBOARD_KEY_REMINDER_INTERVAL:-}
       # "Server is offline": report after this long, e-mail one device at most
       # once per cooldown (0 = every time), important or info. Bad values only
       # log a warning.
       HEADBOARD_SERVER_OFFLINE_AFTER: ${HEADBOARD_SERVER_OFFLINE_AFTER:-30m}
       HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN: ${HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN:-6h}
-      HEADBOARD_SERVER_OFFLINE_SEVERITY: ${HEADBOARD_SERVER_OFFLINE_SEVERITY:-important}
+      HEADBOARD_SERVER_OFFLINE_SEVERITY: ${HEADBOARD_SERVER_OFFLINE_SEVERITY:-}
       # Passkey sign-in: on by default for an https:// public URL. Set off to
       # turn it off; a public URL that cannot carry passkeys only logs a warning.
       HEADBOARD_PASSKEYS: ${HEADBOARD_PASSKEYS:-}
       # Merge a hand-made Headscale user into the identity-provider user with the
       # same name and e-mail (on/off). A bad value logs a warning and uses on.
-      HEADBOARD_AUTO_MERGE_USERS: ${HEADBOARD_AUTO_MERGE_USERS:-on}
+      HEADBOARD_AUTO_MERGE_USERS: ${HEADBOARD_AUTO_MERGE_USERS:-}
 
     # Bound to loopback because HEADBOARD_PUBLIC_URL has to be https and TLS
     # belongs to whatever proxy already fronts this host. Publish it wider only

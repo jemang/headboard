@@ -164,7 +164,7 @@ export function PasskeysSection({ me, enabled, env = browserEnv() }: { me: Me; e
                     setPassword(e.target.value)
                     if (add.error) add.reset()
                   }}
-                  className="h-10 w-full rounded-lg border border-border bg-surface-1 px-3 text-sm md:h-9"
+                  className="h-11 w-full rounded-lg border border-border bg-surface-1 px-3 text-sm md:h-9"
                 />
               </label>
             )}

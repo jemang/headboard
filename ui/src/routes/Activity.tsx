@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { ChipRadios } from '../components/ChipRadios'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { History, KeyRound, KeySquare, Laptop, LogIn, ShieldCheck, Users, X } from 'lucide-react'
+import { History, KeyRound, KeySquare, Laptop, LogIn, Settings2, ShieldCheck, Users, X } from 'lucide-react'
 import { api, type AuditCategory, type AuditEntry } from '../lib/api'
 import { changedFields, dayLabel, describeEntry, type Described } from '../lib/activity'
 import { cn } from '../lib/cn'
 import { Button, Empty, ErrorNote } from '../components/ui'
+import { Tip } from '../components/Tip'
 
 const CHIPS: { id: AuditCategory; label: string }[] = [
   { id: '', label: 'All' },
@@ -15,6 +16,7 @@ const CHIPS: { id: AuditCategory; label: string }[] = [
   { id: 'keys', label: 'Keys' },
   { id: 'ssh', label: 'SSH' },
   { id: 'signin', label: 'Sign-ins' },
+  { id: 'settings', label: 'Settings' },
 ]
 
 const ICON: Record<Described['category'], typeof Laptop> = {
@@ -24,6 +26,7 @@ const ICON: Record<Described['category'], typeof Laptop> = {
   keys: KeyRound,
   ssh: KeySquare,
   signin: LogIn,
+  settings: Settings2,
 }
 
 const TONE: Record<Described['tone'], string> = {
@@ -48,11 +51,11 @@ export function Activity() {
   return (
     <div className="space-y-6">
       <header>
-        <h1 className="text-display font-semibold lg:text-page">Activity</h1>
-        <p className="max-w-3xl text-sm text-muted-foreground">
-          Every change made through Headboard, and every sign-in, newest first. Headscale keeps no history of its own, so
-          changes made with the headscale command line do not appear here.
-        </p>
+        <h1 className="flex items-center gap-2 text-display font-semibold lg:text-page">
+          Activity
+          <Tip label="About Activity" content="Headscale keeps no history of its own, so changes made with the headscale command line do not appear here." />
+        </h1>
+        <p className="text-sm text-muted-foreground">Every change made through Headboard, and every sign-in, newest first.</p>
       </header>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -62,7 +65,7 @@ export function Activity() {
             type="button"
             onClick={() => setActor('')}
             aria-label={`Show everyone, not only ${actor}`}
-            className="inline-flex h-10 max-w-full items-center gap-1.5 rounded-full border border-accent-500/50 bg-accent-500/15 pl-3 pr-2 text-sm font-medium text-accent-700 md:h-9 dark:text-accent-400"
+            className="inline-flex h-11 max-w-full items-center gap-1.5 rounded-full border border-accent-500/50 bg-accent-500/15 pl-3 pr-2 text-sm font-medium text-accent-700 md:h-9 dark:text-accent-400"
           >
             <span className="truncate">by {actor}</span>
             <X aria-hidden className="size-4 shrink-0" strokeWidth={1.75} />
@@ -120,7 +123,7 @@ export function ActivityList({
     <div className="space-y-6">
       {days.map((day) => (
         <section key={day.label} aria-label={day.label} className="space-y-2">
-          <h2 className="text-eyebrow font-semibold uppercase text-muted-foreground">{day.label}</h2>
+          <h2 className="text-xs font-medium text-muted-foreground">{day.label}</h2>
           <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-1 shadow-card">
             {day.entries.map((e) => (
               <Row key={e.id} entry={e} onActor={onActor} />
@@ -162,7 +165,7 @@ function Row({ entry, onActor }: { entry: AuditEntry; onActor: (label: string) =
           <span className="block break-words text-sm">
             <span className="font-medium">{d.actor}</span> {d.text}
           </span>
-          {d.detail && <span className="mt-0.5 block break-words text-xs text-muted-foreground">{d.detail}</span>}
+          {d.detail && <span className={cn('mt-0.5 block break-words text-xs text-muted-foreground', d.mono && 'font-mono')}>{d.detail}</span>}
         </span>
         <span className="shrink-0 text-right text-xs text-muted-foreground">
           <time dateTime={entry.createdAt} title={at.toLocaleString()}>

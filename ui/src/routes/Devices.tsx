@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ChipRadios } from '../components/ChipRadios'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type Device, type DeviceRules, type EffectiveRule, type Me } from '../lib/api'
-import { Badge, Button, Confirm, Drawer, Empty, ErrorNote, Input, Mono, Section, Status, IconButton } from '../components/ui'
+import { Badge, Button, Confirm, Drawer, Empty, ErrorNote, Input, Mono, Section, Status } from '../components/ui'
 import { Cell, GroupBody, Row, SpanRow, Table } from '../components/Table'
 import { CardList, ListRow } from '../components/ListRow'
 import { HealthBand } from '../components/HealthBand'
@@ -20,9 +20,11 @@ import { MD, XL, useMediaQuery } from '../lib/useMediaQuery'
 import { useStatusFlips, type FlipField } from '../lib/statusFlip'
 import { useHashScroll } from '../lib/useHashScroll'
 import { FlipStatus } from '../components/FlipStatus'
+import { Tip } from '../components/Tip'
 import { Tabs } from '../components/Tabs'
 import { Laptop, Search, Trash2, Pencil, TimerReset, Check, X, Tag, ArrowRightLeft, TriangleAlert } from 'lucide-react'
 import { cn } from '../lib/cn'
+import { expiresIn } from '../lib/dashboard'
 import { clientVersionIssue, shortVersion, type ClientVersionIssue } from '../lib/clientVersion'
 import { tagIssues, tagsToSave } from '../lib/tagEdit'
 import { registrationIdHint } from '../lib/formHints'
@@ -249,7 +251,7 @@ function FilterRow({
           <select
             value={sort}
             onChange={(e) => setSort(e.target.value as DeviceSort)}
-            className="h-10 rounded-lg border border-border bg-surface-1 px-2 text-sm text-foreground md:h-9"
+            className="h-11 rounded-lg border border-border bg-surface-1 px-2 text-sm text-foreground md:h-9"
           >
             {SORTS.filter((o) => o.id !== 'version' || versions || sort === 'version').map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
@@ -355,7 +357,7 @@ function DeviceBoard({
                     key={d.id}
                     title={d.name}
                     trailing={status(d)}
-                    meta={<><span className="font-mono">{d.ips[0] ?? ''}</span>{!d.online && <> · {lastSeen(d)}</>} · {d.owner ?? 'tagged'}{versions && d.clientVersion && <> · <span className="font-mono">{shortVersion(d.clientVersion)}</span></>}{versions && <VersionIssue d={d} server={server} lead />}</>}
+                    meta={<><span className="font-mono">{d.ips[0] ?? ''}</span> · {d.owner ?? 'tagged'}{versions && d.clientVersion && <> · <span className="font-mono">{shortVersion(d.clientVersion)}</span></>}{versions && <VersionIssue d={d} server={server} lead />}</>}
                     onOpen={() => onSelect(d.id)}
                     openLabel={`Open ${d.name}`}
                     rowKey={String(d.id)}
@@ -406,7 +408,7 @@ function DeviceBoard({
           ) : g.rows.map((d) => (
             <Row key={d.id} onClick={() => onSelect(d.id)} label={`Open ${d.name}`} rowKey={String(d.id)}>
               <Cell>
-                <div className="max-w-44 truncate font-medium xl:max-w-52 2xl:max-w-64" title={d.name}>{d.name}</div>
+                <button type="button" data-row-open aria-label={`Open ${d.name}`} className="block max-w-44 truncate text-left font-medium xl:max-w-52 2xl:max-w-64" title={d.name}>{d.name}</button>
                 {((d.tags ?? []).length > 0 || (!full && hasRoutes(d))) && (
                   <div className="mt-1 flex max-w-64 flex-wrap gap-1">
                     {d.tags?.map((t) => <Badge key={t} tone="accent">{t}</Badge>)}
@@ -461,45 +463,21 @@ function ClientVersion({ d, server, explain }: { d: Device; server?: string; exp
   )
 }
 
-/**
- * A warning icon whose tooltip opens on hover and on keyboard focus. The tip is
- * position: fixed, so the table's overflow-x box cannot clip it, and is kept
- * inside the viewport horizontally.
- */
+/** A warning icon whose tooltip names the problem and what to do. */
 function IssueIcon({ issue }: { issue: ClientVersionIssue }) {
-  const [tip, setTip] = useState<{ x: number; y: number } | null>(null)
-  const id = useId()
-  const show = (e: { currentTarget: HTMLElement }) => {
-    const r = e.currentTarget.getBoundingClientRect()
-    const half = 136
-    setTip({ x: Math.min(Math.max(r.left + r.width / 2, half + 8), window.innerWidth - half - 8), y: r.bottom + 6 })
-  }
-
   return (
-    <span
-      tabIndex={0}
-      role="img"
-      aria-label={issue.label}
-      aria-describedby={tip ? id : undefined}
-      onMouseEnter={show}
-      onFocus={show}
-      onMouseLeave={() => setTip(null)}
-      onBlur={() => setTip(null)}
-      className={cn('inline-flex rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500', issue.tone === 'danger' ? 'text-danger' : 'text-warn')}
-    >
-      <TriangleAlert aria-hidden className="size-4" strokeWidth={1.75} />
-      {tip && (
-        <span
-          id={id}
-          role="tooltip"
-          style={{ left: tip.x, top: tip.y }}
-          className="pointer-events-none fixed z-50 w-68 -translate-x-1/2 rounded-md border border-border bg-surface-1 px-3 py-2 text-xs font-normal leading-relaxed text-foreground shadow-card"
-        >
+    <Tip
+      label={issue.label}
+      className={issue.tone === 'danger' ? 'text-danger hover:text-danger' : 'text-warn hover:text-warn'}
+      content={
+        <>
           <span className={cn('block font-medium', issue.tone === 'danger' ? 'text-danger' : 'text-warn')}>{issue.label}</span>
           {issue.detail}
-        </span>
-      )}
-    </span>
+        </>
+      }
+    >
+      <TriangleAlert aria-hidden className="size-4" strokeWidth={1.75} />
+    </Tip>
   )
 }
 
@@ -788,24 +766,18 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
       icon={Laptop}
       subtitle={d && <span className="break-all font-mono text-xs">{d.ips.join('  ')}</span>}
       actions={d && (d.mine || canManage) && renaming === null && editingTags === null && !reassigning && (
-        // A phone has no room for one row: icons with Remove pushed to the far
-        // end on the first row, the two labelled actions sharing the second
-        // evenly. From md up both rows dissolve into one, Remove last.
-        <>
-          <div className="flex w-full items-center gap-2 md:contents">
-            <IconButton icon={Pencil} label="Rename" onClick={() => setRenaming(d.name)} />
-            {canManage && (
-              <IconButton icon={Tag} label="Edit tags" onClick={() => { setEditingTags(d.tags ?? []); setTagDraft('') }} />
-            )}
-            <IconButton icon={Trash2} variant="danger" label="Remove device" onClick={() => setConfirmDelete(true)} className="ml-auto md:order-last" />
-          </div>
+        // Every action is labelled (an icon never replaces a label), compact
+        // and wrapping, so no disruptive action becomes the biggest target on
+        // a phone. Remove goes last.
+        <div className="flex w-full flex-wrap items-center gap-2">
+          <Button icon={Pencil} onClick={() => setRenaming(d.name)}>Rename</Button>
           {canManage && (
-            <div className="grid w-full auto-cols-fr grid-flow-col gap-2 md:contents">
-              <Button icon={TimerReset} onClick={() => setConfirmExpire(true)} className="justify-center">Expire key</Button>
-              {d.owner && <Button icon={ArrowRightLeft} onClick={() => setReassigning(true)} className="justify-center">Reassign</Button>}
-            </div>
+            <Button icon={Tag} onClick={() => { setEditingTags(d.tags ?? []); setTagDraft('') }}>Edit tags</Button>
           )}
-        </>
+          {canManage && d.owner && <Button icon={ArrowRightLeft} onClick={() => setReassigning(true)}>Reassign</Button>}
+          {canManage && <Button icon={TimerReset} onClick={() => setConfirmExpire(true)}>Expire key</Button>}
+          <Button icon={Trash2} variant="danger" onClick={() => setConfirmDelete(true)} className="ml-auto">Remove</Button>
+        </div>
       )}
     >
       {device.error && <ErrorNote error={device.error} />}
@@ -830,14 +802,18 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
                 </span>
               ) : '—'}
             </Field>
-            <Field label="Last seen">{d.lastSeen ? new Date(d.lastSeen).toLocaleString() : '—'}</Field>
+            <Field label="Last seen">
+              {d.online ? 'now' : d.lastSeen ? <span title={new Date(d.lastSeen).toLocaleString()}>{lastSeen(d)}</span> : '—'}
+            </Field>
             {d.clientVersion && (
               <Field label="Tailscale" wide={clientVersionIssue(d.clientVersion, health.data?.headscaleServerVersion) !== null}>
                 <ClientVersion d={d} server={health.data?.headscaleServerVersion} explain />
               </Field>
             )}
             <Field label="Key expiry">
-              {d.expiry ? new Date(d.expiry).toLocaleString() : 'never expires'}
+              {d.expiry ? (
+                <span title={new Date(d.expiry).toLocaleString()}>{d.expired ? 'expired' : expiresIn(d.expiry, Date.now())}</span>
+              ) : 'never expires'}
             </Field>
           </dl>
 
@@ -983,9 +959,9 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
                           {issues.map((i) => <li key={i.tag}>{i.message}</li>)}
                         </ul>
                       )}
-                      <p className="text-xs text-muted-foreground">
-                        Enter or comma to add a tag. Tags replace the owner — a tagged device has no
-                        owning user, and Headscale will not let a tagged device go back to having one.
+                      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        Tags replace the owner, for good.
+                        <Tip label="About tags" content="Enter or comma adds a tag. A tagged device has no owning user, and Headscale will not let a tagged device go back to having one." />
                       </p>
                     </div>
                 )}
@@ -1238,7 +1214,7 @@ function ReassignPanel({
             value={userId}
             onChange={(e) => setUserId(e.target.value)}
             aria-describedby={blocked ? 'reassign-blocked' : undefined}
-            className="mt-1 block h-10 w-full rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9 md:w-auto md:min-w-64"
+            className="mt-1 block h-11 w-full rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9 md:w-auto md:min-w-64"
           >
             <option value="">— choose a user —</option>
             {others.map((u) => (
@@ -1340,7 +1316,7 @@ function RuleList({ rules, empty }: { rules: EffectiveRule[]; empty: string }) {
 function Field({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
   return (
     <div className={cn('min-w-0', wide && 'col-span-2')}>
-      <dt className="text-eyebrow font-semibold uppercase text-muted-foreground">{label}</dt>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="mt-0.5">{children}</dd>
     </div>
   )

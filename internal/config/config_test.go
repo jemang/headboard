@@ -123,7 +123,7 @@ func TestKeyReminderConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	k := c.KeyReminder
-	if !k.Enabled() || k.SMTPPort != 587 || k.SMTPTLS != "starttls" || k.Interval != time.Hour || k.AllKeys {
+	if !k.Enabled() || k.SMTPPort != 587 || k.SMTPTLS != "starttls" {
 		t.Errorf("defaults = %+v", k)
 	}
 
@@ -236,7 +236,7 @@ func TestServerOfflineSettings(t *testing.T) {
 		{"negative cooldown", "", "-1h", 30 * time.Minute, 6 * time.Hour, "negative"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := loadServerOffline(tt.after, tt.cooldown, "")
+			got := loadServerOffline(tt.after, tt.cooldown)
 			if got.After != tt.wantAfter || got.MailCooldown != tt.wantCool {
 				t.Errorf("got %s / %s, want %s / %s", got.After, got.MailCooldown, tt.wantAfter, tt.wantCool)
 			}
@@ -254,41 +254,11 @@ func TestBadServerOfflineSettingDoesNotStopStart(t *testing.T) {
 	t.Setenv("HEADBOARD_PUBLIC_URL", "https://headboard.example.com")
 	t.Setenv("HEADBOARD_SERVER_OFFLINE_AFTER", "30")
 	t.Setenv("HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN", "1m")
-	t.Setenv("HEADBOARD_SERVER_OFFLINE_SEVERITY", "loud")
 	c, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if c.ServerOffline.After != 30*time.Minute || c.ServerOffline.MailCooldown != time.Minute || c.ServerOffline.Severity != "important" || c.ServerOffline.Problem == "" {
+	if c.ServerOffline.After != 30*time.Minute || c.ServerOffline.MailCooldown != time.Minute || c.ServerOffline.Problem == "" {
 		t.Errorf("got %+v", c.ServerOffline)
-	}
-}
-
-func TestServerOfflineSeverity(t *testing.T) {
-	for in, want := range map[string]string{"": "important", "important": "important", "info": "info", " Info ": "info", "critical": "important", "low": "important"} {
-		got := loadServerOffline("", "", in)
-		if got.Severity != want {
-			t.Errorf("%q: severity %q, want %q", in, got.Severity, want)
-		}
-		if bad := want == "important" && in != "" && in != "important"; bad != (got.Problem != "") {
-			t.Errorf("%q: problem %q", in, got.Problem)
-		}
-	}
-}
-
-func TestAutoMergeUsersDefaultsOnAndNeverFailsOnABadValue(t *testing.T) {
-	for _, tt := range []struct {
-		in      string
-		on      bool
-		problem bool
-	}{
-		{"", true, false}, {"on", true, false}, {" ON ", true, false}, {"yes", true, false},
-		{"off", false, false}, {"false", false, false}, {"0", false, false},
-		{"sometimes", true, true},
-	} {
-		got := loadAutoMergeUsers(tt.in)
-		if got.Enabled != tt.on || (got.Problem != "") != tt.problem {
-			t.Errorf("%q: %+v", tt.in, got)
-		}
 	}
 }

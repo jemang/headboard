@@ -4,8 +4,9 @@ import { badgeCount, emailNote, filterQuery, occurrenceLabel } from './notificat
 describe('notifications helpers', () => {
   it('maps a filter chip to the query', () => {
     expect(filterQuery('all')).toEqual({})
-    expect(filterQuery('unread')).toEqual({ unread: true })
+    expect(filterQuery('all', true)).toEqual({ unread: true })
     expect(filterQuery('critical')).toEqual({ severity: 'critical' })
+    expect(filterQuery('critical', true)).toEqual({ severity: 'critical', unread: true })
   })
 
   it('caps the badge and hides zero', () => {

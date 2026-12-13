@@ -5,6 +5,7 @@ import { api, type AppNotification, type AuditEntry, type Device, type Health, t
 import { Link } from '../lib/router'
 import { NeedsList } from '../components/NeedsList'
 import { ErrorNote } from '../components/ui'
+import { Tip } from '../components/Tip'
 import { Skeleton } from '../components/Skeleton'
 import { HealthWord } from '../components/shell/HealthWord'
 import { connectionPresentation } from '../lib/headscaleConnection'
@@ -71,10 +72,12 @@ export function Dashboard({ me, needs, health, healthUnavailable }: { me: Me; ne
   const todo = needs.filter((n) => !isConnectionNotice(n))
 
   return (
-    <div className="space-y-8">
+    // A column so the phone can put what needs acting on (offline servers,
+    // expiring keys) above the status tiles; the desktop keeps the tiles first.
+    <div className="flex flex-col gap-8">
       <header className="space-y-1">
         <h1 className="text-display font-semibold lg:text-page">Dashboard</h1>
-        <p className="text-sm text-muted-foreground">What needs you, and how the tailnet is doing. Each number opens the page with the detail.</p>
+        <p className="text-sm text-muted-foreground">What needs you, and how the tailnet is doing.</p>
       </header>
 
       <NeedsList items={connection} title="Headscale" id="dash-headscale" label="Headscale status" />
@@ -84,20 +87,26 @@ export function Dashboard({ me, needs, health, healthUnavailable }: { me: Me; ne
       ) : (
         <section aria-label="Needs you" className={cn(frame, 'flex items-center gap-3 px-4 py-3 text-sm')} data-testid="all-good">
           <CircleCheck aria-hidden className="size-5 shrink-0 text-ok" strokeWidth={1.5} />
-          <span>
-            <span className="font-medium">Nothing is waiting on you.</span>{' '}
-            <span className="text-muted-foreground">Approvals, routes, expired keys and Headscale problems you can fix appear here when they come up.</span>
-          </span>
+          <span className="font-medium">Nothing is waiting on you.</span>
+          <Tip
+            label="What shows up here"
+            content="Accounts and devices to approve, routes, expired keys, offline servers, pre-auth keys that enrol without approval, and Headscale problems you can fix."
+          />
         </section>
       )}
 
-      <section aria-labelledby="dash-status" className="space-y-3">
+      <section aria-labelledby="dash-status" className="space-y-3 max-md:order-1">
         <h2 id="dash-status" className="text-title text-foreground">Status</h2>
         <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
           {cards.devices && (
             <>
-              <Tile label="Devices online" to="/devices?filter=online" query={devices} value={stats && `${stats.online} of ${stats.total}`} />
-              <Tile label="Offline" to="/devices?filter=offline" query={devices} value={stats?.offline} />
+              <Tile
+                label="Devices online"
+                to="/devices?filter=online"
+                query={devices}
+                value={stats && `${stats.online} of ${stats.total}`}
+                sub={stats ? `${stats.offline} offline` : undefined}
+              />
               <Tile
                 label="Offline servers"
                 to="/devices?filter=servers-offline"
@@ -130,7 +139,6 @@ export function Dashboard({ me, needs, health, healthUnavailable }: { me: Me; ne
             label="Headscale"
             value={<HealthWord health={health} unavailable={healthUnavailable} />}
             sub={health ? `version ${health.headscaleServerVersion || 'unknown'}` : undefined}
-            tone={conn.tone === 'connected' ? 'ok' : conn.tone === 'checking' ? undefined : conn.tone === 'stale' ? 'warn' : 'danger'}
             title={conn.title}
             loading={!health && !healthUnavailable}
             small
@@ -183,7 +191,7 @@ export function Dashboard({ me, needs, health, healthUnavailable }: { me: Me; ne
       )}
 
       {(cards.activity || cards.notifications) && (
-        <div className="grid gap-8 lg:grid-cols-2">
+        <div className="grid gap-8 lg:grid-cols-2 max-md:order-2">
           {cards.activity && (
             <ShortList
               id="dash-activity"
@@ -213,7 +221,7 @@ export function Dashboard({ me, needs, health, healthUnavailable }: { me: Me; ne
   )
 }
 
-const toneText: Record<NonNullable<Tone>, string> = { ok: 'text-ok', warn: 'text-warn', danger: 'text-danger' }
+const toneDot: Record<NonNullable<Tone>, string> = { ok: 'bg-ok', warn: 'bg-warn', danger: 'bg-danger' }
 
 /** One number with a label; a link to the page with the detail when there is one. */
 export function Tile({
@@ -250,7 +258,11 @@ export function Tile({
       ) : failed ? (
         <span className="mt-1 block text-sm text-danger">Could not load</span>
       ) : (
-        <span className={cn('mt-1 block font-semibold tabular-nums', small ? 'text-base' : 'text-2xl', tone && toneText[tone])}>{value}</span>
+        // Status is a dot beside the value (Dot And Label): colour never carries it alone.
+        <span className={cn('mt-1 flex items-center gap-2 font-semibold tabular-nums', small ? 'text-base' : 'text-2xl')}>
+          {tone && <span aria-hidden className={cn('size-2 shrink-0 rounded-full', toneDot[tone])} />}
+          {value}
+        </span>
       )}
       {sub && !waiting && !failed && <span className="mt-0.5 block text-xs text-muted-foreground">{sub}</span>}
     </>
@@ -354,7 +366,7 @@ function ActivityRow({ entry }: { entry: AuditEntry }) {
           <span className="font-medium">{d.actor}</span>{' '}
           <span className={cn(d.tone === 'danger' && 'text-danger', d.tone === 'warn' && 'text-warn')}>{d.text}</span>
         </span>
-        {d.detail && <span className="block truncate text-xs text-muted-foreground">{d.detail}</span>}
+        {d.detail && <span className={cn('block truncate text-xs text-muted-foreground', d.mono && 'font-mono')}>{d.detail}</span>}
       </span>
       <time dateTime={entry.createdAt} className="shrink-0 text-xs text-muted-foreground">{shortTime(entry.createdAt)}</time>
     </div>

@@ -131,4 +131,25 @@ describe('a rejected API key', () => {
   it('keeps client versions from members', () => {
     expect(deriveNeeds({ capabilities: [], health, devices: [device({ clientVersion: '1.106.4' })] })).toEqual([])
   })
+
+  it('raises offline tagged servers as one item, but not offline laptops', () => {
+    const devices = [
+      device({ id: 1, name: 'db-1', online: false, tags: ['tag:prod'] }),
+      device({ id: 2, name: 'alice-laptop', online: false }),
+    ]
+    const items = deriveNeeds({ capabilities: all, health, devices })
+    expect(items.map((i) => i.id)).toEqual(['server:offline'])
+    expect(items[0]).toMatchObject({ label: 'Server db-1 is offline', to: '/devices?filter=servers-offline' })
+  })
+
+  it('raises active pre-auth keys for whoever manages keys', () => {
+    const keys = [
+      { id: '1', reusable: true, ephemeral: false, used: true },
+      { id: '2', reusable: false, ephemeral: false, used: true },
+      { id: '3', reusable: false, ephemeral: false, used: false, expiry: '2000-01-01T00:00:00Z' },
+    ]
+    const items = deriveNeeds({ capabilities: [...all, 'manage:keys'], health, preAuthKeys: keys })
+    expect(items).toEqual([expect.objectContaining({ id: 'preauth:active', label: '1 pre-auth key can enrol a device without approval', to: '/keys#preauth' })])
+    expect(deriveNeeds({ capabilities: all, health, preAuthKeys: keys })).toEqual([])
+  })
 })

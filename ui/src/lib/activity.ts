@@ -1,4 +1,5 @@
 import type { AuditCategory, AuditEntry } from './api'
+import { settingLabel } from './settings'
 
 export interface Described {
   /** Who did it: an email, "Agent pve1", "Command line", or "Someone". */
@@ -10,6 +11,8 @@ export interface Described {
   category: Exclude<AuditCategory, ''>
   /** warn marks what an admin scanning for trouble should notice. */
   tone: 'default' | 'warn' | 'danger'
+  /** The detail is a technical value (a URL, a duration), shown in mono. */
+  mono?: boolean
 }
 
 type Obj = Record<string, unknown>
@@ -34,6 +37,7 @@ function categoryOf(action: string): Described['category'] {
   if (action.startsWith('apikey.') || action.startsWith('preauthkey.')) return 'keys'
   if (action.startsWith('ssh_')) return 'ssh'
   if (action.startsWith('auth.') || action.startsWith('sudo.') || action.startsWith('passkey.')) return 'signin'
+  if (action.startsWith('setting.')) return 'settings'
 
   return 'people'
 }
@@ -112,6 +116,11 @@ export function describeEntry(e: AuditEntry): Described {
 
       return out('saved the access policy', note ? `${lines} · ${note}` : lines)
     }
+
+    case 'setting.update':
+      return { ...out(`changed ${settingLabel(e.targetLabel ?? '')}`, arrow(str(before.value), str(after.value))), mono: true }
+    case 'setting.reset':
+      return { ...out(`reset ${settingLabel(e.targetLabel ?? '')} to its default`, arrow(str(before.value), str(after.value))), mono: true }
 
     case 'account.link':
       return out(`linked ${target} to a Headscale user`)

@@ -42,13 +42,6 @@ type Config struct {
 	// `headscale apikeys create`. It never leaves this process.
 	HeadscaleAPIKey string
 
-	// HeadscaleDebugURL is Headscale's debug server (its metrics_listen_addr,
-	// e.g. http://headscale:9090), read for each node's Tailscale client
-	// version: the v0.29.x REST API does not return hostinfo. Empty turns the
-	// client-version column off. The debug server answers only private and
-	// tailnet addresses, and exposes every node, so never publish its port.
-	HeadscaleDebugURL string
-
 	// HeadscaleDebugKey is sent as ?debugkey= to the debug server, which
 	// accepts it when it equals the file at Headscale's TS_DEBUG_KEY_PATH.
 	// Without it, Headscale must trust Headboard's address instead
@@ -82,9 +75,6 @@ type Config struct {
 	OIDCClientID     string
 	OIDCClientSecret string
 
-	// SessionLifetime is how long a login lasts.
-	SessionLifetime time.Duration
-
 	// Dev enables development behaviour: verbose logging, and proxying
 	// unmatched routes to the Vite dev server instead of serving the
 	// embedded SPA.
@@ -115,31 +105,6 @@ type Config struct {
 
 	// ServerOffline tunes the "server is offline" notification.
 	ServerOffline ServerOffline
-
-	// AutoMergeUsers is HEADBOARD_AUTO_MERGE_USERS: merge a hand-made
-	// Headscale user into the same-name user from the identity provider
-	// when both carry the same e-mail (default on).
-	AutoMergeUsers AutoMergeUsers
-}
-
-// AutoMergeUsers is the automatic merge of duplicate Headscale users.
-type AutoMergeUsers struct {
-	Enabled bool
-	// Problem is a value that was not on or off; the default (on) is used.
-	// Like a bad mail setting, it never stops Headboard.
-	Problem string
-}
-
-// loadAutoMergeUsers reads HEADBOARD_AUTO_MERGE_USERS: on unless it says off.
-func loadAutoMergeUsers(mode string) AutoMergeUsers {
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "", "on", "true", "1", "yes":
-		return AutoMergeUsers{Enabled: true}
-	case "off", "false", "0", "no":
-		return AutoMergeUsers{}
-	}
-
-	return AutoMergeUsers{Enabled: true, Problem: fmt.Sprintf("HEADBOARD_AUTO_MERGE_USERS: want on or off, got %q; using on", mode)}
 }
 
 // ServerOffline tunes the notification for a tagged device that went
@@ -152,10 +117,6 @@ type ServerOffline struct {
 	// the same device is in-app only (HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN,
 	// default 6h, 0 e-mails every episode).
 	MailCooldown time.Duration
-	// Severity is important (default) or info
-	// (HEADBOARD_SERVER_OFFLINE_SEVERITY). Info is in-app only unless an
-	// admin turns on e-mail for info, so real outages stop e-mailing too.
-	Severity string
 	// Problem lists the values that were not usable and fell back to their
 	// default. Like a bad mail setting, it never stops Headboard.
 	Problem string
@@ -168,17 +129,9 @@ const (
 )
 
 // loadServerOffline reads the two settings; a bad one keeps its default.
-func loadServerOffline(after, cooldown, severity string) ServerOffline {
-	s := ServerOffline{After: defaultServerOfflineAfter, MailCooldown: defaultServerOfflineMailCooldown, Severity: "important"}
+func loadServerOffline(after, cooldown string) ServerOffline {
+	s := ServerOffline{After: defaultServerOfflineAfter, MailCooldown: defaultServerOfflineMailCooldown}
 	var problems []string
-
-	switch severity = strings.ToLower(strings.TrimSpace(severity)); severity {
-	case "":
-	case "important", "info":
-		s.Severity = severity
-	default:
-		problems = append(problems, fmt.Sprintf("HEADBOARD_SERVER_OFFLINE_SEVERITY: want important or info, got %q; using important", severity))
-	}
 
 	if after = strings.TrimSpace(after); after != "" {
 		d, err := time.ParseDuration(after)
@@ -214,7 +167,8 @@ func loadServerOffline(after, cooldown, severity string) ServerOffline {
 
 // Passkeys is passkey sign-in. Nothing here is configured on its own: the
 // relying party is the host browsers reach Headboard at, so it comes from
-// HEADBOARD_PUBLIC_URL, and HEADBOARD_PASSKEYS only turns it on or off.
+// HEADBOARD_PUBLIC_URL. Whether they are on is the passkeys setting
+// (internal/settings), which can only turn on what the URL allows.
 type Passkeys struct {
 	Enabled bool
 	// RPID is the WebAuthn relying party ID: the host of PublicURL, without
@@ -239,10 +193,6 @@ type KeyReminder struct {
 	SMTPFrom     string
 	// SMTPTLS is starttls (default), implicit, or none (HEADBOARD_DEV only).
 	SMTPTLS string
-	// AllKeys also watches API keys other than Headboard's own.
-	AllKeys bool
-	// Interval is how often the keys are checked.
-	Interval time.Duration
 	// Problem is why the SMTP settings were rejected. A bad mail setting
 	// switches e-mail off instead of stopping Headboard.
 	Problem string
@@ -295,7 +245,6 @@ func Load() (Config, error) {
 		Addr:              env("HEADBOARD_ADDR", ":3000"),
 		HeadscaleURL:      strings.TrimRight(os.Getenv("HEADSCALE_URL"), "/"),
 		HeadscaleAPIKey:   os.Getenv("HEADSCALE_API_KEY"),
-		HeadscaleDebugURL: strings.TrimRight(os.Getenv("HEADSCALE_DEBUG_URL"), "/"),
 		HeadscaleDebugKey: os.Getenv("HEADSCALE_DEBUG_KEY"),
 		DatabaseURL:       env("DATABASE_URL", "headboard.db"),
 		AdminEmail:        env("HEADBOARD_ADMIN_EMAIL", "admin@headboard.local"),
@@ -314,12 +263,6 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("HEADBOARD_POLL_INTERVAL: %w", err)
 	}
 	c.PollInterval = poll
-
-	life, err := time.ParseDuration(env("HEADBOARD_SESSION_LIFETIME", "12h"))
-	if err != nil {
-		return Config{}, fmt.Errorf("HEADBOARD_SESSION_LIFETIME: %w", err)
-	}
-	c.SessionLifetime = life
 
 	proxies, err := realip.Parse(os.Getenv("HEADBOARD_TRUSTED_PROXIES"))
 	if err != nil {
@@ -344,9 +287,10 @@ func Load() (Config, error) {
 		}
 	}
 	c.KeyReminder = reminder
-	c.Passkeys = loadPasskeys(c.PublicURL, os.Getenv("HEADBOARD_PASSKEYS"))
-	c.AutoMergeUsers = loadAutoMergeUsers(os.Getenv("HEADBOARD_AUTO_MERGE_USERS"))
-	c.ServerOffline = loadServerOffline(os.Getenv("HEADBOARD_SERVER_OFFLINE_AFTER"), os.Getenv("HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN"), os.Getenv("HEADBOARD_SERVER_OFFLINE_SEVERITY"))
+	// "on": whether the URL can carry passkeys. The passkeys setting decides
+	// whether they are used.
+	c.Passkeys = loadPasskeys(c.PublicURL, "on")
+	c.ServerOffline = loadServerOffline(os.Getenv("HEADBOARD_SERVER_OFFLINE_AFTER"), os.Getenv("HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN"))
 
 	return c, c.validate()
 }
@@ -411,7 +355,6 @@ func loadKeyReminder() (KeyReminder, error) {
 		SMTPPassword: os.Getenv("HEADBOARD_SMTP_PASSWORD"),
 		SMTPFrom:     strings.TrimSpace(os.Getenv("HEADBOARD_SMTP_FROM")),
 		SMTPTLS:      strings.ToLower(env("HEADBOARD_SMTP_TLS", "starttls")),
-		AllKeys:      envBool("HEADBOARD_KEY_REMINDER_ALL_KEYS", false),
 	}
 
 	defaultPort := "587"
@@ -423,12 +366,6 @@ func loadKeyReminder() (KeyReminder, error) {
 		k.Problem = fmt.Sprintf("HEADBOARD_SMTP_PORT: %v", err)
 	}
 	k.SMTPPort = port
-
-	interval, err := time.ParseDuration(env("HEADBOARD_KEY_REMINDER_INTERVAL", "1h"))
-	if err != nil {
-		return KeyReminder{}, fmt.Errorf("HEADBOARD_KEY_REMINDER_INTERVAL: %w", err)
-	}
-	k.Interval = interval
 
 	return k, nil
 }
@@ -456,14 +393,6 @@ func (c Config) validate() error {
 		errs = append(errs, errors.New("HEADSCALE_API_KEY is required (headscale apikeys create)"))
 	}
 
-	if c.HeadscaleDebugURL != "" {
-		if u, err := url.Parse(c.HeadscaleDebugURL); err != nil {
-			errs = append(errs, fmt.Errorf("HEADSCALE_DEBUG_URL: %w", err))
-		} else if u.Scheme != "http" && u.Scheme != "https" {
-			errs = append(errs, fmt.Errorf("HEADSCALE_DEBUG_URL: want http or https scheme, got %q", u.Scheme))
-		}
-	}
-
 	if c.PollInterval < time.Second {
 		errs = append(errs, fmt.Errorf("HEADBOARD_POLL_INTERVAL: %s is too aggressive, minimum 1s", c.PollInterval))
 	}
@@ -486,21 +415,7 @@ func (c Config) validate() error {
 		}
 	}
 
-	errs = append(errs, c.KeyReminder.validate(c.Dev)...)
-
 	return errors.Join(errs...)
-}
-
-func (k KeyReminder) validate(dev bool) []error {
-	var errs []error
-
-	// The key check runs with or without e-mail: its reminders are in-app
-	// notifications either way.
-	if k.Interval != 0 && k.Interval < time.Minute {
-		errs = append(errs, fmt.Errorf("HEADBOARD_KEY_REMINDER_INTERVAL: %s is too short, minimum 1m", k.Interval))
-	}
-
-	return errs
 }
 
 // smtpProblems lists what is wrong with the SMTP settings. They are not

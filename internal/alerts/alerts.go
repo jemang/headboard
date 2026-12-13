@@ -157,14 +157,18 @@ type Sources struct {
 	// ServerOfflineAfter is how long a tagged device must be offline before
 	// it is reported; zero is the ServerOfflineAfter default.
 	ServerOfflineAfter time.Duration
-	// ServerOfflineSeverity is notify.Important (also when empty) or
-	// notify.Info, which does not e-mail unless an admin asked for info.
-	ServerOfflineSeverity string
+	// ServerOfflineSeverity is asked each pass (the server-offline severity
+	// setting): notify.Important (also when nil or empty) or notify.Info,
+	// which does not e-mail unless an admin asked for info.
+	ServerOfflineSeverity func() string
 	// AutoMerge, when set, is offered each duplicate user name that is
 	// clearly one person (usermerge.Duplicate.AutoCandidate) together with
 	// the snapshot revision, and reports whether it merged the pair. Nil
-	// (HEADBOARD_AUTO_MERGE_USERS=off) only notifies.
+	// only notifies.
 	AutoMerge func(ctx context.Context, d usermerge.Duplicate, revision uint64) bool
+	// AutoMergeEnabled is asked each pass (the auto-merge setting); false
+	// turns AutoMerge off as if it were nil. Nil means on.
+	AutoMergeEnabled func() bool
 
 	once  sync.Once
 	queue chan store.AuditEntry
@@ -307,6 +311,9 @@ func plural(n int, word string) string {
 }
 
 // duration renders a span in the largest whole unit.
+// when writes a moment the way notifications show it: Dec 16 10:00 UTC.
+func when(t time.Time) string { return t.UTC().Format("Jan 2 15:04 UTC") }
+
 func duration(d time.Duration) string {
 	switch {
 	case d >= 48*time.Hour:

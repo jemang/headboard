@@ -44,7 +44,7 @@ export function TagSelector({
   }
 
   return (
-    <div className="relative mt-1 flex min-h-10 flex-1 flex-wrap md:min-h-9 items-center gap-1 rounded-lg border border-border bg-surface-1 px-1.5 py-1 transition-colors focus-within:border-accent-500">
+    <div className="relative mt-1 flex min-h-11 flex-1 flex-wrap md:min-h-9 items-center gap-1 rounded-lg border border-border bg-surface-1 px-1.5 py-1 transition-colors focus-within:border-accent-500">
       {value.map((tag) => (
         <span key={tag} className="inline-flex items-center gap-1 rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-foreground">
           {tag}

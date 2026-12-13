@@ -10,6 +10,7 @@ import {
   type Simulation,
 } from '../lib/api'
 import { Badge, Button, Empty, ErrorNote, Input, Section, Status, IconButton } from '../components/ui'
+import { Tip } from '../components/Tip'
 import { ArrowRight, FlaskConical, Play, Plus, Radar, Trash2 } from 'lucide-react'
 import { TokenPicker } from '../components/TokenPicker'
 import { validateTokens } from '../lib/tokenValidation'
@@ -144,10 +145,9 @@ function TestsRunner({
         </div>
       }
     >
-      <p className="text-sm text-muted-foreground">
-        Headscale runs this block on every write and <strong>refuses to save</strong> a policy whose
-        tests fail, so these are the write boundary rather than documentation. Each destination is
-        evaluated on its own, which is why a failure names the assertion instead of the block.
+      <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+        Headscale <strong className="font-medium text-foreground">refuses to save</strong> a policy whose tests fail.
+        <Tip label="How tests run" content="Headscale runs this block on every write, so these tests are the write boundary rather than documentation. Each destination is evaluated on its own, which is why a failure names the assertion instead of the block." />
       </p>
 
       {run.error && <ErrorNote error={run.error} />}
@@ -181,7 +181,10 @@ function TestsRunner({
           {entries.map(([pointer, group]) => (
             <li key={pointer} className="rounded-lg border border-border bg-surface-1 shadow-card p-3">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs text-muted-foreground">{pointer}</span>
+                {/* "SSH test 2", with the JSON pointer on hover for whoever edits the raw policy. */}
+                <span className="text-xs font-medium text-muted-foreground" title={pointer}>
+                  {group[0].section === 'sshTests' ? 'SSH test' : 'Test'} {group[0].index + 1}
+                </span>
                 <span className="font-mono text-sm">{group[0].src}</span>
                 {group[0].proto && <Badge>{group[0].proto}</Badge>}
 
@@ -204,7 +207,7 @@ function TestsRunner({
                         <Status ok={false} label="not run" />
                       )}
 
-                      <Badge tone={a.kind === 'deny' ? 'warn' : 'accent'}>{a.kind}</Badge>
+                      <Badge tone={a.kind === 'deny' ? 'neutral' : 'accent'}>{a.kind}</Badge>
 
                       <span className="font-mono text-sm">
                         {a.user && <span className="text-muted-foreground">{a.user} @ </span>}
@@ -257,7 +260,7 @@ function AddTest({ policy, queue }: { policy: Policy; queue: (op: PatchOp) => vo
           aria-label="Expectation"
           value={kind}
           onChange={(e) => setKind(e.target.value as 'accept' | 'deny')}
-          className="h-10 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
+          className="h-11 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
         >
           <option value="accept">must reach</option>
           <option value="deny">must not reach</option>
@@ -290,11 +293,9 @@ function AddTest({ policy, queue }: { policy: Policy; queue: (op: PatchOp) => vo
 
       {destinationIssue && <p className="text-xs text-danger">{destinationIssue}</p>}
 
-      <p className="text-xs text-muted-foreground">
-        A destination is one host and one port — <code>tag:prod:22</code>. Ranges, CIDRs, a host
-        alias that resolves to a CIDR, and <code>autogroup:internet</code> have no single
-        yes-or-no answer. Headscale rejects them while parsing, which stops the whole policy from
-        loading rather than failing one row.
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        One host and one port, such as <code className="font-mono">tag:prod:22</code>.
+        <Tip label="Why one host" content="Ranges, CIDRs, a host alias that resolves to a CIDR, and autogroup:internet have no single yes-or-no answer. Headscale rejects them while parsing, which stops the whole policy from loading rather than failing one row." />
       </p>
 
       {issues.length > 0 && (
@@ -347,7 +348,10 @@ function Simulator({
 
   return (
     <Section title="Reachability simulator">
-      <p className="text-sm text-muted-foreground">Device destinations use their own Headscale filter, including <code>autogroup:self</code>. An IP destination checks policy permission only.</p>
+      <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+        Can one device reach another?
+        <Tip label="How the simulator checks" content="A device destination uses its own Headscale filter, including autogroup:self. An IP destination checks policy permission only." />
+      </p>
 
       <div className="flex flex-wrap items-end gap-2">
         <DevicePicker label="from" value={src} onChange={setSrc} devices={list} />
@@ -358,7 +362,7 @@ function Simulator({
             aria-label="Destination type"
             value={destinationMode}
             onChange={(event) => setDestinationMode(event.target.value as 'device' | 'ip')}
-            className="block h-10 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
+            className="block h-11 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
           >
             <option value="device">Tailnet device</option>
             <option value="ip">IP address</option>
@@ -411,7 +415,7 @@ function DevicePicker({
         aria-label={label}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="block h-10 w-full max-w-full rounded-lg border border-border bg-surface-1 px-2 text-sm sm:w-64 md:h-9"
+        className="block h-11 w-full max-w-full rounded-lg border border-border bg-surface-1 px-2 text-sm sm:w-64 md:h-9"
       >
         <option value={0}>— choose a device —</option>
         {devices.map((d) => (
@@ -455,7 +459,7 @@ function SimulationResult({ sim, onJump }: { sim: Simulation; onJump: (pointer: 
 
       {sim.literalDestination && (
         <p className="text-sm text-muted-foreground">
-          Policy allowed this traffic. Route approval, router forwarding, and the client accepting routes were not checked.
+          Allowed by policy. Route approval, forwarding and the client accepting routes were not checked.
         </p>
       )}
 

@@ -28,6 +28,7 @@ import (
 	"github.com/jemang/headboard/internal/keyreminder"
 	"github.com/jemang/headboard/internal/notify"
 	"github.com/jemang/headboard/internal/realip"
+	"github.com/jemang/headboard/internal/settings"
 	"github.com/jemang/headboard/internal/store"
 	"github.com/jemang/headboard/internal/tailnet"
 	"github.com/jemang/headboard/internal/web"
@@ -156,6 +157,18 @@ func run() error {
 
 	log.Info("database ready", "path", store.Path(cfg.DatabaseURL), "migrations", "applied")
 
+	// Owner-editable settings: environment first (locked), then saved, then
+	// the default. Each consumer below reads its setting when it acts.
+	sets, err := settings.New(context.Background(), st, os.LookupEnv)
+	if err != nil {
+		return err
+	}
+	for _, v := range sets.List() {
+		if v.Problem != "" {
+			log.Warn("setting not usable; using the default", "setting", v.Key, "problem", v.Problem)
+		}
+	}
+
 	if err := bootstrapOwner(context.Background(), st, cfg, log); err != nil {
 		return err
 	}
@@ -186,7 +199,7 @@ func run() error {
 	// write to the same session the API reads from.
 	authn := auth.New(auth.Config{
 		SecureCookies:   cfg.SecureCookies(),
-		SessionLifetime: cfg.SessionLifetime,
+		SessionLifetime: func() time.Duration { return sets.Duration(settings.SessionLifetime) },
 		BasePath:        cfg.BasePath(),
 		// The dev IdP sends no auth_time; nowhere else may a re-auth lack it.
 		TrustMissingAuthTime: cfg.Dev,
@@ -221,14 +234,21 @@ func run() error {
 	// Passkeys follow the public URL. A URL that cannot carry them (an IP
 	// address, plain http off localhost) turns them off with a warning, like a
 	// bad mail setting: sign-in by password or identity provider still works.
+	// The passkeys setting then turns them on or off without a restart.
+	passkeysProblem := cfg.Passkeys.Problem
 	if pk := cfg.Passkeys; pk.Enabled {
 		if err := authn.EnablePasskeys(auth.PasskeyConfig{RPID: pk.RPID, Origin: pk.Origin}); err != nil {
-			log.Warn("passkeys are off", "problem", err)
-		} else {
-			log.Info("passkey sign-in enabled", "rpID", pk.RPID, "origin", pk.Origin)
+			passkeysProblem = err.Error()
 		}
-	} else if pk.Problem != "" {
-		log.Warn("passkeys are off", "problem", pk.Problem)
+	}
+	authn.SetPasskeysOn(sets.Bool(settings.Passkeys))
+	switch {
+	case !sets.Bool(settings.Passkeys):
+		log.Info("passkey sign-in is off (setting)")
+	case authn.PasskeysAvailable():
+		log.Info("passkey sign-in enabled", "rpID", cfg.Passkeys.RPID, "origin", cfg.Passkeys.Origin)
+	default:
+		log.Warn("passkeys are off", "problem", passkeysProblem)
 	}
 
 	router.Use(authn.Sessions().LoadAndSave)
@@ -241,10 +261,8 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	watcher := tailnet.New(headscale, cfg.PollInterval, log)
-	if cfg.HeadscaleDebugURL != "" {
-		watcher.WithClientVersions(hs.NewDebug(cfg.HeadscaleDebugURL, cfg.HeadscaleDebugKey, headscaleTimeout), clientVersionEvery)
-	}
+	watcher := tailnet.New(headscale, cfg.PollInterval, log).
+		WithClientVersions(&debugSource{settings: sets, key: cfg.HeadscaleDebugKey, timeout: headscaleTimeout, headscaleHost: settings.Host(cfg.HeadscaleURL)}, clientVersionEvery)
 
 	go watcher.Run(ctx)
 	go st.Sessions().Cleanup(ctx, time.Hour)
@@ -273,10 +291,10 @@ func run() error {
 		Notify:    notes,
 		Log:       log,
 		OwnPrefix: hs.APIKeyPrefix(cfg.HeadscaleAPIKey),
-		AllKeys:   rc.AllKeys,
+		AllKeys:   func() bool { return sets.Bool(settings.KeyReminderAllKeys) },
 	}
 
-	go checker.Run(ctx, rc.Interval)
+	go checker.Run(ctx, func() time.Duration { return sets.Duration(settings.KeyReminderInterval) })
 
 	// Security and maintenance notifications: the audit log through the
 	// store's hook, the rest from the watcher's snapshot and status.
@@ -284,7 +302,7 @@ func run() error {
 		log.Warn("server-offline setting not usable; using the default", "problem", cfg.ServerOffline.Problem)
 	}
 	alerts.SetServerOfflineMailCooldown(cfg.ServerOffline.MailCooldown)
-	alerts.SetServerOfflineSeverity(cfg.ServerOffline.Severity)
+	alerts.SetServerOfflineSeverity(sets.String(settings.ServerOfflineSeverity))
 
 	sources := &alerts.Sources{
 		Notify:  notes,
@@ -296,16 +314,26 @@ func run() error {
 			return databaseSize(store.Path(cfg.DatabaseURL))
 		},
 		ServerOfflineAfter:    cfg.ServerOffline.After,
-		ServerOfflineSeverity: cfg.ServerOffline.Severity,
+		ServerOfflineSeverity: func() string { return sets.String(settings.ServerOfflineSeverity) },
+		AutoMergeEnabled:      func() bool { return sets.Bool(settings.AutoMergeUsers) },
 	}
 	sources.Versions = versions
-	if cfg.AutoMergeUsers.Problem != "" {
-		log.Warn("auto-merge-users setting not usable; using the default", "problem", cfg.AutoMergeUsers.Problem)
-	}
-	if cfg.AutoMergeUsers.Enabled {
-		merger := &autoMerger{headscale: headscale, store: st, log: log, refresh: watcher.Refresh}
-		sources.AutoMerge = merger.merge
-	}
+	merger := &autoMerger{headscale: headscale, store: st, log: log, refresh: watcher.Refresh}
+	sources.AutoMerge = merger.merge
+
+	// What a saved setting changes right away; the rest is read when used.
+	sets.OnChange(func(k settings.Key) {
+		switch k {
+		case settings.Passkeys:
+			authn.SetPasskeysOn(sets.Bool(settings.Passkeys))
+		case settings.ServerOfflineSeverity:
+			alerts.SetServerOfflineSeverity(sets.String(settings.ServerOfflineSeverity))
+		case settings.KeyReminderInterval:
+			checker.Reschedule()
+		case settings.HeadscaleDebugURL:
+			watcher.RefreshClientVersions()
+		}
+	})
 
 	go versions.Run(ctx, versionProbeEvery)
 	st.OnAudit(sources.Observe)
@@ -334,6 +362,8 @@ func run() error {
 		AgentDir:              cfg.AgentDir,
 		Sessions:              authn,
 		Passkeys:              authn,
+		Settings:              sets,
+		PasskeysUnavailable:   passkeysUnavailable(authn, passkeysProblem),
 		KeyReminder:           reminder,
 		Notify:                notes,
 		Log:                   log,

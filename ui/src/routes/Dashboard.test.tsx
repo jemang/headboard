@@ -76,7 +76,8 @@ describe('Dashboard', () => {
     }
     expect(html).toContain('2 of 3')
     expect(html).toContain('href="/devices?filter=online"')
-    expect(html).toContain('href="/devices?filter=offline"')
+    // Offline rides on the online tile as its second line, not a tile of its own.
+    expect(html).toContain('1 offline')
     expect(html).toContain('href="/devices?filter=servers-offline"')
     expect(html).toContain('href="/devices?filter=expiring"')
     expect(html).not.toContain('href="/devices?filter=tagged"')

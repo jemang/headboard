@@ -111,8 +111,16 @@ func (a *Auth) EnablePasskeys(cfg PasskeyConfig) error {
 	return nil
 }
 
-// PasskeysEnabled reports whether passkey sign-in is on.
-func (a *Auth) PasskeysEnabled() bool { return a.passkeys != nil }
+// PasskeysEnabled reports whether passkey sign-in is on: the public URL can
+// carry passkeys and the passkeys setting has not turned them off.
+func (a *Auth) PasskeysEnabled() bool { return a.passkeys != nil && !a.passkeysOff.Load() }
+
+// PasskeysAvailable reports whether the public URL lets passkeys be turned on.
+func (a *Auth) PasskeysAvailable() bool { return a.passkeys != nil }
+
+// SetPasskeysOn applies the passkeys setting. It cannot turn on passkeys the
+// public URL does not allow.
+func (a *Auth) SetPasskeysOn(on bool) { a.passkeysOff.Store(!on) }
 
 // passkeyUser adapts an account and its passkeys to the library.
 type passkeyUser struct {
@@ -211,7 +219,7 @@ func (a *Auth) popCeremony(ctx context.Context, key string) (webauthn.SessionDat
 // BeginPasskeyRegistration returns the options the browser passes to
 // navigator.credentials.create. The caller has already checked step-up.
 func (a *Auth) BeginPasskeyRegistration(ctx context.Context, u store.User) (json.RawMessage, error) {
-	if a.passkeys == nil {
+	if !a.PasskeysEnabled() {
 		return nil, ErrPasskeysOff
 	}
 
@@ -250,7 +258,7 @@ func (a *Auth) BeginPasskeyRegistration(ctx context.Context, u store.User) (json
 // FinishPasskeyRegistration verifies the browser's answer and stores the
 // passkey under name, or a name made from the user agent when name is empty.
 func (a *Auth) FinishPasskeyRegistration(ctx context.Context, u store.User, name, userAgent string, response []byte) (store.Passkey, error) {
-	if a.passkeys == nil {
+	if !a.PasskeysEnabled() {
 		return store.Passkey{}, ErrPasskeysOff
 	}
 
@@ -331,7 +339,7 @@ func (e passkeyAddsLimited) Unwrap() error { return ErrTooManyAttempts }
 // the browser offers every passkey it holds for this site. The same options
 // serve the button and the autofill (conditional) request.
 func (a *Auth) beginPasskeyLogin(ctx context.Context, key string) (json.RawMessage, error) {
-	if a.passkeys == nil {
+	if !a.PasskeysEnabled() {
 		return nil, ErrPasskeysOff
 	}
 
@@ -362,7 +370,7 @@ func (a *Auth) beginPasskeyLogin(ctx context.Context, key string) (json.RawMessa
 // The returned account is set whenever the passkey named one, even on
 // failure, so a failed attempt can be audited against it.
 func (a *Auth) finishPasskeyLogin(ctx context.Context, key, ip string, response []byte) (store.User, store.Passkey, error) {
-	if a.passkeys == nil {
+	if !a.PasskeysEnabled() {
 		return store.User{}, store.Passkey{}, ErrPasskeysOff
 	}
 

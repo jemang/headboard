@@ -6,6 +6,7 @@ export interface FocusNode {
   focus(): void
   closest(selector: string): FocusNode | null
   getAttribute(name: string): string | null
+  querySelector?(selector: string): FocusNode | null
 }
 
 export interface FocusScope {
@@ -49,7 +50,8 @@ export function restoreRowFocus(box: FocusScope, before: FocusedRow | null, acti
 
   const row = Array.from(box.querySelectorAll('[data-row-key]')).find((r) => r.getAttribute('data-row-key') === before.key)
   if (row) {
-    row.focus()
+    // The row's own open button holds focus; the row itself is not focusable.
+    ;(row.querySelector?.('[data-row-open]') ?? row).focus()
 
     return 'row'
   }

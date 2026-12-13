@@ -13,8 +13,7 @@ describe('IconButton', () => {
 
   it('is the same size as a text button, square', () => {
     const html = renderToStaticMarkup(<IconButton icon={Trash2} label="Delete" />)
-    expect(html).toContain('size-10')
+    expect(html).toContain('size-11')
     expect(html).toContain('md:size-9')
-    expect(html).toContain('after:-inset-0.5')
   })
 })

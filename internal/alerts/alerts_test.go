@@ -437,7 +437,7 @@ func TestNodeExpiryRoutesAndOfflineServers(t *testing.T) {
 	if len(r.notes.got) != 3 {
 		t.Fatalf("events = %+v", r.notes.got)
 	}
-	if e := got[KindNodeExpiring]; e.Title != "Device laptop expires in 3 days" || e.Link != "/devices?device=1" {
+	if e := got[KindNodeExpiring]; !strings.HasPrefix(e.Title, "Device laptop expires ") || !strings.HasSuffix(e.Title, " UTC") || strings.Contains(e.Title, " in ") || e.Link != "/devices?device=1" {
 		t.Errorf("expiry = %+v", e)
 	}
 	if e := got[KindRoutesPending]; !strings.Contains(e.Body, "It asks to be an exit node.") || e.Severity != notify.Important {
@@ -525,7 +525,7 @@ func TestPreAuthKeysAndDatabaseSizeHourly(t *testing.T) {
 	if len(r.notes.got) != 3 || r.notes.got[0].Severity != notify.Info {
 		t.Fatalf("got %q", titles)
 	}
-	if !strings.Contains(strings.Join(titles, "|"), "Pre-auth key 11 for ci expires in 2 days") ||
+	if !strings.Contains(strings.Join(titles, "|"), "Pre-auth key 11 for ci expires ") || strings.Contains(strings.Join(titles, "|"), "expires in") ||
 		!strings.Contains(strings.Join(titles, "|"), "Pre-auth key 12 for ci has expired") ||
 		!strings.Contains(strings.Join(titles, "|"), "database is 512 MB") {
 		t.Errorf("titles = %q", titles)
@@ -790,7 +790,8 @@ func TestServerOfflineThresholdAndMailCooldownAreSettings(t *testing.T) {
 func TestServerOfflineCanBeInfo(t *testing.T) {
 	for _, tt := range []struct{ setting, want string }{{"", notify.Important}, {notify.Info, notify.Info}} {
 		r := newRig(t)
-		r.src.ServerOfflineSeverity = tt.setting
+		setting := tt.setting
+		r.src.ServerOfflineSeverity = func() string { return setting }
 		seen := r.clock.Add(-2 * time.Hour)
 		offline := false
 		n := node(8, "desk-pc")

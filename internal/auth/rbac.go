@@ -44,6 +44,11 @@ const (
 	// that write authorized_keys. It is a login credential, so it stays with
 	// the roles that can already manage users.
 	CapManageSSH Capability = "manage:ssh"
+
+	// CapManageSettings covers the Settings page: options that change how
+	// Headboard behaves for everyone (session lifetime, passkeys, alerts).
+	// Owner only, like promoting owners.
+	CapManageSettings Capability = "manage:settings"
 )
 
 // capabilities is the whole authorisation model, in one readable table.
@@ -57,6 +62,7 @@ var capabilities = map[store.Role]map[Capability]bool{
 		CapViewSelf: true, CapViewAll: true, CapManageDevices: true,
 		CapManagePolicy: true, CapManageUsers: true, CapManageKeys: true,
 		CapViewAudit: true, CapManageOwners: true, CapManageSSH: true,
+		CapManageSettings: true,
 	},
 	store.RoleAdmin: {
 		CapViewSelf: true, CapViewAll: true, CapManageDevices: true,
@@ -101,7 +107,7 @@ func Capabilities(role store.Role) []Capability {
 var allCapabilities = []Capability{
 	CapViewSelf, CapViewAll, CapManageDevices, CapManagePolicy,
 	CapManageUsers, CapManageKeys, CapViewAudit, CapManageOwners,
-	CapManageSSH,
+	CapManageSSH, CapManageSettings,
 }
 
 // Principal is the authenticated caller.

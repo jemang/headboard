@@ -103,7 +103,7 @@ describe('NotifySection', () => {
     const boxes = html.match(/<input type="checkbox"[^>]*>/g) ?? []
     expect(boxes.length).toBe(3)
     expect(boxes.map((b) => b.includes('checked'))).toEqual([true, true, false])
-    expect(html).toContain('In-app notifications are always on')
+    expect(html).toContain('They always appear under the bell')
     expect(html).toContain('E-mail goes to <span class="font-medium">ops@example.com</span>')
     expect(html).not.toContain('role="alert"')
   })

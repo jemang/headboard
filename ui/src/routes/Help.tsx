@@ -2,15 +2,28 @@ import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { ErrorNote, Input, Mono, Section } from '../components/ui'
+import { Tip } from '../components/Tip'
 import { Link } from '../lib/router'
 import { operatorCommand } from '../lib/operatorCommand'
 import { serverRegistrationCommand } from '../lib/serverRegistrationCommand'
 import { TagSelector } from '../components/TagSelector'
 import { policyQuery } from '../lib/policyQuery'
 
+/** Headboard's own ideas, one line each: what the rest of the app assumes you know. */
+const HOW: [string, string][] = [
+  ['Effective rules', "Computed by Headscale's own policy engine inside Headboard, so what you see is what the server enforces."],
+  ['Policy changes', 'Edits are staged; nothing reaches Headscale until Save policy, and Headscale refuses a policy whose tests fail.'],
+  ['Accounts and users', 'An account signs in to Headboard and has a role; a Headscale user owns devices. Link them on People.'],
+  ['Roles', 'Owner, admin, network admin, auditor and member: from everything, down to only your own devices.'],
+  ['Sudo PIN', 'Dangerous actions ask for your 6-digit PIN, then stay unlocked for 5 minutes.'],
+  ['SSH access', 'Access control › SSH rules says who may connect; SSH access writes their keys onto servers through an agent.'],
+  ['Approvals', 'Devices join through a pending request that someone approves on Keys; routes are approved on Devices.'],
+]
+
 export function Help({ capabilities }: { capabilities: string[] }) {
   const [selectedTags, setSelectedTags] = useState<string[]>([])
-  const [cidrs, setCidrs] = useState('192.168.1.0/24')
+  // Empty, like the other fields: a ready command for a guessed subnet is easy to run by mistake.
+  const [cidrs, setCidrs] = useState('')
   const [exitNode, setExitNode] = useState('')
   const [pingTarget, setPingTarget] = useState('')
   const registrationInfo = useQuery({ queryKey: ['registration-info'], queryFn: api.registrationInfo })
@@ -20,12 +33,23 @@ export function Help({ capabilities }: { capabilities: string[] }) {
   return (
     <div className="space-y-6">
       <header>
-        <h1 className="text-display font-semibold lg:text-page">Help</h1>
-        <p className="max-w-3xl text-sm text-muted-foreground">
-          Copy a command, run it on the target device, then use Headboard to approve its registration and routes.
-          These commands do not contain a key or automatically connect a device.
-        </p>
+        <h1 className="flex items-center gap-2 text-display font-semibold lg:text-page">
+          Help
+          <Tip label="About these commands" content="These commands contain no key and do not connect a device by themselves: running one creates a request that you approve in Headboard." />
+        </h1>
+        <p className="text-sm text-muted-foreground">Copy a command, run it on the device, then approve it in Headboard.</p>
       </header>
+
+      <Section title="How Headboard works">
+        <dl className="divide-y divide-border rounded-xl border border-border bg-surface-1 text-sm">
+          {HOW.map(([term, text]) => (
+            <div key={term} className="grid gap-1 px-4 py-2.5 sm:grid-cols-[11rem_1fr] sm:gap-4">
+              <dt className="font-medium">{term}</dt>
+              <dd className="text-muted-foreground">{text}</dd>
+            </div>
+          ))}
+        </dl>
+      </Section>
 
       <Section title="Install Tailscale" actions={<span className="text-xs text-muted-foreground">Linux and macOS</span>}>
         <div className="grid gap-3">
@@ -48,7 +72,7 @@ export function Help({ capabilities }: { capabilities: string[] }) {
                 The enrolment command and the registration approval live together on the Keys page.
               </p>
             </div>
-            <Link to="/keys#enrol" className="inline-flex h-10 items-center rounded-lg border border-border bg-surface-1 px-3 text-sm font-medium hover:border-accent-500/40 md:h-9">
+            <Link to="/keys#enrol" className="inline-flex h-11 items-center rounded-lg border border-border bg-surface-1 px-3 text-sm font-medium hover:border-accent-500/40 md:h-9">
               Open enrolment
             </Link>
           </article>
@@ -76,7 +100,7 @@ export function Help({ capabilities }: { capabilities: string[] }) {
             description="Expose private networks behind an already enrolled Linux router."
             command={operatorCommand('advertise-subnet', cidrs)}
             emptyHint="Enter one or more CIDR routes to generate the command."
-            note={<>Enable IP forwarding on the router, then explicitly approve the advertised routes from its <Link to="/devices" className="text-accent-700 underline underline-offset-2 dark:text-accent-400">device details</Link>.</>}
+            note="Enable IP forwarding on the router, then approve the advertised routes in its device details on Devices."
           >
             <Field label="CIDR routes"><Input value={cidrs} onChange={setCidrs} placeholder="10.0.0.0/24,192.168.1.0/24" /></Field>
           </CommandCard>
@@ -90,7 +114,7 @@ export function Help({ capabilities }: { capabilities: string[] }) {
             title="Advertise an exit node"
             description="Offer this device as a gateway for other devices’ internet traffic."
             command={operatorCommand('advertise-exit')}
-            note={<>Enable IP forwarding, then explicitly approve the exit node in its <Link to="/devices" className="text-accent-700 underline underline-offset-2 dark:text-accent-400">device details</Link> before anyone can use it.</>}
+            note="Enable IP forwarding, then approve the exit node in its device details on Devices before anyone can use it."
           />
           <CommandCard
             title="Use an exit node"
@@ -157,7 +181,10 @@ export function CommandCard({
   return (
     <article className="min-w-0 space-y-3 rounded-lg border border-border bg-surface-0 p-3">
       <div>
-        <h2 className="text-sm font-semibold">{title}</h2>
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold">
+          {title}
+          <Tip label={`About ${title.toLowerCase()}`} content={note} />
+        </h2>
         <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>
       </div>
       {children}
@@ -167,7 +194,6 @@ export function CommandCard({
           <Mono compact label={/command$/i.test(title) ? title.toLowerCase() : `${title.toLowerCase()} command`} value={command} className="shrink-0" />
         </div>
       ) : <p className="text-xs text-muted-foreground">{pending ? 'Loading the Headscale address…' : emptyHint}</p>}
-      <p className="text-xs leading-5 text-muted-foreground">{note}</p>
     </article>
   )
 }

@@ -191,7 +191,7 @@ export interface AuditEntry {
   createdAt: string
 }
 
-export type AuditCategory = '' | 'devices' | 'policy' | 'people' | 'keys' | 'ssh' | 'signin'
+export type AuditCategory = '' | 'devices' | 'policy' | 'people' | 'keys' | 'ssh' | 'signin' | 'settings'
 
 export interface Health {
   status: string
@@ -344,6 +344,27 @@ export interface Device {
   /** the Tailscale version the device last reported; absent when unknown */
   clientVersion?: string
   mine: boolean
+}
+
+/** One owner-editable setting; the server owns its rules and where its value comes from. */
+export interface Setting {
+  key: string
+  kind: 'bool' | 'choice' | 'duration' | 'url'
+  /** what Headboard uses now */
+  value: string
+  default: string
+  choices?: string[]
+  /** a duration's bounds, written like 15m or 720h */
+  min?: string
+  max?: string
+  /** environment: the variable named by env sets it, read-only here */
+  source: 'environment' | 'saved' | 'default'
+  env: string
+  /** an environment or saved value that is ignored, and why */
+  problem?: string
+  updatedAt?: string
+  /** why it cannot take effect whatever its value */
+  unavailable?: string
 }
 
 export interface Endpoint {
@@ -656,6 +677,9 @@ export interface SshAgent {
 
 export const api = {
   health: () => request<Health>('/api/health'),
+  settings: () => request<{ settings: Setting[] }>('/api/settings'),
+  updateSetting: (key: string, value: string) => send<Setting>('PUT', `/api/settings/${encodeURIComponent(key)}`, { value }),
+  resetSetting: (key: string) => send<Setting>('DELETE', `/api/settings/${encodeURIComponent(key)}`),
   authStatus: () => request<AuthStatus>('/api/auth/status'),
   me: () => request<Me>('/api/me'),
   login: (email: string, password: string) =>
@@ -723,6 +747,7 @@ export const api = {
 
   preAuthKeys: () => request<{ keys: PreAuthKey[] }>('/api/preauth-keys'),
   revokeActivePreAuthKeys: () => send<{ expired: string[]; failed: string[] }>('POST', '/api/preauth-keys/revoke-active'),
+  expirePreAuthKey: (id: string) => send<void>('POST', '/api/preauth-keys/expire', { id }),
 
   apiKeys: () => request<{ keys: ApiKey[] }>('/api/headscale-keys'),
   createApiKey: (expiresIn?: string) =>

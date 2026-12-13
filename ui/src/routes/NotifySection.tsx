@@ -4,6 +4,7 @@ import { MailWarning, RotateCcw, Save } from 'lucide-react'
 import { api, type KindPrefs, type Me, type NotifyPrefs, type Severity } from '../lib/api'
 import { Badge, Button, ErrorNote, Input, Section } from '../components/ui'
 import { useToast } from '../components/toastContext'
+import { Tip } from '../components/Tip'
 import { deliverableEmail, mailTarget } from '../lib/notifyPrefs'
 import { SEVERITY } from '../lib/notifications'
 import { SEVERITIES, effectiveEmail, kindChanges, kindsOf, overridesOf, severityHint, type KindOverrides } from '../lib/notifyKinds'
@@ -31,6 +32,9 @@ export function NotifySection({ me }: { me: Me }) {
   const saved = prefsOf(me)
   const [prefs, setPrefs] = useState<NotifyPrefs>(saved)
   const kindsQuery = useQuery({ queryKey: ['notify-prefs'], queryFn: api.notifyPrefs })
+  // Whether this server sends e-mail at all; until it does, nothing chosen below is sent.
+  const server = useQuery({ queryKey: ['key-reminder'], queryFn: api.keyReminder })
+  const mailOff = server.data?.enabled === false
   const kinds = kindsQuery.data?.kinds ?? NO_KINDS
   const savedOverrides = kindsQuery.data ? overridesOf(kindsQuery.data.kinds) : NO_OVERRIDES
   // null until the person changes a kind: then the draft replaces what was saved
@@ -70,11 +74,23 @@ export function NotifySection({ me }: { me: Me }) {
           save.mutate()
         }}
       >
-        <p className="text-sm text-muted-foreground">
-          Headboard raises a notification for every owner and admin when something needs attention. You always see them under
-          the bell; here you choose which ones you also get by e-mail: by severity, and for any single kind. A choice for a
-          kind wins over its severity switch; <em>default</em> means the severity switch decides.
+        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          Which notifications you also get by e-mail. They always appear under the bell.
+          <Tip
+            label="How e-mail choices work"
+            content="Choose by severity, and for any single kind. A choice for a kind wins over its severity switch; default means the severity switch decides."
+          />
         </p>
+
+        {mailOff && (
+          <div role="alert" className="flex gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm" data-testid="mail-off">
+            <MailWarning className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden />
+            <span>
+              <span className="font-medium">E-mail is off on this server.</span> Nothing below is sent until <code className="font-mono">HEADBOARD_SMTP_HOST</code> is set; your
+              choices are kept for then.
+            </span>
+          </div>
+        )}
 
         <fieldset className="space-y-2">
           <legend className="mb-1 text-xs text-muted-foreground">E-mail me, by severity</legend>
@@ -96,10 +112,19 @@ export function NotifySection({ me }: { me: Me }) {
               </label>
             )
           })}
-          <p className="text-xs text-muted-foreground">In-app notifications are always on. A choice for one kind below wins over its severity.</p>
         </fieldset>
 
-        {kinds.length > 0 && <KindEmailList kinds={kinds} switches={switches} overrides={overrides} onChange={setDraft} unsaved={changes.length > 0} />}
+        {kinds.length > 0 && (
+          // 24 switches at once is too many to take in: they open on demand.
+          <details className="group rounded-lg border border-border bg-surface-1 px-3 py-2" open={Object.keys(overrides).length > 0 || undefined}>
+            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium md:min-h-8">
+              Choose per kind{Object.keys(overrides).length > 0 ? ` (${Object.keys(overrides).length} set by you)` : ''}
+            </summary>
+            <div className="pt-2">
+              <KindEmailList kinds={kinds} switches={switches} overrides={overrides} onChange={setDraft} unsaved={changes.length > 0} mailOff={mailOff} />
+            </div>
+          </details>
+        )}
         {kindsQuery.error && <ErrorNote error={kindsQuery.error} />}
 
         {!prefs.critical && (
@@ -125,7 +150,7 @@ export function NotifySection({ me }: { me: Me }) {
         </label>
 
         <p className="text-sm" data-testid="mail-target">
-          {target.address ? (
+          {mailOff ? null : target.address ? (
             <>
               E-mail goes to <span className="font-medium">{target.address}</span>.
             </>
@@ -163,6 +188,7 @@ export function KindEmailList({
   overrides,
   onChange,
   unsaved = false,
+  mailOff = false,
 }: {
   kinds: KindPrefs[]
   switches: Record<Severity, boolean>
@@ -170,6 +196,8 @@ export function KindEmailList({
   onChange: (next: KindOverrides) => void
   /** The choices shown differ from the saved ones: the summary is a preview until Save. */
   unsaved?: boolean
+  /** The server sends no e-mail, so the count would be a promise it cannot keep. */
+  mailOff?: boolean
 }) {
   const mailed = kinds.filter((k) => effectiveEmail(k, switches, overrides)).length
   const custom = Object.keys(overrides).length
@@ -186,7 +214,11 @@ export function KindEmailList({
       <legend className="mb-1 text-xs text-muted-foreground">E-mail me, by kind</legend>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm" data-testid="kind-email-summary">
-          You get <span className="font-medium">{mailed}</span> of {kinds.length} kinds by e-mail
+          {mailOff ? (
+            <>Would e-mail <span className="font-medium">{mailed}</span> of {kinds.length} kinds once e-mail is on</>
+          ) : (
+            <>You get <span className="font-medium">{mailed}</span> of {kinds.length} kinds by e-mail</>
+          )}
           {custom > 0 ? `; ${custom} set by you` : ''}.
           {unsaved && <span className="text-warn"> Preview, not saved yet.</span>}
         </p>

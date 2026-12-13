@@ -71,7 +71,7 @@ export function MoreSheet({
             <span className="font-mono text-xs text-muted-foreground">{me.user.role}</span>
           </span>
           <form method="post" action={withBase('/auth/logout')} onSubmit={() => markSignedOut()}>
-            <button type="submit" className="inline-flex h-10 items-center gap-1.5 rounded-lg px-3 text-sm text-muted-foreground hover:bg-surface-2 hover:text-foreground">
+            <button type="submit" className="inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-sm text-muted-foreground hover:bg-surface-2 hover:text-foreground">
               <LogOut aria-hidden className="size-4" strokeWidth={1.5} />
               Sign out
             </button>

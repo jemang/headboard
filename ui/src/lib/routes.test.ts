@@ -72,19 +72,19 @@ describe('resolveRoute', () => {
 describe('navItems', () => {
   it('gives an owner four primary tabs plus more', () => {
     const n = navItems(owner)
-    expect(n.primary.map((i) => i.short)).toEqual(['Home', 'Devices', 'Access', 'People'])
-    expect(n.more.map((i) => i.id)).toEqual(['ssh', 'keys', 'activity', 'notifications', 'help', 'account'])
+    expect(n.primary.map((i) => i.short)).toEqual(['Dashboard', 'Devices', 'Keys', 'People'])
+    expect(n.more.map((i) => i.id)).toEqual(['acl', 'ssh', 'activity', 'notifications', 'help', 'account'])
   })
 
   it('gives a network admin devices and access', () => {
     const n = navItems(netAdmin)
-    expect(n.primary.map((i) => i.short)).toEqual(['Home', 'Devices', 'Access'])
-    expect(n.more.map((i) => i.id)).toEqual(['keys', 'activity', 'help', 'account'])
+    expect(n.primary.map((i) => i.short)).toEqual(['Dashboard', 'Devices', 'Keys'])
+    expect(n.more.map((i) => i.id)).toEqual(['acl', 'activity', 'help', 'account'])
   })
 
-  it('gives a member devices only', () => {
-    expect(navItems(member).primary.map((i) => i.short)).toEqual(['Devices'])
-    expect(navItems(member).more.map((i) => i.id)).toEqual(['keys', 'account'])
+  it('gives a member devices and enrolment', () => {
+    expect(navItems(member).primary.map((i) => i.short)).toEqual(['Devices', 'Keys'])
+    expect(navItems(member).more.map((i) => i.id)).toEqual(['account'])
   })
 
   it('keeps the desktop rail order', () => {

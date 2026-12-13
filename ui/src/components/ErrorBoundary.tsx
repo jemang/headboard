@@ -43,7 +43,7 @@ export function CrashScreen({ error }: { error: Error }) {
         <button
           type="button"
           onClick={() => window.location.reload()}
-          className="h-10 rounded-lg bg-accent-700 px-4 text-sm font-semibold text-white hover:bg-accent-600"
+          className="h-11 rounded-lg bg-accent-700 px-4 text-sm font-semibold text-white hover:bg-accent-600"
         >
           Reload
         </button>

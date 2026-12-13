@@ -21,7 +21,7 @@ export function userLink(user: TailnetUser, accounts: Account[]): UserLink {
   if (account) return { account, label: `linked to ${account.email}`, ok: true }
   if (user.providerId) return { label: 'links on first sign-in', ok: true }
 
-  return { label: 'not linked — no OIDC identity, link by hand', ok: false }
+  return { label: 'not linked: link an account above', ok: false }
 }
 
 /**

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { api, type Me } from '../lib/api'
 import { Badge, Button, ErrorNote, Section, Status } from '../components/ui'
+import { Tip } from '../components/Tip'
 import { Tabs } from '../components/Tabs'
 import { useToast } from '../components/toastContext'
 import { Download, KeyRound, LockKeyhole, X } from 'lucide-react'
@@ -10,6 +11,7 @@ import { pinSetupStatus } from '../lib/sudo'
 import { useRouter } from '../lib/routerContext'
 import { accountTabs, initials, pickAccountTab, signInMethod, type AccountTab } from '../lib/accountTabs'
 import { mailTarget } from '../lib/notifyPrefs'
+import { Link } from '../lib/router'
 import { NotifySection } from './NotifySection'
 import { PasskeysSection } from '../components/PasskeysSection'
 import { useInstall } from '../lib/install'
@@ -137,18 +139,26 @@ function ProfileTab({ me }: { me: Me }) {
   const last = formatWhen(me.user.lastLoginAt)
 
   return (
-    <Section title="Details">
-      <p className="text-sm text-muted-foreground">What Headboard knows about this account. An owner or admin changes your role and Headscale link on the People page.</p>
+    <Section title="Details" tip={<Tip label="About these details" content="What Headboard knows about this account. An owner or admin changes your role and Headscale link on the People page." />}>
+
       <dl className="max-w-2xl divide-y divide-border rounded-xl border border-border bg-surface-1 text-sm">
         <Row term="Role">
           <span className="font-mono text-xs">{me.user.role}</span>
         </Row>
         <Row term="Headscale user">
-          <Status
-            ok={me.linked}
-            warn={!me.linked}
-            label={me.linked ? 'linked to a Headscale user' : 'not linked to a Headscale user — an admin has to link it'}
-          />
+          <span className="flex flex-wrap items-center gap-x-2">
+            <Status
+              ok={me.linked}
+              warn={!me.linked}
+              label={me.linked ? 'linked to a Headscale user' : me.capabilities.includes('manage:users') ? 'not linked to a Headscale user' : 'not linked to a Headscale user — an admin has to link it'}
+            />
+            {/* Whoever can link accounts is pointed at the page that does it, not told to ask an admin. */}
+            {!me.linked && me.capabilities.includes('manage:users') && (
+              <Link to="/people" className="inline-flex min-h-11 items-center text-sm font-medium text-accent-700 underline-offset-4 hover:underline md:min-h-0 dark:text-accent-400">
+                Link it on People
+              </Link>
+            )}
+          </span>
         </Row>
         <Row term="Sign-in">{signInMethod(me)}</Row>
         {target && (
@@ -286,8 +296,12 @@ function PinSection() {
         }}
         className="max-w-md space-y-4"
       >
-        <p className="text-sm text-muted-foreground">
-          Dangerous actions ask for this PIN, then stay unlocked for 5 minutes. Changing it needs sudo: if sudo is not already open, you are asked for the current PIN when you save.
+        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          Dangerous actions ask for this PIN.
+          <Tip
+            label="About the sudo PIN"
+            content="After the PIN, dangerous actions stay unlocked for 5 minutes. Changing it needs sudo: if sudo is not already open, you are asked for the current PIN when you save."
+          />
         </p>
         <PinField label="New PIN" value={pin} onChange={setPin} />
         <PinField label="Same PIN again" value={confirm} onChange={setConfirm} />
@@ -297,9 +311,17 @@ function PinSection() {
         <Button type="submit" variant="primary" icon={LockKeyhole} disabled={pin.length !== 6 || confirm !== pin || problem !== null || change.isPending}>
           {change.isPending ? 'Saving…' : 'Change PIN'}
         </Button>
-        <p className="text-xs text-muted-foreground">
-          Forgot it? Someone with a shell on the Headboard container can clear it:{' '}
-          <code className="break-all">docker exec &lt;container&gt; headboard reset-pin --email you@example.com</code>
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          Forgot it?
+          <Tip
+            label="How to clear a forgotten PIN"
+            content={
+              <>
+                Someone with a shell on the Headboard container can clear it:{' '}
+                <code className="font-mono">docker exec &lt;container&gt; headboard reset-pin --email you@example.com</code>
+              </>
+            }
+          />
         </p>
       </form>
     </Section>
@@ -329,7 +351,7 @@ function Field({
         autoComplete={autoComplete}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="h-10 w-full rounded-lg border border-border bg-surface-1 px-3 text-sm md:h-9"
+        className="h-11 w-full rounded-lg border border-border bg-surface-1 px-3 text-sm md:h-9"
       />
       {problem ? (
         <span className="block text-xs text-danger">{problem}</span>

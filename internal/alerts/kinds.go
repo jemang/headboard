@@ -55,7 +55,7 @@ var (
 	serverOfflineDefault = notify.Important
 )
 
-// SetServerOfflineSeverity records HEADBOARD_SERVER_OFFLINE_SEVERITY for the
+// SetServerOfflineSeverity records the server-offline severity setting for the
 // list of kinds, so the Account page files "Server offline" under the
 // severity it is actually raised with.
 func SetServerOfflineSeverity(severity string) {

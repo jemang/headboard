@@ -173,7 +173,7 @@ components:
 
 ## Overview
 
-**2026-10-12 (card #310):** the shell (sidebar, phone header, bottom bar) is ink in **both** themes; the light work area is neutral grey-white; primary buttons are deep teal with white text in light and bright teal with ink text in dark. The mark is an H whose crossbar runs through a white node ringed in teal (`BrandMark`); app icons put it on an ink tile with a teal node.
+**2026-10-12 (card #310, superseded for the light desktop sidebar by the light-shell note below):** the shell (sidebar, phone header, bottom bar) is ink in **both** themes; the light work area is neutral grey-white; primary buttons are deep teal with white text in light and bright teal with ink text in dark. The mark is an H whose crossbar runs through a white node ringed in teal (`BrandMark`); app icons put it on an ink tile with a teal node.
 
 **2026-10-12 (logo):** the mark is now the Pulse H: two posts joined by a heartbeat line instead of a crossbar (`BrandMark`). In the app it sits on the teal tile with ink posts and a white pulse; the favicon and PWA icons put white posts and a teal pulse on an ink tile.
 
@@ -270,7 +270,7 @@ Depth is tonal first: three surface steps (surface, raised, sunken) separated by
 - **Raised** (`box-shadow: 0 20px 56px -18px oklch(0 0 0 / 0.58), 0 4px 14px -5px oklch(0 0 0 / 0.32)`): anything floating above the page: drawer, confirm dialog, More sheet, command palette, update bar. Floating layers sit on a 50 % black scrim.
 
 ### Named Rules
-**The Two Elevations Rule.** Flat with a border, or raised and floating. There is no middle level for hover or emphasis.
+**The Two Elevations Rule.** Flat with a border (cards and list frames carry the one soft `shadow-card`), or raised and floating (`shadow-raised`: drawers, dialogs, tooltips use `shadow-card`). There is no third value and no middle level for hover or emphasis.
 
 ## Shapes
 
@@ -350,4 +350,10 @@ One easing, `cubic-bezier(0.22, 1, 0.36, 1)`, for everything: scrim fade 120 ms,
 - **Don't** add a component library; Drawer, Confirm and the palette are React-controlled.
 
 **2026-10-12 (light shell):** in the light theme the desktop sidebar and the login panel are light: a white to mint wash (`--side-*` tokens, `bg-side-wash`) with a faint tailnet drawing at the bottom. The page has a faint mint-to-grey wash and cards carry `shadow-card`. Headscale's state and the needs count sit in a card at the foot of the sidebar; the top bar holds only search. The dark theme keeps the ink sidebar. The phone header and tab bar stay ink in both themes, because an installed iOS app draws white status-bar text over them. Sheets and SSH server cards lead with an icon in a soft circle; rare or destructive card actions (Unbind) sit behind a ⋮ `Menu`.
+
+**2026-12-13 (critique pass):**
+- **Thumb Floor is the box, not a pseudo-element.** Below 48rem every button, input, select, chip and icon button is 44 px tall (`h-11` / `size-11`, the CSS floor `min-height: 2.75rem`); from md up they stay 36 px.
+- **Explanations live behind ⓘ.** Labels, status and the reason a control is disabled stay visible; the sentence that explains a feature moves into a `Tip` (`components/Tip.tsx`): an info icon whose bubble opens on hover, focus and tap, position: fixed so tables and sheets cannot clip it. A page heading keeps one short muted line; a destructive or privilege change is still confirmed in words.
+- **Devices has seven columns at xl** when client versions are known: Tailscale sits between Owner and Routes, and a version problem is a warning icon with a Tip.
+- **Destructive actions are labelled buttons** (Rename, Remove, Revoke), never icon-only; drawer footers wrap so no disruptive action becomes the biggest phone target.
 

@@ -40,7 +40,12 @@ func NewDebug(baseURL, key string, timeout time.Duration) *Debug {
 	return &Debug{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		key:     key,
-		client:  &http.Client{Timeout: timeout},
+		client: &http.Client{
+			Timeout: timeout,
+			// A redirect would carry the debug key in the URL to wherever
+			// it points.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 }
 

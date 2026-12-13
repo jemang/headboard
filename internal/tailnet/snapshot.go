@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/juanfont/headscale/hscontrol/types"
@@ -139,6 +140,20 @@ type Watcher struct {
 	versions     map[types.NodeID]string
 	versionsOK   bool
 	versionErr   string
+	// versionsDue asks the next poll to re-read versions now (a setting
+	// changed). Atomic: it is set from outside the poll.
+	versionsDue atomic.Bool
+}
+
+// ErrClientVersionsOff is what a ClientVersionSource returns when reading
+// versions is turned off: the versions are dropped, and nothing is logged.
+var ErrClientVersionsOff = errors.New("client versions are off")
+
+// RefreshClientVersions re-reads client versions at the next poll and polls
+// now, so a changed source shows without waiting out the interval.
+func (w *Watcher) RefreshClientVersions() {
+	w.versionsDue.Store(true)
+	w.Invalidate()
 }
 
 // ClientVersionSource reports each node's Tailscale client version. Headscale's
@@ -363,16 +378,19 @@ func (w *Watcher) applyClientVersions(ctx context.Context, nodes []types.Node) [
 		return nodes
 	}
 
-	if w.versionAt.IsZero() || time.Since(w.versionAt) >= w.versionEvery {
+	if w.versionsDue.Swap(false) || w.versionAt.IsZero() || time.Since(w.versionAt) >= w.versionEvery {
 		w.versionAt = time.Now()
 
 		got, err := w.versionSrc.ClientVersions(ctx)
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrClientVersionsOff):
+			w.versions, w.versionsOK, w.versionErr = nil, false, ""
+		case err != nil:
 			if msg := err.Error(); msg != w.versionErr {
 				w.versionErr = msg
 				w.log.Warn("could not read Tailscale client versions from the Headscale debug server", "err", err)
 			}
-		} else {
+		default:
 			if w.versionErr != "" {
 				w.log.Info("reading Tailscale client versions again")
 			}

@@ -204,6 +204,14 @@ Starting once with `HEADBOARD_ADMIN_RESET=1` still works for the local owner too
 
 Everything is environment variables. The ones without a default must be set.
 
+Seven of them can also be changed by an owner on the **Settings** page, without a restart: session
+lifetime, passkeys, auto-merge of duplicate users, the server-offline severity, the API key check
+interval and "all keys", and the Headscale debug server URL. For those, a variable that is set wins
+and the page shows it read-only ("Set by `HEADBOARD_…`"); leave it unset (or empty, as the Compose
+files do) to manage it on the page. Saving there needs the sudo PIN and is recorded in Activity.
+Everything that could lock people out of that page (Headscale address and key, public URL, identity
+provider, trusted proxies, SMTP) stays environment-only.
+
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `HEADSCALE_URL` | — | Base URL of your Headscale, no trailing slash |
@@ -218,12 +226,14 @@ Everything is environment variables. The ones without a default must be set.
 | `OIDC_ISSUER` | — | Optional. Same issuer as Headscale — see below |
 | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | — | Client registered with that issuer |
 | `HEADBOARD_POLL_INTERVAL` | `5s` | Headscale has no event stream; this is the staleness bound |
-| `HEADBOARD_SESSION_LIFETIME` | `12h` | How long a login lasts |
+| `HEADBOARD_SESSION_LIFETIME` | `12h` | How long a login lasts (15m–720h). Also on the Settings page |
+| `HEADSCALE_DEBUG_URL` | off | Headscale's debug server (its `metrics_listen_addr`, e.g. `http://headscale:9090`), read for each device's Tailscale version. Headscale must listen on `0.0.0.0:9090`; never publish that port. Also on the Settings page |
+| `HEADSCALE_DEBUG_KEY` | — | Sent as `?debugkey=`; must equal the file at Headscale's `TS_DEBUG_KEY_PATH`. Each `/debug` page refuses a container address without it. Environment only |
 | `HEADBOARD_TRUSTED_PROXIES` | none | Comma-separated CIDRs or addresses of your reverse proxies. Only requests from these may set the client address with `X-Forwarded-For` / `X-Real-IP` |
 | `HEADBOARD_ADDR` | `:3000` | Listen address |
 | `HEADBOARD_SMTP_HOST` | — | Turns on API key expiry e-mails — see below |
-| `HEADBOARD_PASSKEYS` | on for `https://` or `http://localhost` | `on` or `off`. Passkey sign-in — see below |
-| `HEADBOARD_AUTO_MERGE_USERS` | `on` | `on` or `off`. Merge a hand-made Headscale user into the same person's identity-provider user — see [Duplicate user names](#duplicate-user-names). A bad value logs a warning and uses `on` |
+| `HEADBOARD_PASSKEYS` | on for `https://` or `http://localhost` | `on` or `off`. Passkey sign-in — see below. Also on the Settings page |
+| `HEADBOARD_AUTO_MERGE_USERS` | `on` | `on` or `off`. Merge a hand-made Headscale user into the same person's identity-provider user — see [Duplicate user names](#duplicate-user-names). A bad value logs a warning and uses `on`. Also on the Settings page |
 
 ### Notifications
 
@@ -311,11 +321,11 @@ Devices waiting to register are not visible to Headboard, so only pending accoun
 | `HEADBOARD_SMTP_TLS` | `starttls` | `starttls` (required, not opportunistic) or `implicit` |
 | `HEADBOARD_SMTP_USERNAME` / `HEADBOARD_SMTP_PASSWORD` | — | Optional AUTH PLAIN. The password is read from the environment only and never logged |
 | `HEADBOARD_SMTP_FROM` | — | Required with a host, e.g. `Headboard <headboard@example.com>` |
-| `HEADBOARD_KEY_REMINDER_ALL_KEYS` | `false` | Also watch API keys other than Headboard's own |
-| `HEADBOARD_KEY_REMINDER_INTERVAL` | `1h` | How often the keys are checked |
+| `HEADBOARD_KEY_REMINDER_ALL_KEYS` | `false` | Also watch API keys other than Headboard's own. Also on the Settings page |
+| `HEADBOARD_KEY_REMINDER_INTERVAL` | `1h` | How often the keys are checked (1m–24h). Also on the Settings page |
 | `HEADBOARD_SERVER_OFFLINE_AFTER` | `30m` | How long a tagged device is offline before *Server is offline* is raised; at least `5m` |
 | `HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN` | `6h` | A device that goes offline again within this long of its last e-mail is listed in-app only; `0` e-mails every episode. Survives a restart |
-| `HEADBOARD_SERVER_OFFLINE_SEVERITY` | `important` | `important` or `info`. Info is not e-mailed unless an admin turned on info e-mail, so a real outage is then in-app only too |
+| `HEADBOARD_SERVER_OFFLINE_SEVERITY` | `important` | `important` or `info`. Info is not e-mailed unless an admin turned on info e-mail, so a real outage is then in-app only too. Also on the Settings page |
 
 Tagged laptops and desktops that sleep go offline many times a day; raise the threshold, keep the
 cooldown, or set the severity to info. A bad value in these three logs a warning and uses the default;

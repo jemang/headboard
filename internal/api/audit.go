@@ -14,16 +14,17 @@ import (
 // auditCategories groups action families the way the activity page filters
 // them. A category can span families: keys covers both kinds of key.
 var auditCategories = map[string][]string{
-	"devices": {"device.", "registration."},
-	"policy":  {"policy."},
-	"people":  {"account.", "user."},
-	"keys":    {"apikey.", "preauthkey."},
-	"ssh":     {"ssh_"},
-	"signin":  {"auth.", "sudo.", "passkey."},
+	"devices":  {"device.", "registration."},
+	"policy":   {"policy."},
+	"people":   {"account.", "user."},
+	"keys":     {"apikey.", "preauthkey."},
+	"ssh":      {"ssh_"},
+	"signin":   {"auth.", "sudo.", "passkey."},
+	"settings": {"setting."},
 }
 
 type auditInput struct {
-	Category string `query:"category" doc:"devices, policy, people, keys, ssh or signin; empty for everything"`
+	Category string `query:"category" doc:"devices, policy, people, keys, ssh, signin or settings; empty for everything"`
 	Actor    string `query:"actor" doc:"exact actor label: an email, cli or agent:<name>"`
 	Before   int64  `query:"before" doc:"cursor from the previous page's next"`
 	Limit    int    `query:"limit" doc:"page size, at most 200" default:"50"`

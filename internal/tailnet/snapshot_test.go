@@ -648,3 +648,21 @@ func TestClientVersionsUnknownWithoutSource(t *testing.T) {
 		t.Fatal("no source configured, but the snapshot claims versions")
 	}
 }
+
+func TestClientVersionsTurnedOffDropsThem(t *testing.T) {
+	src := &fakeVersions{}
+	src.set(map[types.NodeID]string{1: "1.98.0"}, nil)
+
+	w := New(newFake(), time.Hour, quiet()).WithClientVersions(src, time.Hour)
+	w.Refresh(t.Context())
+
+	// A long interval: only RefreshClientVersions makes the next poll re-read.
+	src.set(nil, ErrClientVersionsOff)
+	w.RefreshClientVersions()
+	w.Refresh(t.Context())
+
+	snap, _ := w.Current()
+	if snap.ClientVersions || versionOf(snap, 1) != "" {
+		t.Fatalf("after turning off: known=%v laptop=%q", snap.ClientVersions, versionOf(snap, 1))
+	}
+}

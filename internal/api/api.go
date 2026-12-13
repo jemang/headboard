@@ -16,6 +16,7 @@ import (
 
 	"github.com/jemang/headboard/internal/hs"
 	"github.com/jemang/headboard/internal/notify"
+	"github.com/jemang/headboard/internal/settings"
 	"github.com/jemang/headboard/internal/store"
 	"github.com/jemang/headboard/internal/tailnet"
 )
@@ -87,6 +88,13 @@ type Deps struct {
 	// Passkeys registers passkeys on the caller's session. Nil, or one that
 	// reports them off, hides every passkey endpoint behind a 404.
 	Passkeys PasskeyService
+
+	// Settings are the owner-editable settings. Nil hides the endpoints.
+	Settings *settings.Service
+
+	// PasskeysUnavailable is why passkeys cannot be on whatever the setting
+	// says (the public URL cannot carry them); empty when they can.
+	PasskeysUnavailable string
 
 	// KeyReminder sends the test e-mail and counts e-mail recipients for the
 	// Keys page. Nil when SMTP is not configured.

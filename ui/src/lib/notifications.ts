@@ -10,21 +10,18 @@ export const SEVERITY: Record<Severity, { label: string; dot: string; text: stri
   info: { label: 'Info', dot: 'bg-muted-foreground/40', text: 'text-muted-foreground', tint: 'border-border bg-surface-1' },
 }
 
-export type NotificationFilter = 'all' | 'unread' | Severity
+/** A severity, or every one. Read state is its own switch, so "unread critical" is one choice away. */
+export type NotificationFilter = 'all' | Severity
 
 export const FILTERS: { id: NotificationFilter; label: string }[] = [
   { id: 'all', label: 'All' },
-  { id: 'unread', label: 'Unread' },
   { id: 'critical', label: 'Critical' },
   { id: 'important', label: 'Important' },
   { id: 'info', label: 'Info' },
 ]
 
-export function filterQuery(f: NotificationFilter): NotificationQuery {
-  if (f === 'all') return {}
-  if (f === 'unread') return { unread: true }
-
-  return { severity: f }
+export function filterQuery(f: NotificationFilter, unreadOnly = false): NotificationQuery {
+  return { ...(f === 'all' ? {} : { severity: f }), ...(unreadOnly ? { unread: true } : {}) }
 }
 
 /** "3 times since 09:12" for a merged notification, else nothing. */

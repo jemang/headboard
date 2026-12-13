@@ -249,6 +249,19 @@
   }
 }
 
+/* Unlayered so the component library's own button focus (a dark double ring)
+   cannot win: every control shows the same 2px teal outline. */
+.btn:focus-visible {
+  outline: 2px solid var(--color-accent-500);
+  outline-offset: 2px;
+}
+
+/* Checkboxes and radios take the brand colour, not the browser's blue. */
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--color-accent-600);
+}
+
 /* 16px stops iOS Safari zooming the page when a field takes focus. Unlayered
    on purpose: it has to beat the text-sm utility controls carry on desktop. */
 @media (max-width: 47.999rem) {
@@ -258,11 +271,12 @@
     font-size: 16px;
   }
 
-  /* Fields share the 40px phone control height. Inputs inside a token box are
-     marked .bare: the box around them is the field. */
+  /* Fields share the 44px phone control height (DESIGN.md, Thumb Floor).
+     Inputs inside a token box are marked .bare: the box around them is the
+     field. */
   select,
   input:not([type='checkbox']):not([type='radio']):not(.bare) {
-    min-height: 2.5rem;
+    min-height: 2.75rem;
   }
 }
 

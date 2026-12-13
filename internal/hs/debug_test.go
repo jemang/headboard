@@ -91,3 +91,21 @@ func TestDebugSendsKeyButNeverLogsIt(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestDebugDoesNotFollowRedirects(t *testing.T) {
+	var leaked bool
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { leaked = true }))
+	defer elsewhere.Close()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+"/steal?"+r.URL.RawQuery, http.StatusFound)
+	}))
+	defer srv.Close()
+
+	if _, err := NewDebug(srv.URL, "s3cret", time.Second).ClientVersions(context.Background()); err == nil {
+		t.Error("a redirect was treated as an answer")
+	}
+	if leaked {
+		t.Error("the redirect was followed, carrying the debug key")
+	}
+}

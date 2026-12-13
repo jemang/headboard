@@ -23,7 +23,8 @@ export function Bell({ unread, critical, onRail }: { unread: number; critical: n
           data-testid="bell-badge"
           className={cn(
             'absolute right-0.5 top-0.5 min-w-4.5 rounded-full px-1 text-center font-mono text-[0.625rem] font-semibold leading-4.5',
-            critical > 0 ? 'bg-danger text-white' : 'bg-attention text-slate-950',
+            // White on the light theme's dark amber (3.3:1 with ink); ink on the dark theme's bright amber.
+            critical > 0 ? 'bg-danger text-white' : 'bg-attention text-white dark:text-slate-950',
           )}
         >
           {badgeCount(unread)}

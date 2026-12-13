@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jemang/headboard/internal/hs"
@@ -53,8 +54,12 @@ type Checker struct {
 
 	// OwnPrefix is the prefix of the key Headboard itself uses. Never the key.
 	OwnPrefix string
-	// AllKeys also watches every other API key; off by default.
-	AllKeys bool
+	// AllKeys also watches every other API key; off by default. Asked each
+	// pass (the key reminder setting); nil means off.
+	AllKeys func() bool
+
+	reschedOnce sync.Once
+	resched     chan struct{}
 }
 
 type watched struct {
@@ -92,9 +97,25 @@ func (c *Checker) Check(ctx context.Context) {
 	}
 }
 
-// Run checks at once and then every interval until ctx ends. A panic in one
-// pass is logged and does not stop the loop or the process.
-func (c *Checker) Run(ctx context.Context, interval time.Duration) {
+// Reschedule restarts the wait from now with the current interval, so a
+// shorter interval does not first wait out the old one.
+func (c *Checker) Reschedule() {
+	select {
+	case c.reschedule() <- struct{}{}:
+	default:
+	}
+}
+
+func (c *Checker) reschedule() chan struct{} {
+	c.reschedOnce.Do(func() { c.resched = make(chan struct{}, 1) })
+
+	return c.resched
+}
+
+// Run checks at once and then every interval until ctx ends. interval is asked
+// after each pass, so a changed setting takes effect from the next wait. A
+// panic in one pass is logged and does not stop the loop or the process.
+func (c *Checker) Run(ctx context.Context, interval func() time.Duration) {
 	pass := func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -106,7 +127,7 @@ func (c *Checker) Run(ctx context.Context, interval time.Duration) {
 
 	pass()
 
-	t := time.NewTicker(interval)
+	t := time.NewTimer(interval())
 	defer t.Stop()
 
 	for {
@@ -115,6 +136,10 @@ func (c *Checker) Run(ctx context.Context, interval time.Duration) {
 			return
 		case <-t.C:
 			pass()
+			t.Reset(interval())
+		case <-c.reschedule():
+			t.Stop()
+			t.Reset(interval())
 		}
 	}
 }
@@ -131,7 +156,7 @@ func (c *Checker) watched(ctx context.Context) ([]watched, error) {
 	if listErr == nil {
 		for _, k := range keys {
 			own := c.OwnPrefix != "" && hs.APIKeyPrefix(k.Prefix) == c.OwnPrefix
-			if k.Expiration == nil || (!own && !c.AllKeys) {
+			if k.Expiration == nil || (!own && (c.AllKeys == nil || !c.AllKeys())) {
 				continue
 			}
 

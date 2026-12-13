@@ -35,6 +35,7 @@ import { Help } from './routes/Help'
 import { NotFound } from './routes/NotFound'
 import { Activity } from './routes/Activity'
 import { Notifications } from './routes/Notifications'
+import { Settings } from './routes/Settings'
 import { Bell } from './components/shell/Bell'
 import { useUnread } from './lib/useUnread'
 import { PinSetupScreen, SudoChip, SudoPromptHost } from './components/Sudo'
@@ -191,6 +192,7 @@ function Shell() {
           {route === 'keys' && <Keys me={user} />}
           {route === 'activity' && <Activity />}
           {route === 'notifications' && <Notifications />}
+          {route === 'settings' && <Settings />}
           {route === 'help' && <Help capabilities={user.capabilities} />}
           {route === 'account' && <Account me={user} />}
           {route === 'devices' && (
@@ -386,7 +388,7 @@ function Login({ error }: { error: unknown }) {
               autoComplete={passkeysShown ? 'username webauthn' : 'username'}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="h-10 w-full rounded-lg border border-border bg-surface-0 px-3 text-sm"
+              className="h-11 w-full rounded-lg border border-border bg-surface-0 px-3 text-sm"
             />
           </label>
 
@@ -397,14 +399,14 @@ function Login({ error }: { error: unknown }) {
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="h-10 w-full rounded-lg border border-border bg-surface-0 px-3 text-sm"
+              className="h-11 w-full rounded-lg border border-border bg-surface-0 px-3 text-sm"
             />
           </label>
 
           <button
             type="submit"
             disabled={signIn.isPending || email === '' || password === ''}
-            className="btn h-10 min-h-0 w-full rounded-lg border-0 bg-accent-700 px-3 text-sm font-semibold text-white shadow-none hover:bg-accent-600 disabled:opacity-50 dark:bg-accent-500 dark:text-slate-950 dark:hover:bg-accent-400"
+            className="btn h-11 min-h-0 w-full rounded-lg border-0 bg-accent-700 px-3 text-sm font-semibold text-white shadow-none hover:bg-accent-600 disabled:opacity-50 dark:bg-accent-500 dark:text-slate-950 dark:hover:bg-accent-400"
           >
             {signIn.isPending ? 'Signing in…' : 'Sign in'}
           </button>
@@ -425,7 +427,7 @@ function Login({ error }: { error: unknown }) {
 
             <a
               href={status.data.loginUrl ?? withBase('/auth/oidc')}
-              className="flex h-10 items-center justify-center rounded-lg border border-border px-3 text-center text-sm font-medium transition-colors hover:border-accent-500/40 hover:bg-surface-2"
+              className="flex h-11 items-center justify-center rounded-lg border border-border px-3 text-center text-sm font-medium transition-colors hover:border-accent-500/40 hover:bg-surface-2"
             >
               Sign in with your identity provider
             </a>

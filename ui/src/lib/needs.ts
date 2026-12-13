@@ -1,9 +1,11 @@
 import { versionNotice } from './versionNotice'
-import type { Account, ApiKey, Device, Health, SshAccess } from './api'
+import type { Account, ApiKey, Device, Health, PreAuthKey, SshAccess } from './api'
 import { apiKeyLifetime } from './apiKeyControls'
 import { clientVersionIssue } from './clientVersion'
+import { isOfflineServer } from './board'
+import { preAuthHardening } from './preAuthHardening'
 
-export type NeedKind = 'headscale' | 'apikey' | 'account' | 'route' | 'expired' | 'ssh' | 'client'
+export type NeedKind = 'headscale' | 'apikey' | 'account' | 'route' | 'expired' | 'ssh' | 'client' | 'server' | 'preauth'
 
 export interface NeedItem {
   id: string
@@ -30,6 +32,7 @@ export interface NeedsInput {
   accounts?: Account[]
   ssh?: SshAccess
   apiKeys?: ApiKey[]
+  preAuthKeys?: PreAuthKey[]
   /** the time the expiry math uses; Date.now() when left out */
   now?: number
 }
@@ -39,7 +42,7 @@ export interface NeedsInput {
  * already read. A missing input contributes nothing, so a query that is
  * still loading or failed never reads as "nothing to do" for its kind.
  */
-export function deriveNeeds({ capabilities, health, healthUnavailable, devices, accounts, ssh, apiKeys, now = Date.now() }: NeedsInput): NeedItem[] {
+export function deriveNeeds({ capabilities, health, healthUnavailable, devices, accounts, ssh, apiKeys, preAuthKeys, now = Date.now() }: NeedsInput): NeedItem[] {
   const can = (c: string) => capabilities.includes(c)
   const items: NeedItem[] = []
 
@@ -97,6 +100,35 @@ export function deriveNeeds({ capabilities, health, healthUnavailable, devices, 
     }
     if (can('view:all') && d.expired) {
       items.push({ id: `expired:${d.id}`, kind: 'expired', label: `${d.name} key expired`, detail: 'The device must re-authenticate.', to: `/devices?device=${d.id}` })
+    }
+  }
+
+  // Tagged servers are meant to stay up; an offline one is an outage someone
+  // should look at, not a status (laptops go offline all the time).
+  if (can('view:all')) {
+    const down = (devices ?? []).filter(isOfflineServer)
+    if (down.length > 0) {
+      items.push({
+        id: 'server:offline',
+        kind: 'server',
+        label: down.length === 1 ? `Server ${down[0].name} is offline` : `${down.length} servers are offline`,
+        detail: down.length === 1 ? 'A tagged device stopped answering Headscale.' : `${down.slice(0, 3).map((d) => d.name).join(', ')}${down.length > 3 ? ` and ${down.length - 3} more` : ''}.`,
+        to: '/devices?filter=servers-offline',
+      })
+    }
+  }
+
+  // Each active pre-auth key can enrol a device without anyone approving it.
+  if (can('manage:keys') && preAuthKeys) {
+    const { active } = preAuthHardening(preAuthKeys, new Date(now))
+    if (active.length > 0) {
+      items.push({
+        id: 'preauth:active',
+        kind: 'preauth',
+        label: `${active.length} pre-auth key${active.length === 1 ? ' can' : 's can'} enrol a device without approval`,
+        detail: 'Revoke them on the Keys page; devices join through Enrol a device instead.',
+        to: '/keys#preauth',
+      })
     }
   }
 

@@ -83,7 +83,7 @@ describe('Devices board grouping', () => {
     const html = render(owner, devices)
     expect(html.match(/<table/g)).toHaveLength(1)
     expect(html.match(/scope="rowgroup"/g)).toHaveLength(2)
-    expect(html).toContain('role="button"')
+    expect(html).toContain('data-row-open')
     expect(ascending(order(html, ['api-1', 'web-1', 'bob-desktop', 'alice-laptop']))).toBe(true)
   })
 

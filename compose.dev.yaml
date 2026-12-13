@@ -57,8 +57,8 @@ services:
       - '3000:3000'
     environment:
       HEADSCALE_URL: http://headscale-dev:8080
-      # The debug server stays inside the compose network (not published).
-      HEADSCALE_DEBUG_URL: http://headscale-dev:9090
+      # The debug server URL (http://headscale-dev:9090, not published) is set
+      # on the Settings page, so that page can be exercised in development.
       HEADSCALE_DEBUG_KEY: dev-debug-key-not-secret
       # Devices cannot resolve the compose service name; this is the address a
       # tailscale client on the host actually reaches.

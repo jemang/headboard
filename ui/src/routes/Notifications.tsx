@@ -6,15 +6,17 @@ import { api, type AppNotification } from '../lib/api'
 import { Link } from '../lib/router'
 import { cn } from '../lib/cn'
 import { Button, Empty, ErrorNote } from '../components/ui'
+import { Tip } from '../components/Tip'
 import { FILTERS, SEVERITY, emailNote, filterQuery, occurrenceLabel, shortTime, type NotificationFilter } from '../lib/notifications'
 
 /** The /notifications route: what Headboard raised for you, newest first. */
 export function Notifications() {
   const qc = useQueryClient()
   const [filter, setFilter] = useState<NotificationFilter>('all')
+  const [unreadOnly, setUnreadOnly] = useState(false)
   const list = useInfiniteQuery({
-    queryKey: ['notifications', filter],
-    queryFn: ({ pageParam }) => api.notifications({ ...filterQuery(filter), before: pageParam || undefined }),
+    queryKey: ['notifications', filter, unreadOnly],
+    queryFn: ({ pageParam }) => api.notifications({ ...filterQuery(filter, unreadOnly), before: pageParam || undefined }),
     initialPageParam: 0,
     getNextPageParam: (last) => last.next || undefined,
     refetchInterval: 60_000,
@@ -32,10 +34,12 @@ export function Notifications() {
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-display font-semibold lg:text-page">Notifications</h1>
-          <p className="max-w-3xl text-sm text-muted-foreground">
-            What Headboard raised for the admins: security events and things that need maintenance. Your read state is your
-            own. Choose which ones you also get by e-mail on your <Link to="/account#notifications" className="py-1 underline">Account</Link> page.
+          <h1 className="flex items-center gap-2 text-display font-semibold lg:text-page">
+            Notifications
+            <Tip label="About notifications" content="Security events and things that need maintenance, raised for every owner and admin. Your read state is your own." />
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Choose which ones you also get by e-mail on your <Link to="/account#notifications" className="py-1 underline">Account</Link> page.
           </p>
         </div>
         <Button icon={CheckCheck} disabled={readAll.isPending || items.every((n) => !needsAttention(n))} onClick={() => readAll.mutate()}>
@@ -43,7 +47,13 @@ export function Notifications() {
         </Button>
       </header>
 
-      <ChipRadios items={FILTERS} value={filter} onChange={setFilter} />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <ChipRadios items={FILTERS} value={filter} onChange={setFilter} />
+        <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm md:min-h-0">
+          <input type="checkbox" checked={unreadOnly} onChange={(e) => setUnreadOnly(e.target.checked)} />
+          Unread only
+        </label>
+      </div>
 
       {(readOne.error || readAll.error) && <ErrorNote error={readOne.error ?? readAll.error} />}
 
@@ -54,8 +64,8 @@ export function Notifications() {
       ) : items.length === 0 ? (
         <Empty
           icon={Bell}
-          title={filter === 'all' ? 'No notifications yet' : 'Nothing matches'}
-          hint={filter === 'all' ? 'Security events and maintenance warnings appear here as they happen.' : 'Try another filter.'}
+          title={filter === 'all' && !unreadOnly ? 'No notifications yet' : 'Nothing matches'}
+          hint={filter === 'all' && !unreadOnly ? 'Security events and maintenance warnings appear here as they happen.' : 'Try another filter.'}
         />
       ) : (
         <NotificationList
@@ -130,7 +140,7 @@ function NotificationRow({ n, onRead, now }: { n: AppNotification; onRead: (id: 
           <span className="text-muted-foreground">{shortTime(n.lastSeen, now)}</span>
           {repeats && <span className="text-muted-foreground">· {repeats}</span>}
           {n.resolvedAt && <span className="text-ok">· resolved</span>}
-          {unread && <span className="rounded-md bg-accent-500/15 px-1.5 py-0.5 font-medium text-accent-700 dark:text-accent-400">New</span>}
+          {unread && <span className="rounded-md bg-accent-500/10 px-1.5 py-0.5 font-semibold text-accent-700 dark:text-accent-400">New</span>}
         </div>
         <p className={cn('text-sm', unread ? 'font-semibold' : 'font-medium')}>{n.title}</p>
         {n.body && <p className="whitespace-pre-line text-sm text-muted-foreground">{n.body}</p>}

@@ -8,7 +8,7 @@ export const POLICY_TABS: { id: PolicyTab; label: string }[] = [
   { id: 'groups', label: 'Groups' },
   { id: 'tags', label: 'Tags' },
   { id: 'hosts', label: 'Hosts' },
-  { id: 'ssh', label: 'SSH' },
+  { id: 'ssh', label: 'SSH rules' },
   { id: 'auto', label: 'Routing approvals' },
   { id: 'tests', label: 'Tests' },
   { id: 'raw', label: 'Raw HuJSON' },
