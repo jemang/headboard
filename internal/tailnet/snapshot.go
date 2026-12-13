@@ -13,11 +13,13 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/juanfont/headscale/hscontrol/types"
+	"tailscale.com/tailcfg"
 
 	"github.com/jemang/headboard/internal/hs"
 	"github.com/jemang/headboard/internal/policy"
@@ -42,6 +44,11 @@ type Snapshot struct {
 	// PolicyErr is why the policy did not compile, on one line. Empty when
 	// Manager is set, and also when there is no policy at all.
 	PolicyErr string
+
+	// ClientVersions is true when Nodes carry Tailscale client versions
+	// (Hostinfo.IPNVersion): a version source is configured and has answered
+	// at least once. False means the versions are unknown, not absent.
+	ClientVersions bool
 
 	// Revision increments whenever anything changed. Browsers use it to
 	// tell a real change from a keepalive.
@@ -124,6 +131,30 @@ type Watcher struct {
 	subsMu sync.Mutex
 	subs   map[int]chan Snapshot
 	nextID int
+
+	// The client-version cache. Only fetch touches it, under pollMu.
+	versionSrc   ClientVersionSource
+	versionEvery time.Duration
+	versionAt    time.Time
+	versions     map[types.NodeID]string
+	versionsOK   bool
+	versionErr   string
+}
+
+// ClientVersionSource reports each node's Tailscale client version. Headscale's
+// REST API does not, so this is a separate, optional source (hs.Debug).
+type ClientVersionSource interface {
+	ClientVersions(ctx context.Context) (map[types.NodeID]string, error)
+}
+
+// WithClientVersions adds a client-version source, asked at most once per
+// every. Client versions change only when someone upgrades a node, so there is
+// no point fetching every node's full record on each poll. Call before Run.
+func (w *Watcher) WithClientVersions(src ClientVersionSource, every time.Duration) *Watcher {
+	w.versionSrc = src
+	w.versionEvery = every
+
+	return w
 }
 
 // New builds a watcher. Nothing is fetched until Run.
@@ -292,12 +323,15 @@ func (w *Watcher) fetch(ctx context.Context) (*Snapshot, error) {
 		return nil, err
 	}
 
+	nodes = w.applyClientVersions(ctx, nodes)
+
 	snap := &Snapshot{
-		Nodes:        nodes,
-		Users:        users,
-		Policy:       pol,
-		PolicySHA256: SHA256(pol.HuJSON),
-		FetchedAt:    time.Now(),
+		Nodes:          nodes,
+		Users:          users,
+		Policy:         pol,
+		PolicySHA256:   SHA256(pol.HuJSON),
+		ClientVersions: w.versionsOK,
+		FetchedAt:      time.Now(),
 	}
 
 	// An empty policy is legitimate on a fresh Headscale: there is simply
@@ -316,6 +350,62 @@ func (w *Watcher) fetch(ctx context.Context) (*Snapshot, error) {
 	}
 
 	return snap, nil
+}
+
+// applyClientVersions returns nodes with the cached client versions copied in,
+// refreshing the cache when it is due. The slice and each Hostinfo are copied,
+// never written in place: they may be shared with the previous snapshot, and
+// changing those would hide the change from sameNodes. It is fail-open: a failed refresh keeps the last
+// good versions, and with none the device list still loads without them. The
+// failure is logged once per distinct error, not on every refresh.
+func (w *Watcher) applyClientVersions(ctx context.Context, nodes []types.Node) []types.Node {
+	if w.versionSrc == nil {
+		return nodes
+	}
+
+	if w.versionAt.IsZero() || time.Since(w.versionAt) >= w.versionEvery {
+		w.versionAt = time.Now()
+
+		got, err := w.versionSrc.ClientVersions(ctx)
+		if err != nil {
+			if msg := err.Error(); msg != w.versionErr {
+				w.versionErr = msg
+				w.log.Warn("could not read Tailscale client versions from the Headscale debug server", "err", err)
+			}
+		} else {
+			if w.versionErr != "" {
+				w.log.Info("reading Tailscale client versions again")
+			}
+
+			w.versionErr = ""
+			w.versions = got
+			w.versionsOK = true
+		}
+	}
+
+	if len(w.versions) == 0 {
+		return nodes
+	}
+
+	out := slices.Clone(nodes)
+
+	for i := range out {
+		v, ok := w.versions[out[i].ID]
+		if !ok {
+			continue
+		}
+
+		// A node that never advertised routes has no synthesised Hostinfo.
+		var hi tailcfg.Hostinfo
+		if out[i].Hostinfo != nil {
+			hi = *out[i].Hostinfo
+		}
+
+		hi.IPNVersion = v
+		out[i].Hostinfo = &hi
+	}
+
+	return out
 }
 
 // oneLine flattens a multi-error into one line for display. The policy engine

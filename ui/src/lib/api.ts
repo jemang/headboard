@@ -341,6 +341,8 @@ export interface Device {
   approvedRoutes?: string[]
   subnetRoutes?: string[]
   exitNode: boolean
+  /** the Tailscale version the device last reported; absent when unknown */
+  clientVersion?: string
   mine: boolean
 }
 
@@ -673,7 +675,8 @@ export const api = {
     send<void>('DELETE', `/api/me/passkeys/${id}`, password ? { password } : undefined),
   removeAccountPasskeys: (id: number) => send<{ removed: number }>('DELETE', `/api/accounts/${id}/passkeys`),
 
-  devices: () => request<{ devices: Device[]; revision: number }>('/api/devices'),
+  /** clientVersions: Headboard can read client versions (HEADSCALE_DEBUG_URL is set and answering) */
+  devices: () => request<{ devices: Device[]; revision: number; clientVersions?: boolean }>('/api/devices'),
   device: (id: number) => request<Device>(`/api/devices/${id}`),
   deviceRules: (id: number) => request<DeviceRules>(`/api/devices/${id}/rules`),
   renameDevice: (id: number, name: string) =>

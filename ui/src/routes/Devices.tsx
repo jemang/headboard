@@ -21,8 +21,9 @@ import { useStatusFlips, type FlipField } from '../lib/statusFlip'
 import { useHashScroll } from '../lib/useHashScroll'
 import { FlipStatus } from '../components/FlipStatus'
 import { Tabs } from '../components/Tabs'
-import { Laptop, Search, Trash2, Pencil, TimerReset, Check, X, Tag, ArrowRightLeft } from 'lucide-react'
+import { Laptop, Search, Trash2, Pencil, TimerReset, Check, X, Tag, ArrowRightLeft, TriangleAlert } from 'lucide-react'
 import { cn } from '../lib/cn'
+import { clientVersionIssue, shortVersion, type ClientVersionIssue } from '../lib/clientVersion'
 import { tagIssues, tagsToSave } from '../lib/tagEdit'
 import { registrationIdHint } from '../lib/formHints'
 import { reassignCommand } from '../lib/serverRegistrationCommand'
@@ -113,6 +114,9 @@ export function Devices({ me, needs }: { me: Me; needs: NeedItem[] }) {
   const open = (id: number) => navigate(`/devices?device=${id}`)
   const close = () => navigate('/devices', { replace: true })
   const filtered = query !== '' || filter !== 'all'
+  // Only when Headboard can read client versions: a column of dashes says nothing.
+  const versions = Boolean(devices.data?.clientVersions)
+  const server = health.data?.headscaleServerVersion
   const missing = selected !== null && devices.isSuccess && !all.some((d) => d.id === selected)
 
   if (devices.error && !devices.data) return <ErrorNote error={devices.error} />
@@ -155,16 +159,18 @@ export function Devices({ me, needs }: { me: Me; needs: NeedItem[] }) {
         </div>
       )}
 
-      <FilterRow query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} sort={sort} setSort={setSort} admin={admin} />
+      <FilterRow query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} sort={sort} setSort={setSort} admin={admin} versions={versions} />
 
       {admin ? (
-        <DeviceBoard rows={rows} sort={sort} flips={flips} wide={wide} pending={devices.isPending} filtered={filtered} onSelect={open} />
+        <DeviceBoard rows={rows} sort={sort} flips={flips} wide={wide} pending={devices.isPending} filtered={filtered} onSelect={open} versions={versions} server={server} />
       ) : (
         <>
           <Section title="My devices" actions={<span className="text-xs text-muted-foreground">machines owned by you</span>}>
             <DeviceBoard
               rows={rows.filter((device) => device.mine)}
               sort={sort}
+              versions={versions}
+              server={server}
               headingLevel="h3"
               flips={flips}
               wide={wide}
@@ -207,6 +213,7 @@ function FilterRow({
   sort,
   setSort,
   admin,
+  versions,
 }: {
   query: string
   setQuery: (v: string) => void
@@ -215,6 +222,8 @@ function FilterRow({
   sort: DeviceSort
   setSort: (s: DeviceSort) => void
   admin: boolean
+  /** client versions are known, so sorting by them means something */
+  versions: boolean
 }) {
   // Members only see online/offline: routes, expiry and tags are operator facts.
   const chips = admin ? FILTERS : FILTERS.filter((f) => f.id === 'all' || f.id === 'online' || f.id === 'offline')
@@ -242,7 +251,7 @@ function FilterRow({
             onChange={(e) => setSort(e.target.value as DeviceSort)}
             className="h-10 rounded-lg border border-border bg-surface-1 px-2 text-sm text-foreground md:h-9"
           >
-            {SORTS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+            {SORTS.filter((o) => o.id !== 'version' || versions || sort === 'version').map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
         </label>
         {/* The choice is remembered, so going back to Default is one click. */}
@@ -285,6 +294,8 @@ function DeviceBoard({
   onSelect,
   headingLevel = 'h2',
   emptyHint = 'Enrol one from the Keys page to see it here.',
+  versions = false,
+  server,
 }: {
   rows: Device[]
   sort: DeviceSort
@@ -297,6 +308,10 @@ function DeviceBoard({
   headingLevel?: 'h2' | 'h3'
   /** What to do when there are none; an unlinked member cannot enrol yet. */
   emptyHint?: string
+  /** client versions are known: show the Tailscale column */
+  versions?: boolean
+  /** the Headscale server version the client versions are judged against */
+  server?: string
 }) {
   const full = useMediaQuery(XL)
   const baseId = useId()
@@ -340,7 +355,7 @@ function DeviceBoard({
                     key={d.id}
                     title={d.name}
                     trailing={status(d)}
-                    meta={<><span className="font-mono">{d.ips[0] ?? ''}</span>{!d.online && <> · {lastSeen(d)}</>} · {d.owner ?? 'tagged'}</>}
+                    meta={<><span className="font-mono">{d.ips[0] ?? ''}</span>{!d.online && <> · {lastSeen(d)}</>} · {d.owner ?? 'tagged'}{versions && d.clientVersion && <> · <span className="font-mono">{shortVersion(d.clientVersion)}</span></>}{versions && <VersionIssue d={d} server={server} lead />}</>}
                     onOpen={() => onSelect(d.id)}
                     openLabel={`Open ${d.name}`}
                     rowKey={String(d.id)}
@@ -357,7 +372,12 @@ function DeviceBoard({
 
   // Between md and xl the sidebar leaves too little room for six columns;
   // routes and last seen stay in the sheet and the needs list there.
-  const cols = full ? ['Device', 'Status', 'Addresses', 'Owner', 'Routes', 'Last seen'] : ['Device', 'Status', 'Addresses', 'Owner']
+  // The Tailscale column shows at every table width: the version is the point,
+  // not just the problem badge.
+  const tailscale = versions ? ['Tailscale'] : []
+  const cols = full
+    ? ['Device', 'Status', 'Addresses', 'Owner', ...tailscale, 'Routes', 'Last seen']
+    : ['Device', 'Status', 'Addresses', 'Owner', ...tailscale]
 
   if (pending || rows.length === 0) {
     return (
@@ -403,6 +423,7 @@ function DeviceBoard({
                 </div>
               </Cell>
               <Cell muted><div className="max-w-40 truncate xl:max-w-48 2xl:max-w-56" title={d.owner}>{d.owner ?? <span className="text-xs">tagged</span>}</div></Cell>
+              {versions && <Cell><ClientVersion d={d} server={server} /></Cell>}
               {full && <Cell>
                 <div className="flex flex-wrap gap-1">
                   <RouteBadges d={d} />
@@ -417,6 +438,81 @@ function DeviceBoard({
       ))}
     </Table>
     </div>
+  )
+}
+
+/**
+ * The release the client reported (full build on hover), with a warning icon
+ * when this Headscale cannot serve it properly. The reason is in the icon's
+ * tooltip; the drawer (`explain`) also writes it out.
+ */
+function ClientVersion({ d, server, explain }: { d: Device; server?: string; explain?: boolean }) {
+  if (!d.clientVersion) return <span className="text-xs text-muted-foreground" title="This device has not reported a Tailscale version">—</span>
+  const issue = clientVersionIssue(d.clientVersion, server)
+
+  return (
+    <span className="flex flex-col items-start gap-1">
+      <span className="inline-flex items-center gap-1.5">
+        <span className="font-mono text-xs" title={d.clientVersion}>{shortVersion(d.clientVersion)}</span>
+        {issue && <IssueIcon issue={issue} />}
+      </span>
+      {explain && issue && <span className="text-xs text-muted-foreground">{issue.detail}</span>}
+    </span>
+  )
+}
+
+/**
+ * A warning icon whose tooltip opens on hover and on keyboard focus. The tip is
+ * position: fixed, so the table's overflow-x box cannot clip it, and is kept
+ * inside the viewport horizontally.
+ */
+function IssueIcon({ issue }: { issue: ClientVersionIssue }) {
+  const [tip, setTip] = useState<{ x: number; y: number } | null>(null)
+  const id = useId()
+  const show = (e: { currentTarget: HTMLElement }) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    const half = 136
+    setTip({ x: Math.min(Math.max(r.left + r.width / 2, half + 8), window.innerWidth - half - 8), y: r.bottom + 6 })
+  }
+
+  return (
+    <span
+      tabIndex={0}
+      role="img"
+      aria-label={issue.label}
+      aria-describedby={tip ? id : undefined}
+      onMouseEnter={show}
+      onFocus={show}
+      onMouseLeave={() => setTip(null)}
+      onBlur={() => setTip(null)}
+      className={cn('inline-flex rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500', issue.tone === 'danger' ? 'text-danger' : 'text-warn')}
+    >
+      <TriangleAlert aria-hidden className="size-4" strokeWidth={1.75} />
+      {tip && (
+        <span
+          id={id}
+          role="tooltip"
+          style={{ left: tip.x, top: tip.y }}
+          className="pointer-events-none fixed z-50 w-68 -translate-x-1/2 rounded-md border border-border bg-surface-1 px-3 py-2 text-xs font-normal leading-relaxed text-foreground shadow-card"
+        >
+          <span className={cn('block font-medium', issue.tone === 'danger' ? 'text-danger' : 'text-warn')}>{issue.label}</span>
+          {issue.detail}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** The phone row's words for a version problem (no hover on touch); nothing otherwise. `lead` adds the " · ". */
+function VersionIssue({ d, server, lead }: { d: Device; server?: string; lead?: boolean }) {
+  const issue = clientVersionIssue(d.clientVersion, server)
+  if (!issue) return null
+
+  return (
+    <>
+      {lead && ' · '}
+      <span title={issue.detail}><Badge tone={issue.tone}>{issue.label}</Badge></span>
+    </>
   )
 }
 
@@ -559,6 +655,7 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
   // Same query the Access control page uses, so the suggestion list is the
   // tagOwners actually declared in policy rather than freehand guessing.
   const policy = useQuery(policyQuery(me.capabilities))
+  const health = useQuery({ queryKey: ['health'], queryFn: api.health })
   const knownTags = policy.data?.tokens.tags ?? []
   const issues = editingTags === null ? [] : tagIssues(tagsToSave(editingTags, tagDraft), policy.data ? knownTags : undefined)
   const suggestions = editingTags === null ? [] : tagSuggestions(knownTags, tagDraft, editingTags)
@@ -734,6 +831,11 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
               ) : '—'}
             </Field>
             <Field label="Last seen">{d.lastSeen ? new Date(d.lastSeen).toLocaleString() : '—'}</Field>
+            {d.clientVersion && (
+              <Field label="Tailscale" wide={clientVersionIssue(d.clientVersion, health.data?.headscaleServerVersion) !== null}>
+                <ClientVersion d={d} server={health.data?.headscaleServerVersion} explain />
+              </Field>
+            )}
             <Field label="Key expiry">
               {d.expiry ? new Date(d.expiry).toLocaleString() : 'never expires'}
             </Field>

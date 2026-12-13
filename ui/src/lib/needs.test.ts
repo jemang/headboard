@@ -107,4 +107,28 @@ describe('a rejected API key', () => {
     const items = deriveNeeds({ capabilities: ['manage:keys'], health: { ...health, headscaleState: 'stale', headscaleReason: 'error' } })
     expect(items[0]).toMatchObject({ id: 'headscale:error', label: 'Headscale is answering with errors' })
   })
+
+  it('groups devices on Tailscale 1.106+ into one item while Headscale is before 0.29.8', () => {
+    const devices = [
+      device({ id: 1, name: 'a', clientVersion: '1.106.4-t88274021a' }),
+      device({ id: 2, name: 'b', clientVersion: '1.106.4' }),
+      device({ id: 3, name: 'c', clientVersion: '1.98.0' }),
+    ]
+    const items = deriveNeeds({ capabilities: all, health, devices })
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({ id: 'client:peers', kind: 'client', to: '/devices?sort=version' })
+    expect(items[0].label).toBe('2 devices run Tailscale 1.106+ on Headscale 0.29.3')
+    expect(items[0].detail).toContain('Affected: a, b.')
+  })
+
+  it('drops the 1.106 item once Headscale is 0.29.8, and flags clients below 1.80', () => {
+    const upgraded = { ...health, headscaleServerVersion: 'v0.29.8' }
+    const devices = [device({ id: 1, name: 'a', clientVersion: '1.106.4' }), device({ id: 2, name: 'old', clientVersion: '1.78.0' })]
+    const items = deriveNeeds({ capabilities: all, health: upgraded, devices })
+    expect(items.map((i) => i.id)).toEqual(['client:old'])
+  })
+
+  it('keeps client versions from members', () => {
+    expect(deriveNeeds({ capabilities: [], health, devices: [device({ clientVersion: '1.106.4' })] })).toEqual([])
+  })
 })

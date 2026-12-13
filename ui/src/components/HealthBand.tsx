@@ -45,6 +45,10 @@ export function HealthBand({
       {/* The phone header already says whether Headscale is up. */}
       <span className="hidden items-center gap-2.5 md:inline-flex">
         <HealthWord health={health} unavailable={unavailable} />
+        {/* The server's own answer, not the version Headboard was built against. */}
+        {health?.headscaleServerVersion && (
+          <span className="font-mono text-xs text-muted-foreground" title="Headscale server version">{health.headscaleServerVersion}</span>
+        )}
         <span aria-hidden className="text-muted-foreground">·</span>
       </span>
       <span>

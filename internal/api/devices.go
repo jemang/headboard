@@ -38,6 +38,11 @@ type Device struct {
 	SubnetRoutes     []string `json:"subnetRoutes,omitempty"`
 	ExitNode         bool     `json:"exitNode"`
 
+	// ClientVersion is the Tailscale version the device last reported, as
+	// it reported it (e.g. 1.106.4-t88274021a-g0d21e28df). Empty when it is
+	// unknown: see devicesOutput.ClientVersions.
+	ClientVersion string `json:"clientVersion,omitempty"`
+
 	// Mine is true when the caller owns this device, so the UI can show the
 	// self-service actions without a second request.
 	Mine bool `json:"mine"`
@@ -54,6 +59,11 @@ type devicesOutput struct {
 		// Stale is true when the last poll of Headscale failed and this
 		// is the previous snapshot.
 		Stale bool `json:"stale"`
+
+		// ClientVersions is true when Headboard can read client versions
+		// (HEADSCALE_DEBUG_URL is set and the debug server answered), so an
+		// empty clientVersion means the device never reported one.
+		ClientVersions bool `json:"clientVersions"`
 	}
 }
 
@@ -88,6 +98,7 @@ func init() {
 
 			out := &devicesOutput{}
 			out.Body.Revision = snap.Revision
+			out.Body.ClientVersions = snap.ClientVersions
 			out.Body.Devices = []Device{}
 
 			for _, n := range snap.Nodes {
@@ -235,6 +246,8 @@ func toDevice(n types.Node, p auth.Principal) Device {
 	}
 
 	if n.Hostinfo != nil {
+		d.ClientVersion = n.Hostinfo.IPNVersion
+
 		for _, r := range n.Hostinfo.RoutableIPs {
 			d.AdvertisedRoutes = append(d.AdvertisedRoutes, r.String())
 		}

@@ -42,6 +42,19 @@ type Config struct {
 	// `headscale apikeys create`. It never leaves this process.
 	HeadscaleAPIKey string
 
+	// HeadscaleDebugURL is Headscale's debug server (its metrics_listen_addr,
+	// e.g. http://headscale:9090), read for each node's Tailscale client
+	// version: the v0.29.x REST API does not return hostinfo. Empty turns the
+	// client-version column off. The debug server answers only private and
+	// tailnet addresses, and exposes every node, so never publish its port.
+	HeadscaleDebugURL string
+
+	// HeadscaleDebugKey is sent as ?debugkey= to the debug server, which
+	// accepts it when it equals the file at Headscale's TS_DEBUG_KEY_PATH.
+	// Without it, Headscale must trust Headboard's address instead
+	// (TS_DEBUG_TRUSTED_CIDRS or TS_ALLOW_DEBUG_IP).
+	HeadscaleDebugKey string
+
 	// PollInterval is how often the tailnet snapshot is refreshed from
 	// Headscale. Headscale exposes no event stream, so this is the staleness
 	// bound for node online/offline state.
@@ -279,19 +292,21 @@ func (c Config) SecureCookies() bool {
 // Load reads configuration from the environment and validates it.
 func Load() (Config, error) {
 	c := Config{
-		Addr:             env("HEADBOARD_ADDR", ":3000"),
-		HeadscaleURL:     strings.TrimRight(os.Getenv("HEADSCALE_URL"), "/"),
-		HeadscaleAPIKey:  os.Getenv("HEADSCALE_API_KEY"),
-		DatabaseURL:      env("DATABASE_URL", "headboard.db"),
-		AdminEmail:       env("HEADBOARD_ADMIN_EMAIL", "admin@headboard.local"),
-		AdminReset:       envBool("HEADBOARD_ADMIN_RESET", false),
-		PublicURL:        strings.TrimRight(env("HEADBOARD_PUBLIC_URL", "http://127.0.0.1:3000"), "/"),
-		OIDCIssuer:       os.Getenv("OIDC_ISSUER"),
-		OIDCClientID:     os.Getenv("OIDC_CLIENT_ID"),
-		OIDCClientSecret: os.Getenv("OIDC_CLIENT_SECRET"),
-		Dev:              envBool("HEADBOARD_DEV", false),
-		DevUIProxy:       devUIProxy(),
-		AgentDir:         env("HEADBOARD_AGENT_DIR", "/usr/local/share/headboard/agent"),
+		Addr:              env("HEADBOARD_ADDR", ":3000"),
+		HeadscaleURL:      strings.TrimRight(os.Getenv("HEADSCALE_URL"), "/"),
+		HeadscaleAPIKey:   os.Getenv("HEADSCALE_API_KEY"),
+		HeadscaleDebugURL: strings.TrimRight(os.Getenv("HEADSCALE_DEBUG_URL"), "/"),
+		HeadscaleDebugKey: os.Getenv("HEADSCALE_DEBUG_KEY"),
+		DatabaseURL:       env("DATABASE_URL", "headboard.db"),
+		AdminEmail:        env("HEADBOARD_ADMIN_EMAIL", "admin@headboard.local"),
+		AdminReset:        envBool("HEADBOARD_ADMIN_RESET", false),
+		PublicURL:         strings.TrimRight(env("HEADBOARD_PUBLIC_URL", "http://127.0.0.1:3000"), "/"),
+		OIDCIssuer:        os.Getenv("OIDC_ISSUER"),
+		OIDCClientID:      os.Getenv("OIDC_CLIENT_ID"),
+		OIDCClientSecret:  os.Getenv("OIDC_CLIENT_SECRET"),
+		Dev:               envBool("HEADBOARD_DEV", false),
+		DevUIProxy:        devUIProxy(),
+		AgentDir:          env("HEADBOARD_AGENT_DIR", "/usr/local/share/headboard/agent"),
 	}
 
 	poll, err := time.ParseDuration(env("HEADBOARD_POLL_INTERVAL", "5s"))
@@ -439,6 +454,14 @@ func (c Config) validate() error {
 
 	if c.HeadscaleAPIKey == "" {
 		errs = append(errs, errors.New("HEADSCALE_API_KEY is required (headscale apikeys create)"))
+	}
+
+	if c.HeadscaleDebugURL != "" {
+		if u, err := url.Parse(c.HeadscaleDebugURL); err != nil {
+			errs = append(errs, fmt.Errorf("HEADSCALE_DEBUG_URL: %w", err))
+		} else if u.Scheme != "http" && u.Scheme != "https" {
+			errs = append(errs, fmt.Errorf("HEADSCALE_DEBUG_URL: want http or https scheme, got %q", u.Scheme))
+		}
 	}
 
 	if c.PollInterval < time.Second {

@@ -1,8 +1,9 @@
 import { versionNotice } from './versionNotice'
 import type { Account, ApiKey, Device, Health, SshAccess } from './api'
 import { apiKeyLifetime } from './apiKeyControls'
+import { clientVersionIssue } from './clientVersion'
 
-export type NeedKind = 'headscale' | 'apikey' | 'account' | 'route' | 'expired' | 'ssh'
+export type NeedKind = 'headscale' | 'apikey' | 'account' | 'route' | 'expired' | 'ssh' | 'client'
 
 export interface NeedItem {
   id: string
@@ -99,6 +100,41 @@ export function deriveNeeds({ capabilities, health, healthUnavailable, devices, 
     }
   }
 
+  // One line per kind of version trouble, not one per device: the fix
+  // (upgrade Headscale, or the old clients) is the same for all of them.
+  if (can('view:all')) {
+    const byKind = new Map<string, { label: string; detail: string; names: string[] }>()
+    for (const d of devices ?? []) {
+      const issue = clientVersionIssue(d.clientVersion, health?.headscaleServerVersion)
+      if (!issue) continue
+      const group = byKind.get(issue.kind) ?? { label: '', detail: issue.detail, names: [] }
+      group.names.push(d.name)
+      byKind.set(issue.kind, group)
+    }
+    const peers = byKind.get('peers')
+    if (peers) {
+      const n = peers.names.length
+      items.push({
+        id: 'client:peers',
+        kind: 'client',
+        label: `${n} device${n === 1 ? ' runs' : 's run'} Tailscale 1.106+ on Headscale ${health?.headscaleServerVersion}`,
+        detail: `${peers.detail} ${listNames(peers.names)}`,
+        to: '/devices?sort=version',
+      })
+    }
+    const old = byKind.get('old')
+    if (old) {
+      const n = old.names.length
+      items.push({
+        id: 'client:old',
+        kind: 'client',
+        label: `${n} device${n === 1 ? ' runs' : 's run'} Tailscale older than 1.80 and cannot connect`,
+        detail: `${old.detail} ${listNames(old.names)}`,
+        to: '/devices?sort=version',
+      })
+    }
+  }
+
   if (can('manage:ssh')) {
     for (const s of ssh?.servers ?? []) {
       if (s.binding?.state !== 'suspended') continue
@@ -107,4 +143,10 @@ export function deriveNeeds({ capabilities, health, healthUnavailable, devices, 
   }
 
   return items
+}
+
+/** "Affected: a, b, c and 4 more." */
+function listNames(names: string[]): string {
+  const shown = names.slice(0, 3).join(', ')
+  return `Affected: ${shown}${names.length > 3 ? ` and ${names.length - 3} more` : ''}.`
 }

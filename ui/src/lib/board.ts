@@ -1,7 +1,8 @@
 import type { Device } from './api'
+import { compareVersions } from './clientVersion'
 
 export type DeviceFilter = 'all' | 'online' | 'offline' | 'routes' | 'expiring' | 'expired' | 'tagged' | 'servers-offline'
-export type DeviceSort = 'default' | 'name' | 'lastSeen' | 'status'
+export type DeviceSort = 'default' | 'name' | 'lastSeen' | 'status' | 'version'
 
 export const FILTERS: { id: DeviceFilter; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -36,6 +37,7 @@ export const SORTS: { id: DeviceSort; label: string }[] = [
   { id: 'name', label: 'Name' },
   { id: 'lastSeen', label: 'Last seen' },
   { id: 'status', label: 'Status' },
+  { id: 'version', label: 'Tailscale version' },
 ]
 
 /**
@@ -74,6 +76,8 @@ const order: Record<DeviceSort, (a: Device, b: Device) => number> = {
   status: (a, b) => rank(a) - rank(b) || byName(a, b),
   // Infinity - Infinity is NaN for two online devices; fall through to name.
   lastSeen: (a, b) => (seen(b) - seen(a)) || byName(a, b),
+  // Oldest client first: those are the ones to upgrade.
+  version: (a, b) => compareVersions(a.clientVersion, b.clientVersion) || byName(a, b),
 }
 
 /**
@@ -90,7 +94,8 @@ export function boardRows(devices: Device[], query: string, filter: DeviceFilter
       || d.name.toLowerCase().includes(q)
       || (d.owner ?? '').toLowerCase().includes(q)
       || (d.tags ?? []).some((t) => t.toLowerCase().includes(q))
-      || d.ips.some((ip) => ip.includes(q)))
+      || d.ips.some((ip) => ip.includes(q))
+      || (d.clientVersion ?? '').startsWith(q))
     .sort(order[sort])
 }
 

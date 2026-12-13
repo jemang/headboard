@@ -569,3 +569,82 @@ func TestConnectionStatusNamesTheCause(t *testing.T) {
 		t.Errorf("key rejected: %+v", st)
 	}
 }
+
+// fakeVersions serves client versions the test sets, or an error.
+type fakeVersions struct {
+	mu       sync.Mutex
+	versions map[types.NodeID]string
+	err      error
+}
+
+func (f *fakeVersions) set(v map[types.NodeID]string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.versions, f.err = v, err
+}
+
+func (f *fakeVersions) ClientVersions(context.Context) (map[types.NodeID]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.versions, f.err
+}
+
+func versionOf(s *Snapshot, id types.NodeID) string {
+	for _, n := range s.Nodes {
+		if n.ID == id && n.Hostinfo != nil {
+			return n.Hostinfo.IPNVersion
+		}
+	}
+
+	return ""
+}
+
+func TestClientVersionsFlowIntoSnapshot(t *testing.T) {
+	f := newFake()
+	src := &fakeVersions{}
+	src.set(map[types.NodeID]string{1: "1.98.0"}, nil)
+
+	// every=0: refresh on each poll, so the test drives it with Refresh.
+	w := New(f, time.Hour, quiet()).WithClientVersions(src, 0)
+
+	w.Refresh(t.Context())
+	first, _ := w.Current()
+
+	if !first.ClientVersions || versionOf(first, 1) != "1.98.0" || versionOf(first, 2) != "" {
+		t.Fatalf("first snapshot: known=%v laptop=%q web=%q", first.ClientVersions, versionOf(first, 1), versionOf(first, 2))
+	}
+
+	// An upgrade is a change a browser must hear about.
+	src.set(map[types.NodeID]string{1: "1.106.4"}, nil)
+	w.Refresh(t.Context())
+	second, _ := w.Current()
+
+	if second.Revision == first.Revision || versionOf(second, 1) != "1.106.4" {
+		t.Fatalf("after upgrade: revision %d→%d, laptop=%q", first.Revision, second.Revision, versionOf(second, 1))
+	}
+
+	if versionOf(first, 1) != "1.98.0" {
+		t.Fatalf("the earlier snapshot was rewritten: %q", versionOf(first, 1))
+	}
+
+	// A failing source keeps the last good versions and does not fail the poll.
+	src.set(nil, errors.New("debug server refused"))
+	w.Refresh(t.Context())
+	third, err := w.Current()
+
+	if err != nil || !third.ClientVersions || versionOf(third, 1) != "1.106.4" || third.Revision != second.Revision {
+		t.Fatalf("after source failure: err=%v known=%v laptop=%q revision %d→%d", err, third.ClientVersions, versionOf(third, 1), second.Revision, third.Revision)
+	}
+}
+
+func TestClientVersionsUnknownWithoutSource(t *testing.T) {
+	w := New(newFake(), time.Hour, quiet())
+	w.Refresh(t.Context())
+	snap, _ := w.Current()
+
+	if snap.ClientVersions {
+		t.Fatal("no source configured, but the snapshot claims versions")
+	}
+}

@@ -12,11 +12,15 @@ services:
   headscale-dev:
     image: ghcr.io/juanfont/headscale:v0.29.3
     command: serve
+    environment:
+      TS_DEBUG_KEY_PATH: /etc/headscale/debug.key
     ports:
       - '127.0.0.1:8080:8080'
     volumes:
       - ./dev/headscale/config.yaml:/etc/headscale/config.yaml:ro
       - ./dev/headscale/derp.yaml:/etc/headscale/derp.yaml:ro
+      # Unlocks /debug/<page> for ?debugkey= (Headboard reads client versions).
+      - ./dev/headscale/debug.key:/etc/headscale/debug.key:ro
       - headscale-dev-data:/var/lib/headscale
     healthcheck:
       test: ['CMD', 'headscale', 'health']
@@ -53,6 +57,9 @@ services:
       - '3000:3000'
     environment:
       HEADSCALE_URL: http://headscale-dev:8080
+      # The debug server stays inside the compose network (not published).
+      HEADSCALE_DEBUG_URL: http://headscale-dev:9090
+      HEADSCALE_DEBUG_KEY: dev-debug-key-not-secret
       # Devices cannot resolve the compose service name; this is the address a
       # tailscale client on the host actually reaches.
       HEADSCALE_PUBLIC_URL: http://${HOST_IP:-127.0.0.1}:8080

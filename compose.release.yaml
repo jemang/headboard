@@ -21,6 +21,13 @@ services:
     environment:
       HEADSCALE_URL: ${HEADSCALE_URL:?set HEADSCALE_URL in .env}
       HEADSCALE_API_KEY: ${HEADSCALE_API_KEY:?set HEADSCALE_API_KEY in .env}
+      # Optional: the Tailscale version of each device, read from Headscale's
+      # debug server (its metrics_listen_addr, e.g. http://headscale:9090).
+      # Headscale must listen on 0.0.0.0:9090 and set TS_DEBUG_KEY_PATH to a
+      # file holding the same key as HEADSCALE_DEBUG_KEY (put the key in .env).
+      # Never publish port 9090: it exposes every node and the policy.
+      HEADSCALE_DEBUG_URL: ${HEADSCALE_DEBUG_URL:-}
+      HEADSCALE_DEBUG_KEY: ${HEADSCALE_DEBUG_KEY:-}
       # Where browsers reach Headboard. Must be https: session cookies are
       # Secure outside HEADBOARD_DEV. The OIDC redirect, if you add one, is
       # <HEADBOARD_PUBLIC_URL>/auth/callback.

@@ -4,6 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/juanfont/headscale/hscontrol/types"
+	"tailscale.com/tailcfg"
+
 	"github.com/jemang/headboard/internal/auth"
 	"github.com/jemang/headboard/internal/store"
 	"github.com/jemang/headboard/internal/tailnet"
@@ -30,5 +33,17 @@ func TestRulesUnavailableWithNoPolicyDoesNotClaimItFailedToCompile(t *testing.T)
 	err := rulesUnavailable(admin, &tailnet.Snapshot{})
 	if strings.Contains(err.Error(), "does not compile") {
 		t.Errorf("an empty policy was reported as broken: %q", err)
+	}
+}
+
+func TestToDeviceCarriesClientVersion(t *testing.T) {
+	n := types.Node{ID: 7, GivenName: "web", Hostinfo: &tailcfg.Hostinfo{IPNVersion: "1.106.4-t88274021a"}}
+
+	if got := toDevice(n, auth.Principal{}).ClientVersion; got != "1.106.4-t88274021a" {
+		t.Fatalf("clientVersion = %q", got)
+	}
+
+	if got := toDevice(types.Node{ID: 8}, auth.Principal{}).ClientVersion; got != "" {
+		t.Fatalf("a node without hostinfo reported %q", got)
 	}
 }

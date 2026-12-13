@@ -102,12 +102,20 @@ func sameNodes(a, b []types.Node) bool {
 			}
 		}
 
-		if !sameRoutable(x, y) {
+		if !sameRoutable(x, y) || clientVersion(x) != clientVersion(y) {
 			return false
 		}
 	}
 
 	return true
+}
+
+func clientVersion(n types.Node) string {
+	if n.Hostinfo == nil {
+		return ""
+	}
+
+	return n.Hostinfo.IPNVersion
 }
 
 func sameRoutable(a, b types.Node) bool {

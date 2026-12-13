@@ -44,6 +44,11 @@ const headscaleTimeout = 10 * time.Second
 // for the banner and cheap for Headscale.
 const versionProbeEvery = time.Minute
 
+// clientVersionEvery is how often Tailscale client versions are re-read from
+// the Headscale debug server. Each read dumps every node, so it runs well
+// below the poll rate; an upgraded client shows within this long.
+const clientVersionEvery = 30 * time.Second
+
 // version is the Headboard build version, overridden at release time with
 // -ldflags "-X main.version=…".
 var version = "0.1.0-dev"
@@ -237,6 +242,9 @@ func run() error {
 	defer stop()
 
 	watcher := tailnet.New(headscale, cfg.PollInterval, log)
+	if cfg.HeadscaleDebugURL != "" {
+		watcher.WithClientVersions(hs.NewDebug(cfg.HeadscaleDebugURL, cfg.HeadscaleDebugKey, headscaleTimeout), clientVersionEvery)
+	}
 
 	go watcher.Run(ctx)
 	go st.Sessions().Cleanup(ctx, time.Hour)
