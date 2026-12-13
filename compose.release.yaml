@@ -7,6 +7,31 @@
 # compose.yaml builds from this checkout; this file pulls a tagged image and is
 # the one to deploy. Upgrading is a tag bump plus `up -d`.
 services:
+  # Optional: Headscale in the same file, shown with what Headboard's Tailscale
+  # version column needs from it. Uncomment if Headscale does not run yet, or
+  # copy the debug lines into the Compose file you already run it with.
+  #
+  # headscale:
+  #   # v0.29.8 or later: older servers stop Tailscale 1.106+ clients reaching
+  #   # peers on older clients. Pinned, so a restart is never an upgrade.
+  #   image: headscale/headscale:v0.29.8
+  #   restart: unless-stopped
+  #   command: serve
+  #   ports:
+  #     - '8080:8080'
+  #     # Never add 9090 here: the debug server exposes every node and the policy.
+  #   volumes:
+  #     # config.yaml needs `metrics_listen_addr: 0.0.0.0:9090` so Headboard can
+  #     # reach the debug server over this Compose network.
+  #     - ./config:/etc/headscale
+  #     - ./data:/var/lib/headscale
+  #   environment:
+  #     # File holding the key Headboard sends as ?debugkey=; without it every
+  #     # /debug page answers Headboard's container with 403. Create it with:
+  #     #   openssl rand -hex 32 > config/debug.key && chmod 600 config/debug.key
+  #     #   echo "HEADSCALE_DEBUG_KEY=$(cat config/debug.key)" >> .env
+  #     TS_DEBUG_KEY_PATH: /etc/headscale/debug.key
+
   headboard:
     # Pinned on purpose. `latest` makes a restart an unplanned upgrade, and
     # the whole point of a tag is being able to go back to it.
@@ -26,6 +51,9 @@ services:
       # Headscale must listen on 0.0.0.0:9090 and set TS_DEBUG_KEY_PATH to a
       # file holding the same key as HEADSCALE_DEBUG_KEY (put the key in .env).
       # Never publish port 9090: it exposes every node and the policy.
+      # With the headscale service above, HEADSCALE_DEBUG_URL is
+      # http://headscale:9090. Set it here or in .env: a URL saved on the
+      # Settings page must be on HEADSCALE_URL's host.
       HEADSCALE_DEBUG_URL: ${HEADSCALE_DEBUG_URL:-}
       HEADSCALE_DEBUG_KEY: ${HEADSCALE_DEBUG_KEY:-}
       # Where browsers reach Headboard. Must be https: session cookies are

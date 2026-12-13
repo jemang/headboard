@@ -235,6 +235,47 @@ provider, trusted proxies, SMTP) stays environment-only.
 | `HEADBOARD_PASSKEYS` | on for `https://` or `http://localhost` | `on` or `off`. Passkey sign-in — see below. Also on the Settings page |
 | `HEADBOARD_AUTO_MERGE_USERS` | `on` | `on` or `off`. Merge a hand-made Headscale user into the same person's identity-provider user — see [Duplicate user names](#duplicate-user-names). A bad value logs a warning and uses `on`. Also on the Settings page |
 
+### Tailscale client versions
+
+The Devices page can show which Tailscale version each device runs, and flag the ones Headscale
+cannot serve. Headscale's API does not return it, so Headboard reads Headscale's debug server
+instead. Until that is set up the column stays hidden. Three changes, on the Headscale side and
+Headboard's:
+
+1. In Headscale's `config.yaml`, listen on the Compose network, not only inside its own container:
+
+   ```yaml
+   metrics_listen_addr: 0.0.0.0:9090
+   ```
+
+   Never publish port 9090: the debug server exposes every node and the policy.
+
+2. Give Headscale a debug key file, and Headboard the same key:
+
+   ```sh
+   openssl rand -hex 32 > config/debug.key && chmod 600 config/debug.key
+   echo "HEADSCALE_DEBUG_KEY=$(cat config/debug.key)" >> .env
+   ```
+
+   ```yaml
+   # headscale service
+   environment:
+     TS_DEBUG_KEY_PATH: /etc/headscale/debug.key
+   ```
+
+3. Point Headboard at it, in `.env` or the Compose file:
+
+   ```sh
+   HEADSCALE_DEBUG_URL=http://headscale:9090
+   ```
+
+   The Settings page accepts this URL only on `HEADSCALE_URL`'s host, so the debug key cannot be
+   sent elsewhere. When `HEADSCALE_URL` is Headscale's public `https://` address, set the
+   container address here in the environment instead.
+
+Then `docker compose up -d headscale headboard`; the column appears within about 30 seconds.
+`compose.release.yaml` carries a commented `headscale` service with all of this in place.
+
 ### Notifications
 
 Headboard raises a notification for every active owner and admin when something needs attention.
