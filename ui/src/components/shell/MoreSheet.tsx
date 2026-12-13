@@ -20,6 +20,7 @@ export function MoreSheet({
   me,
   theme,
   setTheme,
+  version,
 }: {
   open: boolean
   onClose: () => void
@@ -27,6 +28,8 @@ export function MoreSheet({
   me: Me
   theme: Theme
   setTheme: (t: Theme) => void
+  /** Headboard build version, from /api/health. */
+  version?: string
 }) {
   const panel = useRef<HTMLDivElement>(null)
   useModal(open, panel, onClose)
@@ -68,7 +71,10 @@ export function MoreSheet({
         <div className="mx-5 mt-2 flex items-center gap-3 border-t border-border pt-3">
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">{me.user.email}</span>
-            <span className="font-mono text-xs text-muted-foreground">{me.user.role}</span>
+            <span className="font-mono text-xs text-muted-foreground">
+              {me.user.role}
+              {version && <span title={`Headboard ${version}`}> · Headboard v{version.replace(/^v/, '')}</span>}
+            </span>
           </span>
           <form method="post" action={withBase('/auth/logout')} onSubmit={() => markSignedOut()}>
             <button type="submit" className="inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-sm text-muted-foreground hover:bg-surface-2 hover:text-foreground">

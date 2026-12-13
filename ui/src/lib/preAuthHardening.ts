@@ -30,8 +30,7 @@ export function preAuthHardening(keys: PreAuthKey[], now = new Date()) {
  */
 export function preAuthSummary(admin: boolean, loaded: boolean, active: number): string {
   const base = 'Every device requires explicit approval.'
-  if (!admin || !loaded) return base
-  if (active === 0) return `${base} Headboard does not create pre-auth keys, and none can enrol a device.`
+  if (!admin || !loaded || active === 0) return base
 
   return `Headboard does not create pre-auth keys, but ${active} made elsewhere can still enrol a device without approval. Revoke ${active === 1 ? 'it' : 'them'} below.`
 }

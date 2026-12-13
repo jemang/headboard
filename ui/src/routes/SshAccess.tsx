@@ -8,7 +8,7 @@ import { cn } from '../lib/cn'
 import { seenAgo } from '../lib/seenAgo'
 import { useRouter } from '../lib/routerContext'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, CircleAlert, Info, KeyRound, Link2, Link2Off, Plus, RotateCw, Search, Server, Trash2 } from 'lucide-react'
+import { ChevronRight, CircleAlert, Clock, Info, KeyRound, Link2, Link2Off, Plus, RotateCw, Search, Server, Trash2 } from 'lucide-react'
 import { api, type SshAccess as SshAccessData, type SshAgent, type SshServer } from '../lib/api'
 import { Badge, Button, Confirm, Empty, ErrorNote, Input, Menu, Mono, Section, Status, IconButton } from '../components/ui'
 import { Tip } from '../components/Tip'
@@ -224,8 +224,7 @@ export function SshAccess() {
       )}
 
       {access.data && access.data.orphans.length > 0 && (
-        <Section title="No longer in the policy">
-          <p className="-mt-1 text-sm text-muted-foreground">Removed from Access control › Hosts; their logins stay until you remove them.</p>
+        <Section title="No longer in the policy" tip={<Tip label="About hosts no longer in the policy" content="Removed from Access control › Hosts; their logins stay until you remove them." />}>
           <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-1 shadow-card">
             {access.data.orphans.map((o) => (
               <li key={o.hostName} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 sm:px-4">
@@ -582,11 +581,13 @@ export function AgentsSection() {
               }}
               placeholder="agent name, e.g. pve1"
             />
+            <Tip label="Agent name rule" content={AGENT_NAME_RULE} className="self-center" />
             <Button type="submit" variant="primary" icon={Plus} disabled={name.trim() === '' || nameProblem !== null || create.isPending}>
               Add agent
             </Button>
           </div>
-          <p id="agent-name-rule" className={cn('text-xs', nameProblem ? 'text-danger' : 'text-muted-foreground')} role={nameProblem ? 'alert' : undefined}>
+          {/* The rule shows only when the name breaks it; the tip by the field has it otherwise. */}
+          <p id="agent-name-rule" className={cn('text-xs', nameProblem ? 'text-danger' : 'sr-only')} role={nameProblem ? 'alert' : undefined}>
             {nameProblem ? `Not a valid agent name: ${nameProblem}. ` : 'Agent name: '}
             {AGENT_NAME_RULE}
           </p>
@@ -639,11 +640,30 @@ export function AgentsSection() {
               <Status ok={a.online} label={a.online ? 'online' : a.mode ? 'offline' : 'never connected'} />
               {a.mode && <Badge tone="neutral">{a.mode}</Badge>}
               {a.version && !a.versionMatch && <Badge tone="danger">agent {a.version} ≠ Headboard</Badge>}
-              <span className="text-muted-foreground">
-                {a.lastSeenAt ? <span title={new Date(a.lastSeenAt).toLocaleString()}>seen {seenAgo(a.lastSeenAt)}</span> : 'never seen'} · writes keys to{' '}
-                {countOf(a.bindings, 'server')} of {a.discovered.length} found
-                {a.pendingClears > 0 ? ` · ${countOf(a.pendingClears, 'removal')} pending` : ''}
-              </span>
+              {/* A never-connected agent has nothing to count; its status already says so. */}
+              {(a.lastSeenAt || a.discovered.length > 0) && (
+                <span className="inline-flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
+                  <span
+                    className="inline-flex items-center gap-1"
+                    title={`Writes keys to ${countOf(a.bindings, 'server')} of the ${a.discovered.length} it found`}
+                    aria-label={`Writes keys to ${countOf(a.bindings, 'server')} of the ${a.discovered.length} it found`}
+                  >
+                    <Server aria-hidden className="size-3.5" strokeWidth={1.7} />
+                    {a.bindings}/{a.discovered.length}
+                  </span>
+                  {a.lastSeenAt && (
+                    <span className="inline-flex items-center gap-1" title={`Last seen ${new Date(a.lastSeenAt).toLocaleString()}`}>
+                      <Clock aria-hidden className="size-3.5" strokeWidth={1.7} />
+                      {seenAgo(a.lastSeenAt)}
+                    </span>
+                  )}
+                  {a.pendingClears > 0 && (
+                    <span title={`${countOf(a.pendingClears, 'key removal')} waiting for the agent to connect`}>
+                      <Badge tone="warn">{a.pendingClears} pending</Badge>
+                    </span>
+                  )}
+                </span>
+              )}
               <span className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
                 <Button variant="ghost" icon={RotateCw} onClick={() => setRotating(a)}>Rotate token</Button>
                 <Button variant="danger" icon={Trash2} onClick={() => setRevoking(a)}>Revoke</Button>

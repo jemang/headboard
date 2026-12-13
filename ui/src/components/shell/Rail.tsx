@@ -98,6 +98,11 @@ export function Rail({
                 <span className="sr-only">Sign out</span>
               </Button>
             </form>
+            {health?.version && (
+              <span className="ml-auto truncate font-mono text-xs text-side-muted" title={`Headboard ${health.version}`}>
+                v{health.version.replace(/^v/, '')}
+              </span>
+            )}
           </div>
         </div>
       </div>

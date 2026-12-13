@@ -204,7 +204,7 @@ function Shell() {
       {!wide && (
         <>
           <BottomNav items={nav.primary} active={active} moreActive={moreActive || moreOpen} onMore={() => setMoreOpen(true)} />
-          <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} items={nav.more} me={user} theme={theme} setTheme={setTheme} />
+          <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} items={nav.more} me={user} theme={theme} setTheme={setTheme} version={health.data?.version} />
         </>
       )}
     </div>

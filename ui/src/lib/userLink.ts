@@ -5,6 +5,8 @@ export interface UserLink {
   account?: Account
   /** Short label for the list column. */
   label: string
+  /** What to do about it, for a tooltip. */
+  hint?: string
   ok: boolean
 }
 
@@ -18,10 +20,10 @@ export function userLink(user: TailnetUser, accounts: Account[]): UserLink {
   const account = accounts.find((a) => a.headscaleUserId === user.id)
     ?? (user.linkedAccountId === undefined ? undefined : accounts.find((a) => a.id === user.linkedAccountId))
 
-  if (account) return { account, label: `linked to ${account.email}`, ok: true }
-  if (user.providerId) return { label: 'links on first sign-in', ok: true }
+  if (account) return { account, label: account.email, ok: true }
+  if (user.providerId) return { label: 'on first sign-in', hint: 'Links by itself the first time its OIDC identity signs in to Headboard.', ok: true }
 
-  return { label: 'not linked: link an account above', ok: false }
+  return { label: 'not linked', hint: 'Link a Headboard account to this user in Accounts above.', ok: false }
 }
 
 /**

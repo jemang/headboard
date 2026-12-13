@@ -828,6 +828,7 @@ function NewUserForm({ value, onChange, busy, onCreate }: { value: string; onCha
           aria-describedby="new-user-problem new-user-rule"
           invalid={problem !== null}
         />
+        <Tip label="User name rule" content={USER_NAME_RULE} />
         <Button type="submit" icon={UserPlus} disabled={value === '' || problem !== null || busy}>
           Create user
         </Button>
@@ -838,13 +839,13 @@ function NewUserForm({ value, onChange, busy, onCreate }: { value: string; onCha
   )
 }
 
-/** The rule always, and what is wrong with the name when something is. */
+/** The rule for screen readers (sighted users get the tip by the field), and a counter near the cap. */
 function NameRule({ id, name }: { id: string; name: string }) {
   const length = [...name].length
 
   return (
     <p id={id} className="flex gap-2 text-xs text-muted-foreground">
-      <span className="min-w-0 flex-1">{USER_NAME_RULE}</span>
+      <span className="sr-only">{USER_NAME_RULE}</span>
       {/* A counter only once the cap is in sight. */}
       {length > USER_NAME_MAX - 20 && (
         <span className={cn('shrink-0 font-mono tabular-nums', length > USER_NAME_MAX && 'text-danger')}>
@@ -1139,9 +1140,8 @@ export function Keys({ me }: { me: Me }) {
         <Section
           id="apikeys"
           title="Headscale API keys"
-          tip={<Tip label="About API keys" content="It grants full administrator access to this tailnet, cannot enrol a device, and has no read-only scope on Headscale v0.29." />}
+          tip={<Tip label="About API keys" content="For trusted server-to-server automation only. A key grants full administrator access to this tailnet, cannot enrol a device, and has no read-only scope on Headscale v0.29." />}
         >
-          <p className="text-sm text-muted-foreground">For trusted server-to-server automation only: a key is full admin access.</p>
 
           <div className="flex flex-wrap items-end gap-2">
             <label className="block">
@@ -1223,8 +1223,9 @@ export function Keys({ me }: { me: Me }) {
 
           {keyReminder.data && (
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span className={cn('flex-1', reminderStatusLine(keyReminder.data).tone === 'warn' && 'text-warn')} data-testid="reminder-status">
-                <EnvText text={reminderStatusLine(keyReminder.data).text} />
+              <span className={cn('inline-flex flex-1 items-center gap-1', reminderStatusLine(keyReminder.data).tone === 'warn' && 'text-warn')} data-testid="reminder-status">
+                {reminderStatusLine(keyReminder.data).text}
+                <Tip label="About expiry reminders" content={<EnvText text={reminderStatusLine(keyReminder.data).hint} />} />
               </span>
               {keyReminder.data.enabled && (
                 <Button
@@ -1254,14 +1255,14 @@ export function Keys({ me }: { me: Me }) {
                 >
                   <div className="min-w-0">
                     <code className="font-mono text-xs">{k.prefix}…</code>
-                    {k.protected && (
-                      <p className="text-xs text-muted-foreground">
-                        Headboard uses this key to reach Headscale. When it expires, Headboard stops syncing.
-                      </p>
-                    )}
                   </div>
                   <div className="ml-auto flex items-center gap-2">
-                    {k.protected && <Badge tone="accent">used by Headboard</Badge>}
+                    {k.protected && (
+                      <span className="inline-flex items-center gap-1">
+                        <Badge tone="accent">used by Headboard</Badge>
+                        <Tip label="About Headboard's key" content="Headboard uses this key to reach Headscale. When it expires, Headboard stops syncing." />
+                      </span>
+                    )}
                     {lifeTone ? (
                       <Badge tone={lifeTone}>{life.label}</Badge>
                     ) : (
@@ -1503,6 +1504,13 @@ function ApproveRegistration({ users, capabilities }: { users: TailnetUser[]; ca
 function UserLinkStatus({ user, accounts, short = false }: { user: TailnetUser; accounts: Account[]; short?: boolean }) {
   const l = userLink(user, accounts)
   const label = !short ? l.label : l.account ? 'linked' : l.ok ? 'on sign-in' : 'not linked'
+  const status = <Status ok={l.ok} warn={linkNeedsAttention(l, user.devices)} label={label} />
+  if (!l.hint || short) return status
 
-  return <Status ok={l.ok} warn={linkNeedsAttention(l, user.devices)} label={label} />
+  return (
+    <span className="inline-flex items-center gap-1">
+      {status}
+      <Tip label={`About ${user.name}'s link`} content={l.hint} />
+    </span>
+  )
 }

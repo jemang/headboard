@@ -88,13 +88,10 @@ export function Acl() {
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-display font-semibold lg:text-page">Access control</h1>
-          <p className="text-sm text-muted-foreground">
-            Edited as a form, stored as your HuJSON. Comments and layout outside the fields you
-            change are left alone.
-          </p>
-        </div>
+        <h1 className="flex items-center gap-2 text-display font-semibold lg:text-page">
+          Access control
+          <Tip label="About the policy editor" content="Edited as a form, stored as your HuJSON. Comments and layout outside the fields you change are left alone." />
+        </h1>
         <div className="rounded-lg border border-border bg-surface-1 px-3 py-2 text-xs text-muted-foreground">
           <span>Revision</span>
           <code className="ml-1 font-mono">{p.sha256.slice(0, 12)}</code>

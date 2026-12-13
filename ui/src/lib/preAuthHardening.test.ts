@@ -33,7 +33,7 @@ describe('preAuthKeyState', () => {
 
 describe('preAuthSummary', () => {
   it('follows the real key list instead of claiming keys are disabled', () => {
-    expect(preAuthSummary(true, true, 0)).toBe('Every device requires explicit approval. Headboard does not create pre-auth keys, and none can enrol a device.')
+    expect(preAuthSummary(true, true, 0)).toBe('Every device requires explicit approval.')
     expect(preAuthSummary(true, true, 1)).toContain('1 made elsewhere can still enrol a device without approval. Revoke it below.')
     expect(preAuthSummary(true, true, 2)).toContain('Revoke them below.')
     expect(preAuthSummary(false, false, 0)).toBe('Every device requires explicit approval.')

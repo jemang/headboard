@@ -39,20 +39,22 @@ export function mailTarget(
   return deliverableEmail(address) ? { address } : { address: null, reason: 'undeliverable', tried: address }
 }
 
-/** The Keys page status line. */
-export function reminderStatusLine(status: { enabled: boolean; recipients?: number }): { text: string; tone?: 'warn' } {
+/** The Keys page status line: a short `text`, and the detail for a tooltip in `hint`. */
+export function reminderStatusLine(status: { enabled: boolean; recipients?: number }): { text: string; hint: string; tone?: 'warn' } {
   if (!status.enabled) {
-    return { text: 'Notification e-mail is off, so key expiry reminders are in-app only. Set HEADBOARD_SMTP_HOST and HEADBOARD_SMTP_FROM to mail them.' }
+    return { text: 'Expiry reminders: in-app only', hint: 'Notification e-mail is off. Set HEADBOARD_SMTP_HOST and HEADBOARD_SMTP_FROM to mail them.' }
   }
   const n = status.recipients ?? 0
   if (n === 0) {
     return {
       tone: 'warn',
-      text: 'Notification e-mail is on, but no recipients: every admin has turned it off or has no address that can receive mail, so no reminder is mailed. Set one on your Account page.',
+      text: 'Expiry reminders: no recipients',
+      hint: 'Every admin has turned e-mail off or has no address that can receive mail, so no reminder is mailed. Set one on your Account page.',
     }
   }
 
   return {
-    text: `Key expiry reminders are notifications, e-mailed to ${countOf(n, 'admin address', 'admin addresses')} two weeks, one week, three days and one day before Headboard's key expires, and once when it has.`,
+    text: `Expiry reminders e-mailed to ${countOf(n, 'admin address', 'admin addresses')}`,
+    hint: "Two weeks, one week, three days and one day before Headboard's key expires, and once when it has.",
   }
 }

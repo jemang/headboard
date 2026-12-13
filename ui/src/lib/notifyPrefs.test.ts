@@ -39,14 +39,16 @@ describe('reminderStatusLine', () => {
     const line = reminderStatusLine({ enabled: true, recipients: 0 })
     expect(line.tone).toBe('warn')
     expect(line.text).toContain('no recipients')
+    expect(line.hint).toContain('Account page')
   })
 
   it('counts the recipients, and explains off', () => {
     expect(reminderStatusLine({ enabled: true, recipients: 2 }).text).toContain('2 admin addresses')
-    expect(reminderStatusLine({ enabled: true, recipients: 1 }).text).toContain('1 admin address two weeks')
+    expect(reminderStatusLine({ enabled: true, recipients: 1 }).text).toMatch(/1 admin address$/)
     // Retest 2 item 28: "14, 7, 3 and 1 days" read "1 days".
-    expect(reminderStatusLine({ enabled: true, recipients: 1 }).text).toContain('three days and one day before')
-    expect(reminderStatusLine({ enabled: true, recipients: 1 }).text).not.toMatch(/\b1 days\b/)
+    expect(reminderStatusLine({ enabled: true, recipients: 1 }).hint).toContain('three days and one day before')
+    expect(reminderStatusLine({ enabled: true, recipients: 1 }).hint).not.toMatch(/\b1 days\b/)
     expect(reminderStatusLine({ enabled: false }).text).toContain('in-app only')
+    expect(reminderStatusLine({ enabled: false }).hint).toContain('HEADBOARD_SMTP_HOST')
   })
 })
