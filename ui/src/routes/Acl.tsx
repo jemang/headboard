@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { hostEntryProblem } from '../lib/formHints'
 import { Tabs } from '../components/Tabs'
 import { MD, useMediaQuery } from '../lib/useMediaQuery'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, type Grant, type PatchOp, type Policy, type PolicyPreview, type SshRule } from '../lib/api'
+import { api, type Grant, type Me, type PatchOp, type Policy, type PolicyPreview, type SshRule } from '../lib/api'
 import { Button, Badge, Confirm, Empty, ErrorNote, FormField, Input, Menu, Modal, Section, Select, IconButton } from '../components/ui'
 import { Tip } from '../components/Tip'
 import { Cell, Table } from '../components/Table'
@@ -13,11 +13,12 @@ import { TestsTab } from './AclTests'
 import { useToast } from '../components/toastContext'
 import { Loading, Skeleton } from '../components/Skeleton'
 import { cascadePolicyDeletion, type CascadeResult, grantsWithPendingChanges, newMapEntryPatch, schemaWithPendingChanges } from '../lib/policyDraft'
+import { draftSummary, loadDraft, saveDraft, type StoredDraft } from '../lib/policyDraftStore'
 import { grantsEmptyState, grantStageOp, jumpTarget, POLICY_TABS, policyStateNotice, policyTabHref, tabFromParam, type PolicyTab } from '../lib/grantEditor'
 import { useRouter } from '../lib/routerContext'
 import { cn } from '../lib/cn'
 import { Link } from '../lib/router'
-import { ArrowRight, Boxes, Check, Eye, Network, Pencil, Plus, Save, ShieldCheck, Tag, Terminal, Trash2, Undo2, UserRound, Users } from 'lucide-react'
+import { ArrowRight, Boxes, Check, Eye, History, Network, Pencil, Plus, Save, ShieldCheck, Tag, Terminal, Trash2, Undo2, UserRound, Users } from 'lucide-react'
 import { retryUnlessDenied } from '../lib/policyQuery'
 
 
@@ -37,9 +38,31 @@ export function Acl() {
   // another change can be added before saving.
   const [reviewing, setReviewing] = useState(false)
   const [discarding, setDiscarding] = useState(false)
+  // What was staged on an earlier visit. It waits here until the policy has
+  // loaded and its revision can be compared with the one the draft was made on.
+  const userId = qc.getQueryData<Me>(['me'])?.user.id
+  const [held, setHeld] = useState<StoredDraft | null>(() => loadDraft(userId))
 
   // Only routed for manage:policy; a 403 here would not change on a retry.
   const policy = useQuery({ queryKey: ['policy'], queryFn: api.policy, retry: retryUnlessDenied })
+  const sha = policy.data?.sha256
+
+  const restore = (draft: StoredDraft) => {
+    setPending(draft.pending)
+    setRawDraft(draft.rawDraft)
+    setNote(draft.note)
+    setHeld(null)
+  }
+
+  useEffect(() => {
+    if (held && held.sha256 === sha) restore(held)
+  }, [held, sha])
+
+  useEffect(() => {
+    if (held || !sha) return
+
+    saveDraft(userId, { sha256: sha, pending, rawDraft, note })
+  }, [held, userId, sha, pending, rawDraft, note])
 
   const preview = useMutation({
     mutationFn: (body: { sha256: string; ops?: PatchOp[]; hujson?: string }) =>
@@ -113,6 +136,32 @@ export function Acl() {
       )}
 
       <PolicyStateNotice policy={p} onRaw={() => setTab('raw')} />
+
+      {held && held.sha256 !== p.sha256 && (
+        <div className="rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm">
+          <p>
+            You staged {draftSummary(held)} on an earlier revision of the policy. The policy has changed since, so check the diff before you save.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button
+              icon={History}
+              onClick={() => {
+                try {
+                  schemaWithPendingChanges(p.schema, held.pending)
+                } catch {
+                  toast.error(new Error('Those changes no longer fit the current policy.'))
+
+                  return
+                }
+                restore(held)
+              }}
+            >
+              Restore
+            </Button>
+            <Button variant="ghost" icon={Trash2} onClick={() => setHeld(null)}>Discard</Button>
+          </div>
+        </div>
+      )}
 
       <Tabs items={POLICY_TABS} value={tab} onChange={setTab} label="Policy sections" idBase="acl" panels="active" />
 
