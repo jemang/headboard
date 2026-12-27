@@ -234,7 +234,7 @@ export function otherKeysNote(count: number): string | null {
 export function agentUpdateBlock(a: Pick<SshAgent, 'online' | 'canUpdate' | 'updateRequested'>): string | null {
   if (a.updateRequested) return 'Already asked. It updates on its next sync.'
   if (!a.online) return 'Offline. It can update only while it is connected.'
-  if (!a.canUpdate) return 'Too old to update from here. Run headboard-agent update as root on its host.'
+  if (!a.canUpdate) return 'Its host does not allow updates from here. Run headboard-agent update as root there.'
 
   return null
 }

@@ -190,13 +190,18 @@ function SshKeyAgent() {
         <StepsCard
           title="Update the agent"
           description={running ? `This Headboard runs v${running}. Agents should match it.` : 'Agents should run the same version as Headboard.'}
-          note="The agent is downloaded from this Headboard, so update Headboard first: an agent always updates to the version Headboard runs."
+          note="The agent is downloaded from this Headboard, so update Headboard first: an agent always updates to the version Headboard runs. The agent is not signed, so updating from the menu is off unless the host allows it: with it on, whoever controls Headboard can run code as root on that host."
           steps={[
-            { text: <>On {sshAccess}, an agent that is behind is marked “agent … ≠ Headboard”. Open its menu and choose Update agent.</> },
+            { text: <>On {sshAccess}, an agent that is behind is marked “agent … ≠ Headboard”.</> },
             {
-              text: 'Or run this as root on that host. An agent too old for the menu needs it once. It fetches the agent from this Headboard and restarts the service.',
+              text: 'Run this as root on that host. It fetches the agent from this Headboard and restarts the service.',
               command: 'headboard-agent update',
               label: 'agent update command',
+            },
+            {
+              text: <>To update from {sshAccess} instead (the agent’s menu, Update agent), the host has to allow it: add this line to <code>/etc/headboard-agent/config</code> and restart the service.</>,
+              command: 'remote_update=yes',
+              label: 'remote update setting',
             },
             { text: 'See what it runs and what it last did.', command: 'headboard-agent status', label: 'agent status command' },
           ]}

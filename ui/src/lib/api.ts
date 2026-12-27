@@ -690,7 +690,7 @@ export interface SshAgent {
   warnings: { ref: string; unix_user?: string; message: string }[]
   bindings: number
   pendingClears: number
-  /** The agent updates itself when asked; older agents need the command on their host. */
+  /** The agent updates itself when asked. Its host must allow that in the agent's config. */
   canUpdate: boolean
   /** A request to update is on its way to the agent. */
   updateRequested: boolean

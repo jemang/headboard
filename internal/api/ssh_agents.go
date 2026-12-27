@@ -60,7 +60,8 @@ type SSHAgentView struct {
 	Warnings      []sshsync.Warning    `json:"warnings"`
 	Bindings      int                  `json:"bindings"`
 	PendingClears int                  `json:"pendingClears"`
-	// CanUpdate is set when the agent says it updates itself when asked.
+	// CanUpdate is set when the agent says it updates itself when asked,
+	// which its host has to allow in the agent's own config.
 	CanUpdate bool `json:"canUpdate"`
 	// UpdateRequested is set while a request to update is still being passed on.
 	UpdateRequested bool `json:"updateRequested"`
@@ -304,7 +305,7 @@ func init() {
 			case !agent.Online:
 				return nil, huma.Error409Conflict("the agent is offline; it can update only while it is connected")
 			case !agent.CanUpdate:
-				return nil, huma.Error409Conflict("this agent is too old to update from here; run `headboard-agent update` as root on its host")
+				return nil, huma.Error409Conflict("this agent does not take updates from Headboard; run `headboard-agent update` as root on its host, or set remote_update=yes in its config")
 			}
 
 			if err := deps.Store.SetSSHAgentUpdate(ctx, in.ID, true); err != nil {

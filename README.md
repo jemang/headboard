@@ -623,10 +623,15 @@ Things to know:
   leave out stay until that row is removed in Headboard.
 - A row shows how many keys an account holds that Headboard did not write.
   Headboard never removes those.
-- An agent that is behind is marked on *SSH access* › *Agents*; *Update agent*
-  in its menu has it fetch the new agent and restart. `headboard-agent update`
-  (as root) does the same on the host: it fetches the agent from the Headboard
-  it is configured for, refreshes the service unit and restarts the service.
+- An agent that is behind is marked on *SSH access* › *Agents*.
+  `headboard-agent update` (as root, on the host) fetches the agent from the
+  Headboard it is configured for, refreshes the service unit and restarts the
+  service.
+- *Update agent* in the agent's menu does the same from Headboard, but only
+  where the host allows it: add `remote_update=yes` to
+  `/etc/headboard-agent/config` and restart the service. It is off by default
+  because the agent is not signed: with it on, whoever controls Headboard can
+  run code as root on that host. It stays off while `allow_users` is set.
 - `headboard-agent uninstall` first removes every key block it wrote and has
   Headboard delete the agent, then removes the binary, its token and the
   service. If a block cannot be removed (a stopped container, say) it stops and
