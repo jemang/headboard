@@ -36,7 +36,7 @@ export type PolicyNotice = {
  * The line above the tabs that says what the policy does as a whole. Null
  * while legacy ACLs are enforced: that is the normal state of an older policy,
  * not a warning, and the Grants tab's empty state already says where access
- * comes from (Jemang, 2026-12-27).
+ * comes from (2026-12-27).
  */
 export function policyStateNotice(sections: string[], schema: AclSchema): PolicyNotice | null {
   if (sections.includes('acls')) return null

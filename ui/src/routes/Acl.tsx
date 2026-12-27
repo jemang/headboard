@@ -382,7 +382,7 @@ function TokenChips({ values, label, plain }: { values: string[]; label: string;
   if (values.length === 0) return <span className="text-sm text-muted-foreground" aria-label={`${label}: none`}>—</span>
 
   // Every token shows, wrapping onto more lines: which addresses a grant
-  // opens is the thing to read here, so none is folded away (Jemang, 2026-12-27).
+  // opens is the thing to read here, so none is folded away (2026-12-27).
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-1" aria-label={`${label}: ${values.join(', ')}`}>
       {values.map((v) => {

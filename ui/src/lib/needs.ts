@@ -105,7 +105,7 @@ export function deriveNeeds({ capabilities, health, healthUnavailable, devices, 
 
   // A device marked important is meant to stay up; an offline one is an
   // outage someone should look at. Anything unmarked going offline is a
-  // status, not a task (Jemang, 2026-12-27).
+  // status, not a task (2026-12-27).
   if (can('view:all')) {
     const down = (devices ?? []).filter(isOfflineServer)
     if (down.length > 0) {
