@@ -3,7 +3,7 @@ import type { Tokens } from '../lib/api'
 import { validateTokens } from '../lib/tokenValidation'
 
 const tokens: Tokens = {
-  users: ['ali@'],
+  users: ['carol@'],
   groups: ['group:eng'],
   tags: ['tag:prod'],
   hosts: ['office-lan'],

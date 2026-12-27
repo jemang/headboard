@@ -25,11 +25,11 @@ import re, sys
 src, dst = sys.argv[1], sys.argv[2]
 policy = open(src).read()
 hosts = {
-    "berapay-prod": "100.64.0.19", "etempahan-mdbera": "11.0.0.150", "etempahan-mdp": "11.0.0.151",
-    "etempahan-mdr": "11.0.0.130", "etempahan-mpkj": "11.0.0.131", "etempahan-mbsa": "11.0.0.132",
-    "etempahan-mpsepang": "11.0.0.133", "etempahan-staging": "11.0.0.140", "ebayar-api": "11.0.1.20",
-    "ebayar-web": "11.0.1.21", "ebayar-worker": "11.0.1.22", "ebayar-db": "11.0.1.30",
-    "grafana": "11.0.1.40", "mais-sppp": "11.0.2.10", "legacy-ftp": "100.64.0.44", "kl-backup": "100.64.0.51",
+    "billing-prod": "100.64.0.19", "booking-1": "198.51.100.150", "booking-2": "198.51.100.151",
+    "booking-3": "198.51.100.130", "booking-4": "198.51.100.131", "booking-5": "198.51.100.132",
+    "booking-6": "198.51.100.133", "booking-staging": "198.51.100.140", "pay-api": "203.0.113.20",
+    "pay-web": "203.0.113.21", "pay-worker": "203.0.113.22", "pay-db": "203.0.113.30",
+    "grafana": "203.0.113.40", "portal": "192.0.2.10", "legacy-ftp": "100.64.0.44", "backup-1": "100.64.0.51",
 }
 m = re.search(r'"hosts"\s*:\s*\{\n', policy)
 if not m:

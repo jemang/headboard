@@ -167,11 +167,11 @@ describe('server finding', () => {
   })
 
   it('finds a server by unix user, person, agent or CT and applies the filter', () => {
-    const s = srv('etempahan-mdp', { binding: bound('sgp-ns563693'), rows: [{ unixUser: 'pentadbir', warnings: [], users: [{ id: 1, name: 'azman-mini', keys: 1, missing: false }] }] })
-    expect(serverMatches(s, 'PENTAD', 'all')).toBe(true)
-    expect(serverMatches(s, 'azman', 'all')).toBe(true)
+    const s = srv('booking-2', { binding: bound('pve1'), rows: [{ unixUser: 'sysadmin', warnings: [], users: [{ id: 1, name: 'alice-laptop', keys: 1, missing: false }] }] })
+    expect(serverMatches(s, 'SYSAD', 'all')).toBe(true)
+    expect(serverMatches(s, 'alice', 'all')).toBe(true)
     expect(serverMatches(s, 'ct 150', 'all')).toBe(true)
-    expect(serverMatches(s, 'berapay', 'all')).toBe(false)
+    expect(serverMatches(s, 'billing', 'all')).toBe(false)
     expect(serverMatches(s, '', 'attention')).toBe(false)
     expect(serverMatches(s, '', 'unbound')).toBe(false)
     expect(serverMatches(srv('x'), '', 'unbound')).toBe(true)

@@ -36,32 +36,32 @@ describe('rulesWithPendingChanges', () => {
 
 describe('grantsWithPendingChanges', () => {
   it('renders the first pending grant when it creates the grants section', () => {
-    const firstGrant = grant(['tag:agent'], ['13.0.0.0/24'], ['*'])
+    const firstGrant = grant(['tag:agent'], ['198.51.100.0/24'], ['*'])
 
     expect(grantsWithPendingChanges([], [{ op: 'add', path: '/grants', value: [firstGrant] }])).toEqual([firstGrant])
   })
 
   it('renders pending grant add, replacement, and removal without losing app data', () => {
     const app = { connector: { name: 'example' } }
-    const agent = grant(['tag:agent'], ['13.0.0.0/24'], ['*'], undefined, app)
-    const ali = grant(['ali@'], ['11.1.0.105'], ['22'], ['tag:router'])
+    const agent = grant(['tag:agent'], ['198.51.100.0/24'], ['*'], undefined, app)
+    const carol = grant(['carol@'], ['203.0.113.105'], ['22'], ['tag:router'])
 
     expect(
       grantsWithPendingChanges(
-        [agent, grant(['tag:test'], ['11.0.0.156'], ['22'])],
+        [agent, grant(['tag:test'], ['198.51.100.156'], ['22'])],
         [
-          { op: 'add', path: '/grants/-', value: ali },
-          { op: 'replace', path: '/grants/1', value: grant(['tag:dev'], ['11.1.0.106'], ['*']) },
+          { op: 'add', path: '/grants/-', value: carol },
+          { op: 'replace', path: '/grants/1', value: grant(['tag:dev'], ['203.0.113.106'], ['*']) },
           { op: 'remove', path: '/grants/2' },
         ],
       ),
-    ).toEqual([agent, grant(['tag:dev'], ['11.1.0.106'], ['*'])])
+    ).toEqual([agent, grant(['tag:dev'], ['203.0.113.106'], ['*'])])
   })
 })
 
 describe('schemaWithPendingChanges', () => {
   const firstMapEntries: Array<['groups' | 'tagOwners' | 'hosts', string, string | string[]]> = [
-    ['groups', 'group:ops', ['ali@']],
+    ['groups', 'group:ops', ['carol@']],
     ['tagOwners', 'tag:prod', ['group:ops']],
     ['hosts', 'db', '100.64.0.8'],
   ]
@@ -83,8 +83,8 @@ describe('schemaWithPendingChanges', () => {
 
     expect(schemaWithPendingChanges({}, [
       firstGroup,
-      { op: 'replace', path: '/groups/group:ops', value: ['ali@'] },
-    ])).toEqual({ groups: { 'group:ops': ['ali@'] } })
+      { op: 'replace', path: '/groups/group:ops', value: ['carol@'] },
+    ])).toEqual({ groups: { 'group:ops': ['carol@'] } })
   })
 
   it('renders staged tags and routing approvals before the policy is saved', () => {
@@ -107,7 +107,7 @@ describe('schemaWithPendingChanges', () => {
 
   it('renders staged map entries and appended array entries before save', () => {
     const schema: AclSchema = {
-      groups: { 'group:eng': ['ali@'] },
+      groups: { 'group:eng': ['carol@'] },
       hosts: { 'office-lan': '10.0.0.0/24' },
       ssh: [],
       tests: [],
@@ -121,23 +121,23 @@ describe('schemaWithPendingChanges', () => {
         { op: 'replace', path: '/hosts/office-lan', value: '10.1.0.0/16' },
         { op: 'add', path: '/ssh/-', value: ssh },
         { op: 'add', path: '/tests/-', value: test },
-        { op: 'add', path: '/grants/-', value: grant(['tag:agent'], ['13.0.0.0/24'], ['*']) },
+        { op: 'add', path: '/grants/-', value: grant(['tag:agent'], ['198.51.100.0/24'], ['*']) },
       ]),
     ).toEqual({
-      groups: { 'group:eng': ['ali@'], 'group:qa': [] },
+      groups: { 'group:eng': ['carol@'], 'group:qa': [] },
       hosts: { 'office-lan': '10.1.0.0/16' },
       ssh: [ssh],
       tests: [test],
-      grants: [grant(['tag:agent'], ['13.0.0.0/24'], ['*'])],
+      grants: [grant(['tag:agent'], ['198.51.100.0/24'], ['*'])],
     })
   })
 
   it('does not mutate the fetched policy schema', () => {
-    const schema: AclSchema = { groups: { 'group:eng': ['ali@'] } }
+    const schema: AclSchema = { groups: { 'group:eng': ['carol@'] } }
 
     schemaWithPendingChanges(schema, [{ op: 'remove', path: '/groups/group:eng' }])
 
-    expect(schema).toEqual({ groups: { 'group:eng': ['ali@'] } })
+    expect(schema).toEqual({ groups: { 'group:eng': ['carol@'] } })
   })
 })
 
@@ -208,7 +208,7 @@ describe('cascadePolicyDeletion', () => {
 
   it('removes a tag, including port-qualified references and grants restricted through it', () => {
     const schema: AclSchema = {
-      tagOwners: { 'tag:prod': ['ali@'], 'tag:ci': ['ali@'] },
+      tagOwners: { 'tag:prod': ['carol@'], 'tag:ci': ['carol@'] },
       acls: [rule(['tag:prod', 'alice@'], ['tag:prod:443', 'tag:ci:443'])],
       grants: [
         grant(['alice@'], ['tag:ci:443'], ['*'], ['tag:prod']),
@@ -226,7 +226,7 @@ describe('cascadePolicyDeletion', () => {
     const result = cascadePolicyDeletion(schema, [], { section: 'tagOwners', name: 'tag:prod' })
     const next = schemaWithPendingChanges(schema, result.ops)
 
-    expect(next.tagOwners).toEqual({ 'tag:ci': ['ali@'] })
+    expect(next.tagOwners).toEqual({ 'tag:ci': ['carol@'] })
     expect(next.acls).toEqual([rule(['alice@'], ['tag:ci:443'])])
     expect(next.grants).toEqual([grant(['alice@'], ['tag:ci:443'], ['*'])])
     expect(next.ssh).toEqual([{ action: 'accept', src: ['alice@'], dst: ['tag:ci'], users: ['root'] }])

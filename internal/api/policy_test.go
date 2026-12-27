@@ -19,11 +19,11 @@ func TestParseSimulationDestination(t *testing.T) {
 		wantErr       string
 	}{
 		{name: "device", dst: 7, wantNode: 7},
-		{name: "literal IPv4", destinationIP: "13.0.0.25", wantAddr: netip.MustParseAddr("13.0.0.25"), wantLiteral: true},
-		{name: "CIDR", destinationIP: "13.0.0.0/24", wantErr: "enter one IPv4 or IPv6 address, not a CIDR"},
+		{name: "literal IPv4", destinationIP: "198.51.100.25", wantAddr: netip.MustParseAddr("198.51.100.25"), wantLiteral: true},
+		{name: "CIDR", destinationIP: "198.51.100.0/24", wantErr: "enter one IPv4 or IPv6 address, not a CIDR"},
 		{name: "malformed address", destinationIP: "not-an-ip", wantErr: "enter a valid IPv4 or IPv6 address"},
 		{name: "missing destination", wantErr: "choose one destination"},
-		{name: "ambiguous destination", dst: 7, destinationIP: "13.0.0.25", wantErr: "choose one destination"},
+		{name: "ambiguous destination", dst: 7, destinationIP: "198.51.100.25", wantErr: "choose one destination"},
 	}
 
 	for _, tt := range tests {
@@ -49,7 +49,7 @@ func TestPolicyBodyForDecodesWrittenPolicy(t *testing.T) {
 	body, err := policyBodyFor(`{
 		"groups": {"group:eng": ["alice@"]},
 		"acls": [{"action": "accept", "src": ["group:eng"], "dst": ["tag:prod:443"]}],
-		"grants": [{"src": ["group:eng"], "dst": ["13.0.0.0/24"], "ip": ["tcp:443"]}]
+		"grants": [{"src": ["group:eng"], "dst": ["198.51.100.0/24"], "ip": ["tcp:443"]}]
 	}`, []types.User{{Name: "alice"}})
 	if err != nil {
 		t.Fatalf("policyBodyFor: %v", err)
