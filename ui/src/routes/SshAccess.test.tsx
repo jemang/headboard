@@ -14,7 +14,7 @@ describe('ServerCard', () => {
     const html = renderToStaticMarkup(
       <ServerCard
         {...props}
-        server={{ ...base, rows: [{ unixUser: 'deploy', users: [{ id: 1, name: 'alice', keys: 1, missing: false }], warnings: [] }] }}
+        server={{ ...base, rows: [{ unixUser: 'deploy', users: [{ id: 1, name: 'alice', keys: 1, missing: false }], warnings: [], otherKeys: 0 }] }}
       />,
     )
     expect(html).toContain('aria-label="Remove deploy from app-1"')
@@ -72,7 +72,7 @@ describe('ServerCard', () => {
           ...base,
           binding: { agentId: 7, agentName: 'pve1', targetRef: '105', approvedIp: '192.0.2.50', approvedLabel: 'app', state: 'suspended', reapprovable: true },
           rows: [
-            { unixUser: 'root', users: [{ id: 1, name: 'alice', keys: 0, missing: false }], warnings: ['unix user does not exist'] },
+            { unixUser: 'root', users: [{ id: 1, name: 'alice', keys: 0, missing: false }], warnings: ['unix user does not exist'], otherKeys: 0 },
           ],
           pendingClears: ['staging'],
         }}
@@ -142,7 +142,7 @@ describe('ServerCard warnings', () => {
   it('renders a repeated warning twice without a key clash', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     const markup = renderToStaticMarkup(
-      <ServerCard {...props} server={{ ...base, rows: [{ unixUser: 'deploy', users: [], warnings: ['same', 'same'] }] }} />,
+      <ServerCard {...props} server={{ ...base, rows: [{ unixUser: 'deploy', users: [], warnings: ['same', 'same'], otherKeys: 0 }] }} />,
     )
 
     expect(markup.split('same').length - 1).toBe(2)

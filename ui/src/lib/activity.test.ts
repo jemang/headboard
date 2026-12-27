@@ -120,6 +120,14 @@ describe('describeEntry on rows written before labels existed', () => {
     const d = describeEntry(e({ action: 'ssh_agent.rotate', targetType: 'ssh_agent', targetId: '8' }))
     expect(d.text).toBe('replaced the token of agent #8')
   })
+
+  it('says who asked an agent to update and that it did', () => {
+    const asked = describeEntry(e({ action: 'ssh_agent.update_request', targetType: 'ssh_agent', targetLabel: 'pve1', after: { from: '0.4.0', to: '0.5.0' } }))
+    expect(asked.text).toBe('asked agent pve1 to update to 0.5.0')
+
+    const done = describeEntry(e({ action: 'ssh_agent.updated', targetType: 'ssh_agent', targetLabel: 'pve1', after: { from: '0.4.0', to: '0.5.0' } }))
+    expect(done.text).toBe('updated itself to 0.5.0')
+  })
 })
 
 describe('changedFields', () => {

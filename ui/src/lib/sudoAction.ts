@@ -28,6 +28,7 @@ const ACTIONS: [method: string, path: RegExp, label: string][] = [
   ['POST', /^\/api\/registrations\/reject$/, 'Rejecting a registration'],
   ['POST', /^\/api\/ssh\/agents$/, 'Adding an agent'],
   ['POST', /^\/api\/ssh\/agents\/\d+\/rotate$/, "Rotating an agent's token"],
+  ['POST', /^\/api\/ssh\/agents\/\d+\/update$/, 'Updating an agent'],
   ['DELETE', /^\/api\/ssh\/agents\/\d+$/, 'Revoking an agent'],
   ['PUT', /^\/api\/ssh\/access\//, 'Changing SSH access'],
   ['DELETE', /^\/api\/ssh\/access\//, 'Removing a server from SSH access'],

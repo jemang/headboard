@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { sshAgentInstallCommand, sshNewMachineCommand, tokenFor, userTokens, visibleRows, insecureInstallUrl, revokeRefusal, saveCleanup, loadCleanup, sshAgentOneLiner, withRow, idsFromTokens, pickableTokens, serverIssues, serverMatches, groupByAgent, rowSaveFailure } from './sshAccess'
+import { sshAgentInstallCommand, sshNewMachineCommand, tokenFor, userTokens, visibleRows, insecureInstallUrl, revokeRefusal, saveCleanup, loadCleanup, sshAgentOneLiner, withRow, idsFromTokens, pickableTokens, serverIssues, serverMatches, groupByAgent, rowSaveFailure, otherKeysNote, agentUpdateBlock } from './sshAccess'
 import type { SshAccess as SshAccessData, SshServer } from './api'
 import { ApiError } from './api'
 
@@ -37,10 +37,10 @@ describe('install commands', () => {
 
 describe('visibleRows', () => {
   it('shows a newly added unix user until the server has a row for it', () => {
-    const saved = [{ unixUser: 'deploy', users: [{ id: 1, name: 'alice', keys: 1, missing: false }], warnings: [] }]
+    const saved = [{ unixUser: 'deploy', users: [{ id: 1, name: 'alice', keys: 1, missing: false }], warnings: [], otherKeys: 0 }]
 
     expect(visibleRows(saved, ['staging', 'deploy']).map((r) => r.unixUser)).toEqual(['deploy', 'staging'])
-    expect(visibleRows(saved, ['staging'])[1]).toEqual({ unixUser: 'staging', users: [], warnings: [], pending: true })
+    expect(visibleRows(saved, ['staging'])[1]).toEqual({ unixUser: 'staging', users: [], warnings: [], otherKeys: 0, pending: true })
     expect(visibleRows(saved, [])[0].pending).toBeUndefined()
   })
 })
@@ -83,7 +83,7 @@ describe('withRow', () => {
   const access: SshAccessData = {
     servers: [
       { name: 'app-1', ip: '192.0.2.10', suggestions: [], pendingClears: [], rows: [
-        { unixUser: 'deploy', users: [{ id: 1, name: 'alice', keys: 2, missing: false }], warnings: ['w'] },
+        { unixUser: 'deploy', users: [{ id: 1, name: 'alice', keys: 2, missing: false }], warnings: ['w'], otherKeys: 0 },
       ] },
       { name: 'web', ip: '192.0.2.11', suggestions: [], pendingClears: [], rows: [] },
     ],
@@ -106,7 +106,7 @@ describe('withRow', () => {
 
   it('creates a row for a new unix user and drops a row emptied of people', () => {
     expect(withRow(access, 'web', 'ops', [2], people).servers[1].rows).toEqual([
-      { unixUser: 'ops', users: [{ id: 2, name: 'bob', keys: 1, missing: false }], warnings: [] },
+      { unixUser: 'ops', users: [{ id: 2, name: 'bob', keys: 1, missing: false }], warnings: [], otherKeys: 0 },
     ])
     expect(withRow(access, 'app-1', 'deploy', [], people).servers[0].rows).toEqual([])
   })
@@ -161,13 +161,13 @@ describe('server finding', () => {
     expect(
       serverIssues(srv('a', {
         binding: bound('pve', 'suspended'),
-        rows: [{ unixUser: 'deploy', warnings: ['unix user does not exist'], users: [{ id: 1, name: 'al', keys: 0, missing: false }] }],
+        rows: [{ unixUser: 'deploy', warnings: ['unix user does not exist'], otherKeys: 0, users: [{ id: 1, name: 'al', keys: 0, missing: false }] }],
       })),
     ).toBe(3)
   })
 
   it('finds a server by unix user, person, agent or CT and applies the filter', () => {
-    const s = srv('booking-2', { binding: bound('pve1'), rows: [{ unixUser: 'sysadmin', warnings: [], users: [{ id: 1, name: 'alice-laptop', keys: 1, missing: false }] }] })
+    const s = srv('booking-2', { binding: bound('pve1'), rows: [{ unixUser: 'sysadmin', warnings: [], otherKeys: 0, users: [{ id: 1, name: 'alice-laptop', keys: 1, missing: false }] }] })
     expect(serverMatches(s, 'SYSAD', 'all')).toBe(true)
     expect(serverMatches(s, 'alice', 'all')).toBe(true)
     expect(serverMatches(s, 'ct 150', 'all')).toBe(true)
@@ -198,5 +198,30 @@ describe('SSH row saves (retest item 23)', () => {
     const access = { servers: [{ name: 'qa-srv', rows: [] }], orphans: [] } as unknown as Parameters<typeof withRow>[0]
     const next = withRow(access, 'qa-srv', 'deploy', [1], [{ id: 1, name: 'alice', keys: 1 }])
     expect(next.servers[0].rows[0].users[0]).toMatchObject({ name: 'alice', keys: 1 })
+  })
+})
+
+describe('otherKeysNote', () => {
+  it('says nothing when every key is managed here', () => {
+    expect(otherKeysNote(0)).toBeNull()
+  })
+
+  it('counts the keys Headboard did not write', () => {
+    expect(otherKeysNote(1)).toBe('1 other key on the server is not managed here')
+    expect(otherKeysNote(3)).toBe('3 other keys on the server are not managed here')
+  })
+})
+
+describe('agentUpdateBlock', () => {
+  const agent = { online: true, canUpdate: true, updateRequested: false }
+
+  it('lets a connected agent that can update be asked', () => {
+    expect(agentUpdateBlock(agent)).toBeNull()
+  })
+
+  it('says why the others cannot', () => {
+    expect(agentUpdateBlock({ ...agent, updateRequested: true })).toMatch(/Already asked/)
+    expect(agentUpdateBlock({ ...agent, online: false })).toMatch(/Offline/)
+    expect(agentUpdateBlock({ ...agent, canUpdate: false })).toMatch(/headboard-agent update/)
   })
 })

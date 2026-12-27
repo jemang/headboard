@@ -9,7 +9,7 @@ import { seenAgo } from '../lib/seenAgo'
 import { useRouter } from '../lib/routerContext'
 import { usePageAction } from '../lib/pageAction'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, ChevronRight, CircleAlert, Clock, Info, KeyRound, Link2, Link2Off, Plus, RotateCw, Search, Server, Trash2 } from 'lucide-react'
+import { ArrowUpCircle, Check, ChevronRight, CircleAlert, Clock, Info, KeyRound, Link2, Link2Off, Plus, RotateCw, Search, Server, Trash2 } from 'lucide-react'
 import { api, type SshAccess as SshAccessData, type SshAgent, type SshServer } from '../lib/api'
 import { Badge, Button, Confirm, Empty, ErrorNote, FormField, Input, Menu, Modal, Mono, Section, Status, IconButton } from '../components/ui'
 import { Tip } from '../components/Tip'
@@ -17,7 +17,7 @@ import { TagSelector } from '../components/TagSelector'
 import { useToast } from '../components/toastContext'
 import { CommandCard } from './Help'
 import { AGENT_NAME_RULE, agentNameProblem } from '../lib/sshAgentName'
-import { headboardUrl, sshAgentInstallCommand, sshNewMachineCommand, tokenFor, userTokens, visibleRows, insecureInstallUrl, revokeRefusal, saveCleanup, loadCleanup, sshAgentOneLiner, withRow, idsFromTokens, pickableTokens, serverIssues, serverMatches, groupByAgent, rowSaveFailure, type ServerFilter } from '../lib/sshAccess'
+import { agentUpdateBlock, otherKeysNote, headboardUrl, sshAgentInstallCommand, sshNewMachineCommand, tokenFor, userTokens, visibleRows, insecureInstallUrl, revokeRefusal, saveCleanup, loadCleanup, sshAgentOneLiner, withRow, idsFromTokens, pickableTokens, serverIssues, serverMatches, groupByAgent, rowSaveFailure, type ServerFilter } from '../lib/sshAccess'
 
 type User = { id: number; name: string; keys?: number }
 
@@ -42,6 +42,9 @@ export function SshAccess() {
   const qc = useQueryClient()
   const toast = useToast()
   const access = useQuery({ queryKey: ['ssh-access'], queryFn: api.sshAccess, refetchInterval: 15000 })
+  // Agents sleep while no key changes. While this page is open they are asked
+  // to look at their hosts again, so a new container turns up for approval.
+  useQuery({ queryKey: ['ssh-scan'], queryFn: () => api.requestSshScan().then(() => null), refetchInterval: 60000, staleTime: 0 })
   const target = useRouter().search.get('server')
   const [highlight, setHighlight] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -442,6 +445,12 @@ export function ServerCard({
                         {r.warnings.map((w, i) => (
                           <span key={`${i}-${w}`} className="text-danger">{w}</span>
                         ))}
+                        {otherKeysNote(r.otherKeys) && (
+                          <span className="inline-flex items-center gap-1 text-warn">
+                            {otherKeysNote(r.otherKeys)}
+                            <Tip label="About keys not managed here" content="This account's authorized_keys holds keys Headboard did not write. Removing people here does not remove those: they stay until someone deletes them on the server." />
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -512,6 +521,7 @@ export function AgentsSection() {
   const [token, setToken] = useState<{ agent: string; token: string } | null>(null)
   const [revoking, setRevoking] = useState<SshAgent | null>(null)
   const [rotating, setRotating] = useState<SshAgent | null>(null)
+  const [updating, setUpdating] = useState<SshAgent | null>(null)
   const [refused, setRefused] = useState<{ agent: SshAgent; message: string } | null>(null)
   const [cleanup, setCleanup] = useState<string[]>(loadCleanup)
 
@@ -537,6 +547,11 @@ export function AgentsSection() {
     mutationFn: (a: SshAgent) => api.rotateSshAgent(a.id).then((r) => ({ agent: a.name, token: r.token })),
     onSuccess: (t) => { setToken(t); setRotating(null) },
     onError: (err) => { setRotating(null); toast.error(err) },
+  })
+  const update = useMutation({
+    mutationFn: (a: SshAgent) => api.updateSshAgent(a.id),
+    onSuccess: (_, a) => { toast.ok(`Asked ${a.name} to update`); setUpdating(null); refresh() },
+    onError: (err) => { setUpdating(null); toast.error(err) },
   })
   const revoke = useMutation({
     mutationFn: (v: { agent: SshAgent; force: boolean }) => api.revokeSshAgent(v.agent.id, v.force),
@@ -576,6 +591,7 @@ export function AgentsSection() {
               <Status ok={a.online} label={a.online ? 'online' : a.mode ? 'offline' : 'never connected'} />
               {a.mode && <Badge tone="neutral">{a.mode}</Badge>}
               {a.version && !a.versionMatch && <Badge tone="danger">agent {a.version} ≠ Headboard</Badge>}
+              {a.updateRequested && <Badge tone="warn">updating</Badge>}
               {/* A never-connected agent has nothing to count; its status already says so. */}
               {(a.lastSeenAt || a.discovered.length > 0) && (
                 <span className="inline-flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
@@ -604,6 +620,10 @@ export function AgentsSection() {
                 label={`Actions for agent ${a.name}`}
                 className="ml-auto"
                 items={[
+                  // Offered only to an agent that is behind this Headboard.
+                  ...(a.version && !a.versionMatch
+                    ? [{ label: 'Update agent', icon: ArrowUpCircle, disabled: agentUpdateBlock(a) !== null, hint: agentUpdateBlock(a) ?? undefined, onSelect: () => setUpdating(a) }]
+                    : []),
                   { label: 'Rotate token', icon: RotateCw, onSelect: () => setRotating(a) },
                   { label: 'Revoke', icon: Trash2, danger: true, separated: true, onSelect: () => setRevoking(a) },
                 ]}
@@ -719,6 +739,15 @@ export function AgentsSection() {
         )}
       </Modal>
 
+      <Confirm
+        open={updating !== null}
+        title={`Update ${updating?.name}?`}
+        body="The agent downloads the version this Headboard serves, checks that it runs, and restarts. Keys already on its servers stay in place."
+        confirmLabel="Update agent"
+        onConfirm={() => updating && update.mutate(updating)}
+        onCancel={() => setUpdating(null)}
+        busy={update.isPending}
+      />
       <Confirm
         open={revoking !== null}
         title={`Revoke ${revoking?.name}?`}

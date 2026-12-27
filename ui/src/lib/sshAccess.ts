@@ -1,4 +1,4 @@
-import { ApiError, type SshAccess, type SshServer } from './api'
+import { ApiError, type SshAccess, type SshAgent, type SshServer } from './api'
 import { withBase } from './basePath'
 import { serverRegistrationCommand, shellArg } from './serverRegistrationCommand'
 
@@ -74,7 +74,7 @@ type Row = SshServer['rows'][number] & { pending?: boolean }
 export function visibleRows(saved: Row[], pending: string[]): Row[] {
   const extra = pending
     .filter((u) => !saved.some((r) => r.unixUser === u))
-    .map((unixUser) => ({ unixUser, users: [], warnings: [], pending: true }))
+    .map((unixUser) => ({ unixUser, users: [], warnings: [], otherKeys: 0, pending: true }))
 
   return [...saved, ...extra]
 }
@@ -152,7 +152,7 @@ export function withRow(access: SshAccess, host: string, unixUser: string, ids: 
       )
       const rows = old
         ? s.rows.map((r) => (r.unixUser === unixUser ? { ...r, users } : r))
-        : [...s.rows, { unixUser, users, warnings: [] }]
+        : [...s.rows, { unixUser, users, warnings: [], otherKeys: 0 }]
 
       return { ...s, rows: rows.filter((r) => r.users.length > 0) }
     }),
@@ -216,4 +216,25 @@ export function groupByAgent(servers: SshServer[]): { agent: string | null; serv
   return [...groups.entries()]
     .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a.localeCompare(b)))
     .map(([agent, list]) => ({ agent, servers: list }))
+}
+
+/** What a row says about keys the agent found that Headboard did not write. */
+export function otherKeysNote(count: number): string | null {
+  if (count <= 0) return null
+
+  return count === 1
+    ? '1 other key on the server is not managed here'
+    : `${count} other keys on the server are not managed here`
+}
+
+/**
+ * Why an agent that is behind cannot be updated from here, or null when it
+ * can. The server refuses the same cases; this says so before the click.
+ */
+export function agentUpdateBlock(a: Pick<SshAgent, 'online' | 'canUpdate' | 'updateRequested'>): string | null {
+  if (a.updateRequested) return 'Already asked. It updates on its next sync.'
+  if (!a.online) return 'Offline. It can update only while it is connected.'
+  if (!a.canUpdate) return 'Too old to update from here. Run headboard-agent update as root on its host.'
+
+  return null
 }

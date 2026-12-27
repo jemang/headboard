@@ -206,6 +206,10 @@ export function describeEntry(e: AuditEntry): Described {
       return out(`revoked agent ${target}`, undefined, 'danger')
     case 'ssh_agent.retire':
       return out('finished removing its keys and retired')
+    case 'ssh_agent.update_request':
+      return out(`asked agent ${target} to update${str(after.to) ? ` to ${str(after.to)}` : ''}`)
+    case 'ssh_agent.updated':
+      return out(`updated itself${str(after.to) ? ` to ${str(after.to)}` : ''}`)
 
     default:
       return out(`${e.action} ${e.targetLabel || (id ? `${e.targetType} ${id}` : e.targetType)}`.trim())

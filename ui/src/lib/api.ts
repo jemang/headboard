@@ -667,7 +667,7 @@ export interface SshServer {
     reapprovable: boolean
   }
   suggestions: { agentId: number; agentName: string; targetRef: string; hostname: string; ambiguous: boolean }[]
-  rows: { unixUser: string; users: { id: number; name: string; keys: number; missing: boolean }[]; warnings: string[] }[]
+  rows: { unixUser: string; users: { id: number; name: string; keys: number; missing: boolean }[]; warnings: string[]; otherKeys: number }[]
   pendingClears: string[]
 }
 
@@ -690,6 +690,10 @@ export interface SshAgent {
   warnings: { ref: string; unix_user?: string; message: string }[]
   bindings: number
   pendingClears: number
+  /** The agent updates itself when asked; older agents need the command on their host. */
+  canUpdate: boolean
+  /** A request to update is on its way to the agent. */
+  updateRequested: boolean
 }
 
 // ------------------------------------------------------------- endpoints ---
@@ -805,6 +809,8 @@ export const api = {
     send<SshKey>('POST', `/api/users/${userId}/ssh-keys`, { publicKey, label }),
   deleteSshKey: (id: number) => send<void>('DELETE', `/api/ssh-keys/${id}`),
   sshAccess: () => request<SshAccess>('/api/ssh/access'),
+  /** Asks idle agents to look at their hosts again; the server allows one a minute. */
+  requestSshScan: () => send<void>('POST', '/api/ssh/scan'),
   setSshRow: (host: string, unixUser: string, userIds: number[]) =>
     send<void>('PUT', `/api/ssh/access/${encodeURIComponent(host)}/${encodeURIComponent(unixUser)}`, { userIds }),
   approveSshTarget: (host: string, agentId: number, targetRef: string) =>
@@ -827,6 +833,7 @@ export const api = {
   sshAgents: () => request<{ agents: SshAgent[] }>('/api/ssh/agents'),
   createSshAgent: (name: string) => send<{ agent: SshAgent; token: string }>('POST', '/api/ssh/agents', { name }),
   rotateSshAgent: (id: number) => send<{ token: string }>('POST', `/api/ssh/agents/${id}/rotate`),
+  updateSshAgent: (id: number) => send<void>('POST', `/api/ssh/agents/${id}/update`),
   revokeSshAgent: (id: number, force = false) =>
     send<{ cleanup: string[] }>('DELETE', `/api/ssh/agents/${id}${force ? '?force=true' : ''}`),
 }

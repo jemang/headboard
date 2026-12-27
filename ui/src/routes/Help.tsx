@@ -192,13 +192,13 @@ function SshKeyAgent() {
           description={running ? `This Headboard runs v${running}. Agents should match it.` : 'Agents should run the same version as Headboard.'}
           note="The agent is downloaded from this Headboard, so update Headboard first: an agent always updates to the version Headboard runs."
           steps={[
-            { text: <>On {sshAccess}, an agent that is behind is marked “agent … ≠ Headboard”.</> },
+            { text: <>On {sshAccess}, an agent that is behind is marked “agent … ≠ Headboard”. Open its menu and choose Update agent.</> },
             {
-              text: 'Run this as root on that host. It fetches the agent from this Headboard and restarts the service.',
+              text: 'Or run this as root on that host. An agent too old for the menu needs it once. It fetches the agent from this Headboard and restarts the service.',
               command: 'headboard-agent update',
               label: 'agent update command',
             },
-            { text: 'Check the version it runs now.', command: 'headboard-agent version', label: 'agent version command' },
+            { text: 'See what it runs and what it last did.', command: 'headboard-agent status', label: 'agent status command' },
           ]}
         />
       </div>
