@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { draftSummary, loadDraft, saveDraft, type StoredDraft } from './policyDraftStore'
+import { clearDrafts, DRAFT_LIFETIME_MS, draftSummary, loadDraft, saveDraft, type StoredDraft } from './policyDraftStore'
 
 function memory() {
   const items = new Map<string, string>()
@@ -9,8 +9,14 @@ function memory() {
     getItem: (k: string) => items.get(k) ?? null,
     setItem: (k: string, v: string) => void items.set(k, v),
     removeItem: (k: string) => void items.delete(k),
+    get length() {
+      return items.size
+    },
+    key: (i: number) => [...items.keys()][i] ?? null,
   }
 }
+
+const NOW = 1_700_000_000_000
 
 const draft: StoredDraft = {
   sha256: 'abc',
@@ -53,12 +59,43 @@ describe('policy draft store', () => {
   })
 
   it('ignores a stored value it cannot use', () => {
-    for (const raw of ['not json', '[]', '{"sha256":1,"pending":[]}', '{"sha256":"a","pending":{}}', '{"sha256":"a","pending":[],"rawDraft":null}']) {
+    const unusable = [
+      'not json',
+      '[]',
+      `{"sha256":1,"pending":[],"savedAt":${NOW}}`,
+      `{"sha256":"a","pending":{},"savedAt":${NOW}}`,
+      `{"sha256":"a","pending":[],"rawDraft":null,"savedAt":${NOW}}`,
+      '{"sha256":"a","pending":[{"op":"remove","path":"/grants/1"}],"rawDraft":null}',
+    ]
+
+    for (const raw of unusable) {
       const store = memory()
       store.setItem('headboard:policy-draft:7', raw)
 
-      expect(loadDraft(7, store), raw).toBeNull()
+      expect(loadDraft(7, store, NOW), raw).toBeNull()
+      expect(store.items.size, raw).toBe(0)
     }
+  })
+
+  it('drops a draft once it is older than its lifetime', () => {
+    const store = memory()
+    saveDraft(7, draft, store, NOW)
+
+    expect(loadDraft(7, store, NOW + DRAFT_LIFETIME_MS)).toEqual(draft)
+    expect(loadDraft(7, store, NOW + DRAFT_LIFETIME_MS + 1)).toBeNull()
+    expect(store.items.size).toBe(0)
+  })
+
+  it('forgets every draft on sign-out and leaves other keys alone', () => {
+    const store = memory()
+    saveDraft(7, draft, store)
+    saveDraft(8, draft, store)
+    store.setItem('headboard.signedIn', '1')
+
+    clearDrafts(store)
+
+    expect([...store.items.keys()]).toEqual(['headboard.signedIn'])
+    expect(() => clearDrafts(undefined)).not.toThrow()
   })
 
   it('does nothing without an account or without storage', () => {

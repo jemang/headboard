@@ -42,41 +42,60 @@ export function Acl() {
   // loaded and its revision can be compared with the one the draft was made on.
   const userId = qc.getQueryData<Me>(['me'])?.user.id
   const [held, setHeld] = useState<StoredDraft | null>(() => loadDraft(userId))
+  // The revision the staged changes were made on. It is what gets stored and
+  // sent, so a save by someone else in between is noticed and not overwritten.
+  const [baseSha, setBaseSha] = useState<string | null>(null)
+  const staged = rawDraft !== null || pending.length > 0
 
   // Only routed for manage:policy; a 403 here would not change on a retry.
   const policy = useQuery({ queryKey: ['policy'], queryFn: api.policy, retry: retryUnlessDenied })
   const sha = policy.data?.sha256
 
-  const restore = (draft: StoredDraft) => {
-    setPending(draft.pending)
-    setRawDraft(draft.rawDraft)
-    setNote(draft.note)
-    setHeld(null)
-  }
-
-  useEffect(() => {
-    if (held && held.sha256 === sha) restore(held)
-  }, [held, sha])
-
-  useEffect(() => {
-    if (held || !sha) return
-
-    saveDraft(userId, { sha256: sha, pending, rawDraft, note })
-  }, [held, userId, sha, pending, rawDraft, note])
-
   const preview = useMutation({
     mutationFn: (body: { sha256: string; ops?: PatchOp[]; hujson?: string }) =>
       api.previewPolicy(body),
   })
+  const resetPreview = preview.reset
+
+  const restore = (draft: StoredDraft, base: string) => {
+    setPending(draft.pending)
+    setRawDraft(draft.rawDraft)
+    setNote(draft.note)
+    setBaseSha(base)
+    setHeld(null)
+  }
+
+  useEffect(() => {
+    if (held && held.sha256 === sha) restore(held, held.sha256)
+  }, [held, sha])
+
+  // The policy moved under what is staged: the changes are held until the
+  // person has seen that and chosen to put them on the new revision.
+  useEffect(() => {
+    if (!staged || !sha || baseSha === null || baseSha === sha) return
+
+    setHeld({ sha256: baseSha, pending, rawDraft, note })
+    setPending([])
+    setRawDraft(null)
+    setReviewing(false)
+    resetPreview()
+  }, [staged, sha, baseSha, pending, rawDraft, note, resetPreview])
+
+  useEffect(() => {
+    if (held || !sha) return
+
+    saveDraft(userId, staged && baseSha ? { sha256: baseSha, pending, rawDraft, note } : null)
+  }, [held, userId, sha, staged, baseSha, pending, rawDraft, note])
 
   const save = useMutation({
     mutationFn: (body: { sha256: string; ops?: PatchOp[]; hujson?: string; note?: string }) =>
       api.savePolicy(body),
     onSuccess: (next) => {
-      qc.setQueryData(['policy'], next)
       setPending([])
       setRawDraft(null)
+      setBaseSha(null)
       setNote('')
+      qc.setQueryData(['policy'], next)
       setReviewing(false)
       preview.reset()
       toast.ok('Policy saved')
@@ -103,6 +122,7 @@ export function Acl() {
   const change = rawDraft !== null ? { hujson: rawDraft } : pending.length > 0 ? { ops: pending } : null
 
   const queue = (op: PatchOp) => {
+    if (!change) setBaseSha(p.sha256)
     setPending((prev) => [...prev, op])
     preview.reset()
   }
@@ -153,7 +173,7 @@ export function Acl() {
 
                   return
                 }
-                restore(held)
+                restore(held, p.sha256)
               }}
             >
               Restore
@@ -183,6 +203,7 @@ export function Acl() {
           <RawTab
             text={rawDraft ?? p.hujson}
             onChange={(v) => {
+              if (!change) setBaseSha(p.sha256)
               setRawDraft(v)
               setPending([])
               preview.reset()
@@ -209,7 +230,7 @@ export function Acl() {
             variant="primary"
             icon={Eye}
             onClick={() => {
-              preview.mutate({ sha256: p.sha256, ...change })
+              preview.mutate({ sha256: baseSha ?? p.sha256, ...change })
               setReviewing(true)
             }}
           >
@@ -232,7 +253,7 @@ export function Acl() {
               variant="primary"
               icon={Save}
               disabled={!preview.data?.valid || preview.data.diff.identical || save.isPending || !change}
-              onClick={() => change && save.mutate({ sha256: p.sha256, note, ...change })}
+              onClick={() => change && save.mutate({ sha256: baseSha ?? p.sha256, note, ...change })}
             >
               {save.isPending ? 'Saving…' : 'Save policy'}
             </Button>

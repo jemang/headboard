@@ -13,8 +13,13 @@ export interface StoredDraft {
 }
 
 type DraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+type DraftKeys = Pick<Storage, 'length' | 'key' | 'removeItem'>
 
-const storage = (): DraftStorage | undefined => {
+// A staged policy names hosts and rules, so it does not stay in the browser
+// for long after the last time it was written.
+export const DRAFT_LIFETIME_MS = 24 * 60 * 60 * 1000
+
+const storage = (): Storage | undefined => {
   try {
     return globalThis.localStorage
   } catch {
@@ -24,9 +29,10 @@ const storage = (): DraftStorage | undefined => {
 
 // One draft per account: a shared browser must not hand one person's staged
 // policy to the next person who signs in.
-const key = (userId: number | string) => `headboard:policy-draft:${userId}`
+const PREFIX = 'headboard:policy-draft:'
+const key = (userId: number | string) => `${PREFIX}${userId}`
 
-function parse(raw: string | null): StoredDraft | null {
+function parse(raw: string | null, now: number): StoredDraft | null {
   if (!raw) return null
 
   let value: unknown
@@ -38,19 +44,29 @@ function parse(raw: string | null): StoredDraft | null {
 
   if (typeof value !== 'object' || value === null) return null
 
-  const { sha256, pending, rawDraft, note } = value as Record<string, unknown>
+  const { sha256, pending, rawDraft, note, savedAt } = value as Record<string, unknown>
   if (typeof sha256 !== 'string' || !Array.isArray(pending)) return null
+  if (typeof savedAt !== 'number' || now - savedAt > DRAFT_LIFETIME_MS) return null
   if (rawDraft !== null && typeof rawDraft !== 'string') return null
   if (rawDraft === null && pending.length === 0) return null
 
   return { sha256, pending: pending as PatchOp[], rawDraft, note: typeof note === 'string' ? note : '' }
 }
 
-export function loadDraft(userId: number | string | undefined, store: DraftStorage | undefined = storage()): StoredDraft | null {
+export function loadDraft(
+  userId: number | string | undefined,
+  store: DraftStorage | undefined = storage(),
+  now = Date.now(),
+): StoredDraft | null {
   if (userId === undefined) return null
 
   try {
-    return parse(store?.getItem(key(userId)) ?? null)
+    const raw = store?.getItem(key(userId)) ?? null
+    const draft = parse(raw, now)
+    // Expired or unusable: it is dropped, not left behind in the browser.
+    if (raw !== null && draft === null) store?.removeItem(key(userId))
+
+    return draft
   } catch {
     return null
   }
@@ -61,14 +77,34 @@ export function saveDraft(
   userId: number | string | undefined,
   draft: StoredDraft | null,
   store: DraftStorage | undefined = storage(),
+  now = Date.now(),
 ) {
   if (userId === undefined) return
 
   try {
     if (draft === null || (draft.rawDraft === null && draft.pending.length === 0)) store?.removeItem(key(userId))
-    else store?.setItem(key(userId), JSON.stringify(draft))
+    else store?.setItem(key(userId), JSON.stringify({ ...draft, savedAt: now }))
   } catch {
     // Storage blocked or full: the editor still works, it just forgets.
+  }
+}
+
+/**
+ * Forgets every account's draft. Called on sign-out: whoever uses this browser
+ * next must not find a staged policy in its storage.
+ */
+export function clearDrafts(store: DraftKeys | undefined = storage()) {
+  if (!store) return
+
+  try {
+    const keys: string[] = []
+    for (let i = 0; i < store.length; i++) {
+      const k = store.key(i)
+      if (k?.startsWith(PREFIX)) keys.push(k)
+    }
+    for (const k of keys) store.removeItem(k)
+  } catch {
+    // Storage blocked: nothing could have been kept there either.
   }
 }
 

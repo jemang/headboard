@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { ApiError } from './api'
 import { connectivity } from './connectivity'
+import { clearDrafts } from './policyDraftStore'
 
 /**
  * Every failed request passes through here. A 401 means the session ended
@@ -53,6 +54,7 @@ export function markSignedIn(store: Marks | undefined = marks()) {
 
 export function markSignedOut(store: Marks | undefined = marks()) {
   store?.removeItem(SIGNED_IN)
+  clearDrafts()
 }
 
 export function sessionEnded(unauthenticated: boolean, store: Marks | undefined = marks()) {
