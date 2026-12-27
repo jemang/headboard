@@ -177,6 +177,7 @@ func run() error {
 	router.Use(middleware.RequestID)
 	router.Use(realip.Middleware(cfg.TrustedProxies))
 	router.Use(middleware.Recoverer)
+	router.Use(web.SecurityHeaders(cfg.Dev && cfg.DevUIProxy != ""))
 
 	// The event stream is exempt from the request timeout: it is meant to
 	// stay open. Wrapping it would cut every browser off after 30 seconds.
