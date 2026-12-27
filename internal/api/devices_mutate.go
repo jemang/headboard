@@ -206,10 +206,13 @@ func init() {
 			Path:        "/api/devices/{id}/important",
 			Summary:     "Mark a device important, or clear the mark",
 			Description: "Only an important device is reported when it stays offline. " +
-				"The mark is Headboard's own and changes nothing in Headscale.",
+				"The mark is Headboard's own and changes nothing in Headscale. Needs sudo.",
 			Tags: []string{"devices"},
 		}, func(ctx context.Context, in *importantInput) (*deviceOutput, error) {
-			p, err := require(ctx, auth.CapManageDevices)
+			// Sudo, like the other device changes: clearing a mark silences
+			// the offline alert for that device, which is what someone with a
+			// borrowed session would do before taking it off the tailnet.
+			p, err := requireSudo(ctx, auth.CapManageDevices)
 			if err != nil {
 				return nil, err
 			}

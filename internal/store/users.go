@@ -242,35 +242,92 @@ func (s *Store) LinkHeadscaleUser(ctx context.Context, id int64, headscaleUserID
 
 // SetRole changes an account's role.
 func (s *Store) SetRole(ctx context.Context, id int64, role Role) (User, error) {
+	return s.setRole(ctx, id, role, false)
+}
+
+// SetRoleKeepingOwner is SetRole for a change a person asks for: it refuses,
+// with ErrLastOwner, to demote the only owner who can sign in.
+func (s *Store) SetRoleKeepingOwner(ctx context.Context, id int64, role Role) (User, error) {
+	return s.setRole(ctx, id, role, true)
+}
+
+func (s *Store) setRole(ctx context.Context, id int64, role Role, keepOwner bool) (User, error) {
 	if !role.Valid() {
 		return User{}, fmt.Errorf("unknown role %q", role)
 	}
 
-	row := s.db.QueryRowContext(ctx,
-		`UPDATE users SET role = ? WHERE id = ? RETURNING`+userColumns, string(role), id)
+	guard := ""
+	if keepOwner && role != RoleOwner {
+		guard = keepsAnOwner
+	}
 
-	return scanUser(row)
+	row := s.db.QueryRowContext(ctx,
+		`UPDATE users SET role = ? WHERE id = ?`+guard+` RETURNING`+userColumns, string(role), id)
+
+	return s.orLastOwner(ctx, id, row)
+}
+
+// ErrLastOwner is returned when a change would leave no owner who can sign in.
+var ErrLastOwner = errors.New("this is the only owner who can sign in")
+
+// keepsAnOwner is added to an UPDATE that demotes or shuts out an account. It
+// matches no row when that account is the only active owner, so the check and
+// the change are one statement: two requests at once cannot each see the
+// other's owner and remove both.
+const keepsAnOwner = ` AND NOT (role = 'owner' AND admission = 'active' AND NOT EXISTS (
+	SELECT 1 FROM users o WHERE o.role = 'owner' AND o.admission = 'active' AND o.id <> users.id))`
+
+// orLastOwner reads the row a guarded UPDATE returned. No row means either no
+// such account or the guard refused; the two are told apart here.
+func (s *Store) orLastOwner(ctx context.Context, id int64, row scanner) (User, error) {
+	u, err := scanUser(row)
+	if !errors.Is(err, ErrNotFound) {
+		return u, err
+	}
+
+	var exists int
+	if s.db.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = ?`, id).Scan(&exists) == nil {
+		return User{}, ErrLastOwner
+	}
+
+	return User{}, ErrNotFound
 }
 
 // SetAdmission records an owner's or administrator's access decision.
 func (s *Store) SetAdmission(ctx context.Context, id int64, admission AdmissionState) (User, error) {
+	return s.setAdmission(ctx, id, admission, false)
+}
+
+// SetAdmissionKeepingOwner is SetAdmission for a change a person asks for: it
+// refuses, with ErrLastOwner, to shut out the only owner who can sign in.
+func (s *Store) SetAdmissionKeepingOwner(ctx context.Context, id int64, admission AdmissionState) (User, error) {
+	return s.setAdmission(ctx, id, admission, true)
+}
+
+func (s *Store) setAdmission(ctx context.Context, id int64, admission AdmissionState, keepOwner bool) (User, error) {
 	if !admission.Valid() {
 		return User{}, fmt.Errorf("unknown admission state %q", admission)
 	}
 
-	row := s.db.QueryRowContext(ctx,
-		`UPDATE users SET admission = ? WHERE id = ? RETURNING`+userColumns, admission, id)
+	guard := ""
+	if keepOwner && admission != AdmissionActive {
+		guard = keepsAnOwner
+	}
 
-	return scanUser(row)
+	row := s.db.QueryRowContext(ctx,
+		`UPDATE users SET admission = ? WHERE id = ?`+guard+` RETURNING`+userColumns, admission, id)
+
+	return s.orLastOwner(ctx, id, row)
 }
 
-// CountOwners reports how many owners exist, so the last one cannot be demoted
-// or deleted into a locked-out tailnet.
+// CountOwners reports how many owners can sign in, so the last one cannot be
+// demoted or deleted into a locked-out tailnet. A rejected owner does not
+// count: they cannot act, so they are no one to fall back on.
 func (s *Store) CountOwners(ctx context.Context) (int, error) {
 	var n int
 
 	err := s.db.QueryRowContext(ctx,
-		`SELECT count(*) FROM users WHERE role = ?`, string(RoleOwner)).Scan(&n)
+		`SELECT count(*) FROM users WHERE role = ? AND admission = ?`, string(RoleOwner), string(AdmissionActive)).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("counting owners: %w", err)
 	}

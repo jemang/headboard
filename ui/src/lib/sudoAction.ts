@@ -8,6 +8,7 @@ const ACTIONS: [method: string, path: RegExp, label: string][] = [
   ['PUT', /^\/api\/devices\/\d+\/tags$/, "Changing a device's tags"],
   ['PUT', /^\/api\/devices\/\d+\/routes$/, "Changing a device's routes"],
   ['POST', /^\/api\/devices\/\d+\/expire$/, "Expiring a device's key"],
+  ['PUT', /^\/api\/devices\/\d+\/important$/, "Changing a device's offline alert"],
   ['POST', /^\/api\/devices\/\d+\/reassign$/, 'Reassigning a device'],
   ['DELETE', /^\/api\/devices\/\d+$/, 'Removing a device'],
   ['DELETE', /^\/api\/users\/\d+$/, 'Deleting a user'],

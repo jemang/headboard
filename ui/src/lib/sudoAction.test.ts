@@ -13,6 +13,7 @@ describe('sudoActionLabel', () => {
   it('tells actions on the same resource apart by method and suffix', () => {
     expect(sudoActionLabel('POST', '/api/devices/7/expire')).toBe("Expiring a device's key")
     expect(sudoActionLabel('PUT', '/api/devices/7/tags')).toBe("Changing a device's tags")
+    expect(sudoActionLabel('PUT', '/api/devices/7/important')).toBe("Changing a device's offline alert")
     expect(sudoActionLabel('DELETE', '/api/ssh/agents/2')).toBe('Revoking an agent')
     expect(sudoActionLabel('POST', '/api/ssh/agents/2/rotate')).toBe("Rotating an agent's token")
   })

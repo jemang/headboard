@@ -27,7 +27,13 @@ func TestMarkingADeviceImportant(t *testing.T) {
 		fn(api, Deps{Store: st, Log: quiet, Sessions: &fakeSessions{}, Tailnet: w, Headscale: readsOK{}})
 	}
 	admin := localAdmin(t, st, "246813")
-	ctx := auth.WithPrincipal(t.Context(), auth.Principal{User: admin})
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{User: admin, SudoUntil: time.Now().Add(time.Minute)})
+
+	// Without sudo the mark cannot be set or cleared: clearing it silences an alert.
+	noSudo := auth.WithPrincipal(t.Context(), auth.Principal{User: admin})
+	if resp := api.DoCtx(noSudo, http.MethodPut, "/api/devices/1/important", map[string]any{"important": false}); resp.Code != http.StatusForbidden || code(t, resp.Body.Bytes()) != "sudo_required" {
+		t.Errorf("without sudo: %d %s, want 403 sudo_required", resp.Code, resp.Body)
+	}
 
 	important := func() bool {
 		resp := api.DoCtx(ctx, http.MethodGet, "/api/devices/1")
@@ -66,7 +72,7 @@ func TestMarkingADeviceImportant(t *testing.T) {
 	// A member cannot mark devices, and an unknown device is a 404.
 	member := admin
 	member.Role = store.RoleMember
-	if c := api.DoCtx(auth.WithPrincipal(t.Context(), auth.Principal{User: member}), http.MethodPut, "/api/devices/1/important", map[string]any{"important": true}).Code; c != http.StatusForbidden {
+	if c := api.DoCtx(auth.WithPrincipal(t.Context(), auth.Principal{User: member, SudoUntil: time.Now().Add(time.Minute)}), http.MethodPut, "/api/devices/1/important", map[string]any{"important": true}).Code; c != http.StatusForbidden {
 		t.Errorf("member: %d, want 403", c)
 	}
 	if c := api.DoCtx(ctx, http.MethodPut, "/api/devices/99/important", map[string]any{"important": true}).Code; c != http.StatusNotFound {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -135,5 +136,59 @@ func TestSetAccountAdmissionProtectsOwnersAndSelf(t *testing.T) {
 	}
 	if _, err := setAccountAdmission(auth.WithPrincipal(ctx, sudo(owner)), deps, second.ID, store.AdmissionRejected); err != nil {
 		t.Errorf("an owner could not reject another owner: %v", err)
+	}
+}
+
+// Two owners, and one shuts the other out: the one left is the only owner who
+// can sign in. They can be neither demoted nor shut out until another owner
+// can act again, or nobody could ever change an owner.
+func TestTheLastOwnerWhoCanSignInIsKept(t *testing.T) {
+	api, st, _ := sudoAPI(t)
+	ctx := t.Context()
+	a := localAdmin(t, st, "246813")
+	b, err := st.UpsertLogin(ctx, store.User{OIDCIssuer: "https://idp.example", OIDCSubject: "b", Email: "b@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetRole(ctx, b.ID, store.RoleOwner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetAdmission(ctx, b.ID, store.AdmissionActive); err != nil {
+		t.Fatal(err)
+	}
+	asA := auth.WithPrincipal(ctx, auth.Principal{User: a, SudoUntil: time.Now().Add(time.Minute)})
+	role := func(id int64, r string) int {
+		return api.DoCtx(asA, http.MethodPut, fmt.Sprintf("/api/accounts/%d/role", id), map[string]any{"role": r}).Code
+	}
+	admission := func(id int64, s string) int {
+		return api.DoCtx(asA, http.MethodPut, fmt.Sprintf("/api/accounts/%d/admission", id), map[string]any{"admission": s}).Code
+	}
+
+	if c := admission(b.ID, "rejected"); c != http.StatusOK {
+		t.Fatalf("an owner shuts another out: %d", c)
+	}
+	// b is still an owner by role, but cannot sign in: a must stay.
+	if c := role(a.ID, "admin"); c != http.StatusConflict {
+		t.Errorf("demoting the only owner who can sign in: %d, want 409", c)
+	}
+	if got, _ := st.UserByID(ctx, a.ID); got.Role != store.RoleOwner {
+		t.Errorf("a is now %s", got.Role)
+	}
+
+	// With b back, a can step down, and then b is the one who must stay.
+	if c := admission(b.ID, "active"); c != http.StatusOK {
+		t.Fatalf("let b back in: %d", c)
+	}
+	if c := role(a.ID, "admin"); c != http.StatusOK {
+		t.Errorf("demoting a with another owner active: %d, want 200", c)
+	}
+	if _, err := st.SetAdmissionKeepingOwner(ctx, b.ID, store.AdmissionRejected); !errors.Is(err, store.ErrLastOwner) {
+		t.Errorf("shutting out the last owner in the store: %v, want ErrLastOwner", err)
+	}
+	if _, err := st.SetRoleKeepingOwner(ctx, b.ID, store.RoleMember); !errors.Is(err, store.ErrLastOwner) {
+		t.Errorf("demoting the last owner in the store: %v, want ErrLastOwner", err)
+	}
+	if _, err := st.SetRoleKeepingOwner(ctx, 9999, store.RoleMember); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("an unknown account: %v, want ErrNotFound", err)
 	}
 }

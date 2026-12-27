@@ -157,7 +157,10 @@ func init() {
 				}
 			}
 
-			updated, err := deps.Store.SetRole(ctx, in.ID, in.Body.Role)
+			updated, err := deps.Store.SetRoleKeepingOwner(ctx, in.ID, in.Body.Role)
+			if errors.Is(err, store.ErrLastOwner) {
+				return nil, huma.Error409Conflict("this is the only owner who can sign in; promote someone else, or let another owner back in, first")
+			}
 			if err != nil {
 				return nil, statusFor(err, "could not change role")
 			}
@@ -216,7 +219,10 @@ func setAccountAdmission(ctx context.Context, deps Deps, id int64, admission sto
 		return store.User{}, huma.Error409Conflict("you cannot reject your own account")
 	}
 
-	updated, err := deps.Store.SetAdmission(ctx, id, admission)
+	updated, err := deps.Store.SetAdmissionKeepingOwner(ctx, id, admission)
+	if errors.Is(err, store.ErrLastOwner) {
+		return store.User{}, huma.Error409Conflict("this is the only owner who can sign in; it cannot be shut out")
+	}
 	if err != nil {
 		return store.User{}, statusFor(err, "could not change account admission")
 	}
