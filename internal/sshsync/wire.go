@@ -57,6 +57,11 @@ type Unmanaged struct {
 	Keys     int    `json:"keys" minimum:"1" maximum:"100000"`
 }
 
+// MaxUnmanagedKeys is the most one account is reported to hold. It matches
+// the schema limit on Unmanaged.Keys: a report past it is refused whole, and
+// the file belongs to whoever owns the account.
+const MaxUnmanagedKeys = 100000
+
 type Report struct {
 	Mode       string       `json:"mode" enum:"proxmox,local"`
 	Version    string       `json:"version" maxLength:"64"`

@@ -212,8 +212,11 @@ func Apply(ctx context.Context, h Host, discovered []sshsync.Discovered, targets
 				continue
 			}
 
+			// Capped at what Headboard accepts. Past it the whole report is
+			// refused, so one account stuffed with lines would cost every
+			// other server on this host its acknowledgement.
 			if others > 0 {
-				r.Unmanaged = append(r.Unmanaged, sshsync.Unmanaged{Ref: t.Ref, UnixUser: u, Keys: others})
+				r.Unmanaged = append(r.Unmanaged, sshsync.Unmanaged{Ref: t.Ref, UnixUser: u, Keys: min(others, sshsync.MaxUnmanagedKeys)})
 			}
 
 			r.Applied = append(r.Applied, sshsync.Pair{Ref: t.Ref, UnixUser: u})

@@ -47,3 +47,33 @@ func TestLoadConfigReadsTheAllowList(t *testing.T) {
 		t.Fatal("accepted a name that is not a unix user")
 	}
 }
+
+// Remote update is the host's choice, spelt out, and never alongside a list
+// that limits what Headboard may reach.
+func TestRemoteUpdateIsOffUnlessTheHostSaysYes(t *testing.T) {
+	load := func(extra string) Config {
+		t.Helper()
+
+		p := filepath.Join(t.TempDir(), "config")
+		os.WriteFile(p, []byte("url=https://hb.example\ntoken=hbk_abc\n"+extra), 0o600)
+
+		c, err := LoadConfig(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return c
+	}
+
+	for extra, want := range map[string]bool{
+		"":                     false,
+		"remote_update=yes\n":  true,
+		"remote_update=no\n":   false,
+		"remote_update=true\n": false,
+		"remote_update=yes\nallow_users=deploy\n": false,
+	} {
+		if got := load(extra).TakesRemoteUpdates(); got != want {
+			t.Errorf("config %q: TakesRemoteUpdates = %v, want %v", extra, got, want)
+		}
+	}
+}

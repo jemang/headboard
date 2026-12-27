@@ -226,3 +226,21 @@ func TestApplyCountsKeysItDoesNotManage(t *testing.T) {
 		t.Fatalf("second pass: %d new writes, Unmanaged = %+v", h.writes-writes, r.Unmanaged)
 	}
 }
+
+// The account's owner controls the file. A count past what Headboard accepts
+// would get the whole report refused, taking every other server's
+// acknowledgement with it.
+func TestApplyCapsTheCountOfKeysItDoesNotManage(t *testing.T) {
+	h := &fakeHost{files: map[string]string{
+		"sysadmin": strings.Repeat("ssh-rsa AAAA x\n", sshsync.MaxUnmanagedKeys+5),
+	}}
+
+	r := Apply(t.Context(), h, running, []sshsync.Target{{
+		Ref: "105", ExpectIP: "192.0.2.10",
+		Users: map[string][]string{"sysadmin": {"ssh-ed25519 AAAA1 alice"}},
+	}})
+
+	if len(r.Unmanaged) != 1 || r.Unmanaged[0].Keys != sshsync.MaxUnmanagedKeys {
+		t.Fatalf("Unmanaged = %+v, want the count capped at %d", r.Unmanaged, sshsync.MaxUnmanagedKeys)
+	}
+}

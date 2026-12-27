@@ -90,10 +90,14 @@ func main() {
 		Record: func(st agent.Status) { _ = agent.WriteStatus(agent.StatePath, st) },
 	}
 
-	// Only the installed service can replace itself: a copy run by hand from
-	// elsewhere, or without root, says nothing about being able to.
-	if _, err := updateTarget(); err == nil && os.Geteuid() == 0 {
+	// Headboard may trigger an update only where the host's own config says
+	// so (see Config.TakesRemoteUpdates), and only the installed service can
+	// replace itself: a copy run by hand, or without root, cannot.
+	if _, err := updateTarget(); err == nil && os.Geteuid() == 0 && cfg.TakesRemoteUpdates() {
 		loop.SelfUpdate = selfUpdate(cfg, log)
+	}
+	if cfg.RemoteUpdate && !cfg.TakesRemoteUpdates() {
+		log.Warn("remote_update is ignored while allow_users is set; update with `headboard-agent update` on this host")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

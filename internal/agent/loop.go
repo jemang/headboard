@@ -57,13 +57,13 @@ type Loop struct {
 // Outcome is what one cycle left for the next.
 type Outcome struct {
 	// ETag to send next time. It stays the old one when the report failed
-	// after files were written or work was skipped, so the next cycle syncs
-	// and reports again instead of getting a 304 and never recording it.
+	// after files were written, so the next cycle syncs and reports again
+	// instead of getting a 304 and never recording it.
 	ETag string
 	// Waits is set when Headboard held, or would hold, the sync open.
 	Waits bool
 	// Retry is set when a target was skipped. No change on the server will
-	// wake that up, so the agent asks again after Interval.
+	// wake that up, so Run applies everything again on a timer of its own.
 	Retry bool
 	// Applied is set when the host was looked at and keys were applied.
 	Applied bool
@@ -76,7 +76,11 @@ type Outcome struct {
 // Once runs one cycle. While nothing changed it touches nothing on the host:
 // no discovery, no report. Discovery runs only right before keys are applied.
 func (l *Loop) Once(ctx context.Context, etag string, force bool) (Outcome, error) {
-	ask, wait := etag, l.Wait
+	return l.once(ctx, etag, force, l.Wait)
+}
+
+func (l *Loop) once(ctx context.Context, etag string, force bool, wait time.Duration) (Outcome, error) {
+	ask := etag
 	if force {
 		ask, wait = "", 0
 	}
@@ -111,13 +115,12 @@ func (l *Loop) Once(ctx context.Context, etag string, force bool) (Outcome, erro
 		return out, err
 	}
 
-	if len(rep.Warnings) > r.Refused {
-		out.Retry = true
-
-		return out, nil
-	}
-
+	// The new ETag is kept even when work was skipped: holding on to the old
+	// one would mean pausing between syncs, and a pause is time in which a
+	// removal for a healthy server on this host goes unheard. One tenant
+	// breaking their own container must not buy that.
 	out.ETag = res.ETag
+	out.Retry = len(rep.Warnings) > r.Refused
 
 	return out, nil
 }
@@ -127,16 +130,26 @@ func (l *Loop) Run(ctx context.Context) error {
 	etag := ""
 	var lastFull time.Time
 	backoff := l.Interval
-	// Skipped work is asked for again further and further apart: a container
-	// that stays down, or a unix user that never existed, must not cost a
-	// round of host commands every 30 s for ever.
+	// Skipped work is applied again on its own timer, further and further
+	// apart: a container that stays down, or a unix user that never existed,
+	// must not cost a round of host commands every 30 s for ever. The timer
+	// only forces an extra apply. It never holds a sync back.
+	var retryAt time.Time
 	retryGap := l.Interval
 	st := Status{Version: l.Version, Mode: l.Host.Mode(), Headboard: l.Client.base, Started: time.Now()}
 
 	for {
-		force := time.Since(lastFull) >= l.FullEvery
 		started := time.Now()
-		out, err := l.Once(ctx, etag, force)
+		retryDue := !retryAt.IsZero() && !started.Before(retryAt)
+		force := retryDue || started.Sub(lastFull) >= l.FullEvery
+
+		// A held sync has to be back in time for the retry.
+		wait := l.Wait
+		if !retryAt.IsZero() {
+			wait = min(wait, max(0, retryAt.Sub(started)))
+		}
+
+		out, err := l.once(ctx, etag, force, wait)
 
 		if l.Record != nil && ctx.Err() == nil {
 			now := time.Now()
@@ -166,7 +179,7 @@ func (l *Loop) Run(ctx context.Context) error {
 			}
 		}
 
-		var pause time.Duration
+		var pause, jitter time.Duration
 
 		switch {
 		case errors.Is(err, ErrUnauthorized):
@@ -176,6 +189,7 @@ func (l *Loop) Run(ctx context.Context) error {
 		case err != nil:
 			backoff = min(backoff*2, 5*time.Minute)
 			pause = backoff
+			jitter = time.Duration(rand.Int64N(int64(l.Interval/5) + 1))
 			l.Log.Warn("sync failed; files left as they are", "err", err, "retry_in", backoff)
 		default:
 			etag = out.ETag
@@ -184,30 +198,31 @@ func (l *Loop) Run(ctx context.Context) error {
 				lastFull = time.Now()
 			}
 
+			// Every apply covers every target, so each one settles the retry
+			// timer: set again when something was still skipped, cleared
+			// when nothing was.
+			switch {
+			case out.Applied && out.Retry:
+				retryAt = time.Now().Add(retryGap)
+				retryGap = min(retryGap*2, 5*time.Minute)
+			case out.Applied:
+				retryAt = time.Time{}
+				retryGap = l.Interval
+			}
+
 			// Spaced start to start: on a Proxmox host a cycle of pct calls
 			// can itself take half the interval, and waiting a full interval
 			// after it would double the time a revocation takes to land.
 			gap := l.Interval
-
-			switch {
-			case out.Retry:
-				gap = retryGap
-				retryGap = min(retryGap*2, 5*time.Minute)
-			case out.Waits:
-				retryGap = l.Interval
-				gap = l.MinGap
-				if gap <= 0 {
+			if out.Waits {
+				// The waiting happens inside the request.
+				if gap = l.MinGap; gap <= 0 {
 					gap = time.Second
 				}
-			default:
-				retryGap = l.Interval
+			} else {
+				jitter = time.Duration(rand.Int64N(int64(l.Interval/5) + 1))
 			}
 			pause = max(0, gap-time.Since(started))
-		}
-
-		jitter := time.Duration(rand.Int64N(int64(l.Interval/5) + 1))
-		if err == nil && out.Waits && !out.Retry {
-			jitter = 0
 		}
 
 		select {

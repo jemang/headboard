@@ -21,6 +21,17 @@ type Config struct {
 	// with it, a Headboard that has been taken over still cannot add a key to
 	// an account outside the list. Empty means no limit.
 	AllowUsers []string
+	// RemoteUpdate lets Headboard tell this agent to fetch a new agent and
+	// run it. Off unless the host says so: the binary is not signed, so
+	// whoever controls Headboard would otherwise run code as root here.
+	RemoteUpdate bool
+}
+
+// TakesRemoteUpdates reports whether Headboard may trigger an update. Never
+// while AllowUsers is set: that list exists to limit what Headboard can reach
+// on this host, and a binary Headboard chooses would walk straight past it.
+func (c Config) TakesRemoteUpdates() bool {
+	return c.RemoteUpdate && len(c.AllowUsers) == 0
 }
 
 // LoadConfig reads the key=value file the installer writes.
@@ -44,6 +55,8 @@ func LoadConfig(path string) (Config, error) {
 			c.URL = strings.TrimRight(v, "/")
 		case "token":
 			c.Token = v
+		case "remote_update":
+			c.RemoteUpdate = v == "yes"
 		case "allow_users":
 			for _, u := range strings.Split(v, ",") {
 				if u = strings.TrimSpace(u); u != "" {

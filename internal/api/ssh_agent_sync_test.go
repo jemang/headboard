@@ -554,7 +554,8 @@ func TestReportSchemaBoundsGuestReportedFields(t *testing.T) {
 	ok := api.Post("/api/ssh/agent/report", "Authorization: Bearer "+raw, report(map[string]any{
 		"discovered": []any{map[string]any{"ref": "105", "hostname": "app-1", "ips": []string{"192.0.2.10"}}},
 		"warnings":   []any{map[string]any{"ref": "105", "message": "fine"}},
-		"unmanaged":  []any{map[string]any{"ref": "105", "unix_user": "sysadmin", "keys": 2}},
+		// The most an agent ever sends: the schema and the agent's cap must agree.
+		"unmanaged": []any{map[string]any{"ref": "105", "unix_user": "sysadmin", "keys": sshsync.MaxUnmanagedKeys}},
 	}))
 	if ok.Code != http.StatusNoContent {
 		t.Fatalf("a well-formed report got %d: %s", ok.Code, ok.Body.String())
@@ -568,7 +569,7 @@ func TestReportSchemaBoundsGuestReportedFields(t *testing.T) {
 		"hostname": {"discovered": []any{map[string]any{"ref": "105", "hostname": strings.Repeat("h", 300)}}},
 		"ips":      {"discovered": []any{map[string]any{"ref": "105", "hostname": "a", "ips": ips}}},
 		"message":  {"warnings": []any{map[string]any{"ref": "105", "message": strings.Repeat("m", 3000)}}},
-		"keys":     {"unmanaged": []any{map[string]any{"ref": "105", "unix_user": "sysadmin", "keys": 1 << 30}}},
+		"keys":     {"unmanaged": []any{map[string]any{"ref": "105", "unix_user": "sysadmin", "keys": sshsync.MaxUnmanagedKeys + 1}}},
 		"user":     {"unmanaged": []any{map[string]any{"ref": "105", "unix_user": strings.Repeat("u", 40), "keys": 1}}},
 	} {
 		resp := api.Post("/api/ssh/agent/report", "Authorization: Bearer "+raw, report(extra))

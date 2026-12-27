@@ -106,8 +106,10 @@ func TestOnceTouchesNothingWhenNothingChanged(t *testing.T) {
 }
 
 // A skipped target (stopped LXC, missing user, failed exec) gets no retry from
-// the server, so the agent must ask again rather than sit on a 304.
-func TestOnceKeepsOldETagWhenApplySkipsWork(t *testing.T) {
+// the server, so the cycle says a retry is owed. It still takes the new ETag:
+// keeping the old one would mean pausing between syncs, and a removal for a
+// healthy server would wait out that pause.
+func TestOnceAsksForARetryWhenApplySkipsWork(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			w.Header().Set("ETag", `"3.1"`)
@@ -126,8 +128,8 @@ func TestOnceKeepsOldETagWhenApplySkipsWork(t *testing.T) {
 	}
 
 	out, err := l.Once(t.Context(), `"1.1"`, false)
-	if err != nil || out.ETag != `"1.1"` || !out.Retry {
-		t.Fatalf("outcome %+v err %v, want the old ETag kept for a retry", out, err)
+	if err != nil || out.ETag != `"3.1"` || !out.Retry {
+		t.Fatalf("outcome %+v err %v, want the new ETag and a retry owed", out, err)
 	}
 }
 
@@ -237,33 +239,88 @@ func TestRunAsksAgainAtOnceWhenHeadboardWaits(t *testing.T) {
 	}
 }
 
-// Skipped work is retried at the interval even when Headboard waits: with the
-// old ETag kept, the sync answers at once, and that must not become a loop of
-// pct calls against a container that is down.
-func TestRunSpacesRetriesOfSkippedWork(t *testing.T) {
-	var applies atomic.Int32
+// heldServer answers like a Headboard that holds syncs: 200 with tag for an
+// agent that does not have it yet, else a short hold and a 304.
+func heldServer(t *testing.T, tag func() string) *httptest.Server {
+	t.Helper()
 
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			w.Header().Set("X-Headboard-Wait", "1")
-			w.Header().Set("ETag", `"2"`)
-			json.NewEncoder(w).Encode(sshsync.SyncResponse{Protocol: sshsync.Protocol})
+		if r.Method != http.MethodGet {
+			return
 		}
-	}))
-	defer srv.Close()
 
-	skipping := func(context.Context, Host, []sshsync.Discovered, []sshsync.Target) Result {
+		w.Header().Set("X-Headboard-Wait", "1")
+
+		if now := tag(); r.Header.Get("If-None-Match") != now {
+			w.Header().Set("ETag", now)
+			json.NewEncoder(w).Encode(sshsync.SyncResponse{Protocol: sshsync.Protocol})
+
+			return
+		}
+
+		time.Sleep(10 * time.Millisecond)
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	t.Cleanup(srv.Close)
+
+	return srv
+}
+
+func alwaysSkipping(applies *atomic.Int32) Applier {
+	return func(context.Context, Host, []sshsync.Discovered, []sshsync.Target) Result {
 		applies.Add(1)
 
 		return Result{Warnings: []sshsync.Warning{{Ref: "105", Message: "target is not running"}}}
 	}
+}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 450*time.Millisecond)
+// Skipped work is applied again on a timer, and the timer stretches: a target
+// that stays down must not cost a round of pct calls every interval for ever.
+func TestRunRetriesSkippedWorkFurtherAndFurtherApart(t *testing.T) {
+	var applies atomic.Int32
+
+	l := quietLoop(heldServer(t, func() string { return `"2"` }), nopHost{}, alwaysSkipping(&applies))
+	l.Interval = 40 * time.Millisecond
+	l.Wait = 25 * time.Second
+
+	ctx, cancel := context.WithTimeout(t.Context(), 700*time.Millisecond)
 	defer cancel()
-	quietLoop(srv, nopHost{}, skipping).Run(ctx)
+	l.Run(ctx)
 
-	if n := applies.Load(); n > 6 {
-		t.Fatalf("%d applies in 450 ms with a 100 ms interval; skipped work was retried in a loop", n)
+	// Applies at about 0, 40, 120, 280 and 600 ms: five, not the seventeen a
+	// fixed 40 ms gap would make.
+	if n := applies.Load(); n < 3 || n > 7 {
+		t.Fatalf("%d applies in 700 ms; want the retries to spread out", n)
+	}
+}
+
+// The retry timer must never hold a sync back. A tenant who breaks their own
+// container makes a target skip; a removal for another server on the same
+// host still has to land at once, not after the retry pause.
+func TestRunHearsAChangeAtOnceWhileARetryIsPending(t *testing.T) {
+	var applies atomic.Int32
+
+	started := time.Now()
+	srv := heldServer(t, func() string {
+		if time.Since(started) < 150*time.Millisecond {
+			return `"2"`
+		}
+
+		return `"3"`
+	})
+
+	l := quietLoop(srv, nopHost{}, alwaysSkipping(&applies))
+	l.Interval = 10 * time.Second
+	l.Wait = 25 * time.Second
+
+	ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
+	defer cancel()
+	l.Run(ctx)
+
+	// One apply at the start, one when the ETag moved at 150 ms. The retry
+	// itself is 10 s away.
+	if n := applies.Load(); n != 2 {
+		t.Fatalf("%d applies in 400 ms; want the change at 150 ms applied without waiting for the retry", n)
 	}
 }
 
@@ -306,39 +363,6 @@ func TestRunRecordsWhatEachCycleDid(t *testing.T) {
 	}
 	if last.LastError != "sync: 502 Bad Gateway" || last.ErrorAt.IsZero() || last.Targets != 2 {
 		t.Fatalf("last state = %+v, want the error kept beside the last good apply", last)
-	}
-}
-
-// A target that stays down is asked about less and less often.
-func TestRunBacksOffRetriesOfWorkThatStaysSkipped(t *testing.T) {
-	var applies atomic.Int32
-
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			w.Header().Set("X-Headboard-Wait", "1")
-			w.Header().Set("ETag", `"2"`)
-			json.NewEncoder(w).Encode(sshsync.SyncResponse{Protocol: sshsync.Protocol})
-		}
-	}))
-	defer srv.Close()
-
-	skipping := func(context.Context, Host, []sshsync.Discovered, []sshsync.Target) Result {
-		applies.Add(1)
-
-		return Result{Warnings: []sshsync.Warning{{Ref: "105", Message: "target is not running"}}}
-	}
-
-	l := quietLoop(srv, nopHost{}, skipping)
-	l.Interval = 40 * time.Millisecond
-
-	ctx, cancel := context.WithTimeout(t.Context(), 700*time.Millisecond)
-	defer cancel()
-	l.Run(ctx)
-
-	// Gaps of 40, 80, 160, 320 ms: five applies, not the seventeen a fixed
-	// 40 ms gap would make.
-	if n := applies.Load(); n < 3 || n > 7 {
-		t.Fatalf("%d applies in 700 ms; want the retries to spread out", n)
 	}
 }
 
