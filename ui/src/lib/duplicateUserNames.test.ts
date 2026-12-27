@@ -12,12 +12,12 @@ const user = (overrides: Partial<TailnetUser> = {}): TailnetUser => ({
 describe('duplicateUserNames', () => {
   it('flags names shared by more than one user, case-insensitively', () => {
     const users = [
-      user({ id: 1, name: 'jemang' }),
-      user({ id: 2, name: 'Jemang' }),
+      user({ id: 1, name: 'carol' }),
+      user({ id: 2, name: 'Carol' }),
       user({ id: 3, name: 'alice' }),
     ]
 
-    expect(duplicateUserNames(users)).toEqual(new Set(['jemang']))
+    expect(duplicateUserNames(users)).toEqual(new Set(['carol']))
   })
 
   it('returns an empty set when every name is unique', () => {
