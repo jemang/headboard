@@ -103,16 +103,17 @@ export function deriveNeeds({ capabilities, health, healthUnavailable, devices, 
     }
   }
 
-  // Tagged servers are meant to stay up; an offline one is an outage someone
-  // should look at, not a status (laptops go offline all the time).
+  // A device marked important is meant to stay up; an offline one is an
+  // outage someone should look at. Anything unmarked going offline is a
+  // status, not a task (Jemang, 2026-12-27).
   if (can('view:all')) {
     const down = (devices ?? []).filter(isOfflineServer)
     if (down.length > 0) {
       items.push({
         id: 'server:offline',
         kind: 'server',
-        label: down.length === 1 ? `Server ${down[0].name} is offline` : `${down.length} servers are offline`,
-        detail: down.length === 1 ? 'A tagged device stopped answering Headscale.' : `${down.slice(0, 3).map((d) => d.name).join(', ')}${down.length > 3 ? ` and ${down.length - 3} more` : ''}.`,
+        label: down.length === 1 ? `${down[0].name} is offline` : `${down.length} important devices are offline`,
+        detail: down.length === 1 ? 'It is marked important and stopped answering Headscale.' : `${down.slice(0, 3).map((d) => d.name).join(', ')}${down.length > 3 ? ` and ${down.length - 3} more` : ''}.`,
         to: '/devices?filter=servers-offline',
       })
     }

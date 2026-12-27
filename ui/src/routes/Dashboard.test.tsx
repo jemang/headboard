@@ -28,16 +28,17 @@ const health: Health = {
 const soon = new Date(Date.now() + 2 * 86_400_000).toISOString()
 const devices: Device[] = [
   { id: 1, name: 'web-1', hostname: 'web-1', ips: ['100.64.0.10'], tags: ['tag:server'], online: true, expired: false, ephemeral: false, exitNode: false, mine: false },
-  { id: 2, name: 'db-1', hostname: 'db-1', ips: ['100.64.0.20'], tags: ['tag:db'], online: false, lastSeen: '2026-12-06T10:00:00Z', expired: false, ephemeral: false, exitNode: false, mine: false, owner: 'ops@example.com' },
+  { id: 2, name: 'db-1', hostname: 'db-1', ips: ['100.64.0.20'], tags: ['tag:db'], important: true, online: false, lastSeen: '2026-12-06T10:00:00Z', expired: false, ephemeral: false, exitNode: false, mine: false, owner: 'ops@example.com' },
   { id: 3, name: 'alice-laptop', hostname: 'alice-laptop', ips: ['100.64.0.1'], online: true, expiry: soon, expired: false, ephemeral: false, exitNode: false, mine: false },
 ]
 
-type Seed = Partial<Record<'devices' | 'accounts' | 'apiKeys' | 'reminder' | 'audit' | 'notes', unknown>>
+type Seed = Partial<Record<'devices' | 'accounts' | 'users' | 'apiKeys' | 'reminder' | 'audit' | 'notes', unknown>>
 function render(role: keyof typeof CAPS, seed: Seed = {}, needs: NeedItem[] = [], fail: string[] = []) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } })
   const put = (key: unknown[], data: unknown) => data !== undefined && qc.setQueryData(key, data)
   put(['devices'], seed.devices)
   put(['accounts'], seed.accounts)
+  put(['tailnet-users'], seed.users)
   put(['api-keys'], seed.apiKeys)
   put(['key-reminder'], seed.reminder)
   put(['audit', 'dashboard'], seed.audit)
@@ -57,6 +58,7 @@ function render(role: keyof typeof CAPS, seed: Seed = {}, needs: NeedItem[] = []
 const full: Seed = {
   devices: { devices, revision: 1 },
   accounts: { accounts: [{ id: 1, admission: 'active' }, { id: 2, admission: 'pending', email: 'new@example.com' }] as Account[] },
+  users: { users: [{ id: 1, name: 'alice', devices: 2 }, { id: 2, name: 'bob', devices: 0 }, { id: 3, name: 'pve1', devices: 0 }] },
   apiKeys: { keys: [{ id: '1', prefix: 'own', protected: true, expiration: new Date(Date.now() + 90 * 86_400_000).toISOString() }] },
   reminder: { enabled: true, recipients: 2 },
   audit: { entries: [{ id: 1, actorLabel: 'ops@example.com', action: 'device.rename', targetType: 'device', targetLabel: 'web-1', before: { name: 'web-0' }, after: { name: 'web-1' }, createdAt: '2026-12-07T09:00:00Z' }] as AuditEntry[], next: 0 },
@@ -71,7 +73,7 @@ const full: Seed = {
 describe('Dashboard', () => {
   it('gives an owner every card, each number linking to its page', () => {
     const html = render('owner', full)
-    for (const t of ['Devices online', 'Offline servers', 'Keys expiring in 7 days', 'People', 'Headscale', "Headboard&#x27;s API key", 'E-mail notifications', 'Recent activity', 'Open notifications']) {
+    for (const t of ['Devices online', 'Important offline', 'Keys expiring in 7 days', 'Accounts', 'Headscale users', 'Headscale', "Headboard&#x27;s API key", 'E-mail notifications', 'Recent activity', 'Open notifications']) {
       expect(html).toContain(t)
     }
     expect(html).toContain('2 of 3')
@@ -83,6 +85,10 @@ describe('Dashboard', () => {
     expect(html).not.toContain('href="/devices?filter=tagged"')
     expect(html).toContain('href="/people"')
     expect(html).toContain('1 waiting for approval')
+    // Accounts and Headscale users are counted apart: 2 accounts, 3 users of whom 1 owns devices.
+    expect(html).toMatch(/Accounts<[^]*?>2</)
+    expect(html).toMatch(/Headscale users<[^]*?>3</)
+    expect(html).toContain('1 own devices')
     expect(html).toContain('2 recipients')
     expect(html).toContain('href="/devices?device=2"') // offline server row
     // relative on the row, the exact time on hover and for screen readers (#84)
@@ -101,7 +107,7 @@ describe('Dashboard', () => {
       const html = render(role, full)
       expect(html).toContain('Devices online')
       expect(html).toContain('Recent activity')
-      for (const t of ['>People<', 'API key', 'E-mail notifications', 'Open notifications']) expect(html).not.toContain(t)
+      for (const t of ['>Accounts<', '>Headscale users<', 'API key', 'E-mail notifications', 'Open notifications']) expect(html).not.toContain(t)
     }
   })
 
@@ -140,7 +146,8 @@ describe('Dashboard', () => {
 
   it('shows empty states for lists with nothing in them', () => {
     const html = render('owner', { ...full, devices: { devices: [devices[0]], revision: 1 }, audit: { entries: [], next: 0 }, notes: { notifications: [] } })
-    expect(html).toContain('Every tagged device is online.')
+    // devices[0] is tagged and online but not marked: nothing is watched yet.
+    expect(html).toContain('No device is marked important.')
     expect(html).toContain('No device key expires this week.')
     expect(html).toContain('Nothing has been changed through Headboard yet.')
     expect(html).toContain('No open notifications.')
@@ -150,6 +157,6 @@ describe('Dashboard', () => {
     const html = render('owner', full)
     expect(html).toContain('<h1')
     expect(html.match(/<h2/g)?.length).toBeGreaterThanOrEqual(5)
-    expect(html).toContain('See all<span class="sr-only"> offline servers</span>')
+    expect(html).toContain('See all<span class="sr-only"> important devices offline</span>')
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Device } from './api'
-import { boardGroups, boardRows, initialSort, rememberSort, sortFromParam, filterFromParam as fromParam, tagSuggestions } from './board'
+import { boardGroups, boardRows, groupOrderNote, initialSort, rememberSort, sortFromParam, filterFromParam as fromParam, tagSuggestions } from './board'
 
 const d = (over: Partial<Device>): Device => ({
   id: 1, name: 'a', hostname: 'a', ips: ['100.64.0.1'], online: false, expired: false, ephemeral: false, exitNode: false, mine: false, ...over,
@@ -27,13 +27,14 @@ describe('boardRows', () => {
     expect(names(boardRows(devices, '', 'tagged', 'name'))).toEqual(['web-1'])
   })
 
-  it('filters offline servers (tagged and offline) and keys expiring within 7 days', () => {
+  it('filters important devices that are offline, and keys expiring within 7 days', () => {
     const now = Date.parse('2026-12-07T12:00:00Z')
     const day = 86_400_000
     const set = [
-      d({ id: 1, name: 'web-1', online: true, tags: ['tag:server'] }),
-      d({ id: 2, name: 'db-1', tags: ['tag:db'] }),
-      d({ id: 3, name: 'laptop' }),
+      d({ id: 1, name: 'web-1', online: true, tags: ['tag:server'], important: true }),
+      d({ id: 2, name: 'db-1', important: true }),
+      // tagged and offline, but nobody marked it: not reported
+      d({ id: 3, name: 'laptop', tags: ['tag:db'] }),
       d({ id: 4, name: 'phone', online: true, expiry: new Date(now + 2 * day).toISOString() }),
       d({ id: 5, name: 'later', online: true, expiry: new Date(now + 8 * day).toISOString() }),
       d({ id: 6, name: 'gone', expired: true, expiry: new Date(now - day).toISOString() }),
@@ -48,17 +49,17 @@ describe('boardRows', () => {
     expect(names(boardRows(devices, '100.64', 'all', 'name'))).toHaveLength(3)
   })
 
-  it('sorts online first, then expired, then name, for status', () => {
-    expect(names(boardRows(devices, '', 'all', 'status'))).toEqual(['web-1', 'bob-desktop', 'alice-laptop'])
+  it('sorts by owner, with tagged devices (no owner) last', () => {
+    expect(names(boardRows(devices, '', 'all', 'owner'))).toEqual(['alice-laptop', 'bob-desktop', 'web-1'])
   })
 
-  it('sorts online devices as most recent for last seen', () => {
-    expect(names(boardRows(devices, '', 'all', 'lastSeen'))).toEqual(['web-1', 'bob-desktop', 'alice-laptop'])
+  it('puts the longest offline first for Longest offline, online devices last', () => {
+    expect(names(boardRows(devices, '', 'all', 'lastSeen'))).toEqual(['alice-laptop', 'bob-desktop', 'web-1'])
   })
 
   it('does not mutate its input', () => {
     const copy = [...devices]
-    boardRows(devices, '', 'all', 'status')
+    boardRows(devices, '', 'all', 'owner')
     expect(devices).toEqual(copy)
   })
 })
@@ -105,8 +106,8 @@ describe('boardGroups', () => {
 
   it('applies a chosen sort inside each group', () => {
     expect(names(groups('name').offline)).toEqual(['alice-laptop', 'bob-desktop', 'carol-phone'])
-    expect(names(groups('lastSeen').offline)).toEqual(['bob-desktop', 'alice-laptop', 'carol-phone'])
-    expect(names(groups('status').offline)).toEqual(['bob-desktop', 'alice-laptop', 'carol-phone'])
+    // never seen first, then the one seen longest ago
+    expect(names(groups('lastSeen').offline)).toEqual(['carol-phone', 'alice-laptop', 'bob-desktop'])
     expect(names(groups('name').online)).toEqual(['api-1', 'web-1'])
   })
 
@@ -141,9 +142,9 @@ describe('the remembered sort (D1)', () => {
 
   it('lets ?sort= win over the saved choice, and ignores unknown values', () => {
     const store = memory()
-    rememberSort('status', store)
+    rememberSort('owner', store)
     expect(initialSort('name', store)).toBe('name')
-    expect(initialSort('bogus', store)).toBe('status')
+    expect(initialSort('bogus', store)).toBe('owner')
     expect(sortFromParam('bogus')).toBeNull()
   })
 
@@ -159,5 +160,40 @@ describe('the remembered sort (D1)', () => {
     const broken = { getItem: () => { throw new Error('denied') }, setItem: () => { throw new Error('denied') }, removeItem: () => { throw new Error('denied') } }
     expect(initialSort(null, broken)).toBe('default')
     expect(() => rememberSort('name', broken)).not.toThrow()
+  })
+})
+
+// The board is always split into online and offline, so a sort only shows
+// inside each group. Two options used to leave both groups exactly as Default
+// had them, and the control looked broken.
+describe('every sort changes the board', () => {
+  const set = [
+    d({ id: 1, name: 'web-1', online: true, owner: 'bob@example.com', clientVersion: '1.106.4' }),
+    d({ id: 2, name: 'api-1', online: true, owner: 'alice@example.com', clientVersion: '1.80.0' }),
+    d({ id: 3, name: 'zed-laptop', owner: 'alice@example.com', lastSeen: '2026-10-12T11:00:00Z', clientVersion: '1.106.4' }),
+    d({ id: 4, name: 'bob-desktop', owner: 'bob@example.com', lastSeen: '2026-10-10T09:00:00Z', clientVersion: '1.90.0' }),
+  ]
+  const board = (sort: Parameters<typeof boardRows>[3]) => {
+    const g = boardGroups(boardRows(set, '', 'all', sort), sort)
+
+    return `${names(g.online).join(',')} | ${names(g.offline).join(',')}`
+  }
+
+  it('orders differently from Default for each option', () => {
+    const base = board('default')
+    expect(base).toBe('api-1,web-1 | zed-laptop,bob-desktop')
+    for (const sort of ['name', 'lastSeen', 'version'] as const) expect(board(sort), sort).not.toBe(base)
+    expect(board('lastSeen')).toBe('api-1,web-1 | bob-desktop,zed-laptop')
+    expect(board('version')).toBe('api-1,web-1 | bob-desktop,zed-laptop')
+    expect(board('owner')).toBe('api-1,web-1 | zed-laptop,bob-desktop')
+  })
+
+  it('says each group\'s order beside its title', () => {
+    expect(groupOrderNote('default', true, 3)).toBeUndefined()
+    expect(groupOrderNote('default', false, 3)).toBe('most recently seen first')
+    expect(groupOrderNote('lastSeen', false, 3)).toBe('longest offline first')
+    expect(groupOrderNote('owner', true, 3)).toBe('by owner')
+    expect(groupOrderNote('version', true, 3)).toBe('oldest Tailscale first')
+    expect(groupOrderNote('name', false, 0)).toBeUndefined()
   })
 })

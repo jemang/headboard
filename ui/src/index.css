@@ -153,6 +153,16 @@
     --warn: oklch(0.5 0.13 77);
     --danger: oklch(0.54 0.18 27);
 
+    /* Chart series, in this fixed order. Teal leads because it is the brand's;
+       blue and orange follow from the validated categorical order. Checked
+       with the dataviz palette validator on this surface: lightness band,
+       chroma floor, colour-blind and normal-vision separation all pass. */
+    --chart-1: #059488;
+    --chart-2: #257de0;
+    --chart-3: #f47230;
+    /* Offline in the devices donut: absent is grey, not a colour. */
+    --chart-absent: oklch(0.82 0.008 250);
+
     --color-base-100: var(--surface-raised);
     --color-base-200: var(--surface-sunken);
     --color-base-300: var(--border);
@@ -190,6 +200,12 @@
     --ok: oklch(0.8 0.12 166);
     --warn: oklch(0.84 0.13 77);
     --danger: oklch(0.7 0.17 27);
+
+    /* The dark steps of the same three hues, validated on the dark card. */
+    --chart-1: #0aa797;
+    --chart-2: #338ced;
+    --chart-3: #e76624;
+    --chart-absent: oklch(0.38 0.02 240);
 
     --color-base-100: var(--surface-raised);
     --color-base-200: var(--surface-sunken);

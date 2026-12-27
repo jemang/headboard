@@ -56,7 +56,7 @@ export interface DeviceStats {
   total: number
   online: number
   offline: number
-  /** Tagged devices are servers, expected to stay online. Same set as the board's "Servers offline" filter. */
+  /** Devices marked important that are offline. Same set as the board's "Important offline" filter. */
   offlineServers: Device[]
   /** Keys that expire within EXPIRING_DAYS and have not expired yet. Same set as the board's "Expiring soon" filter. */
   expiring: Device[]
@@ -102,6 +102,15 @@ export function peopleStats(accounts: Account[]): { total: number; pending: numb
 }
 
 /**
+ * Headscale users, counted apart from accounts: an account signs in to
+ * Headboard, a user owns devices, and a tailnet usually has more users than
+ * accounts. One tile for both read as a wrong total.
+ */
+export function userStats(users: { devices: number }[]): { total: number; withDevices: number } {
+  return { total: users.length, withDevices: users.filter((u) => u.devices > 0).length }
+}
+
+/**
  * Time left on the key Headboard itself uses (the protected one). Null when
  * Headscale lists no such key, e.g. a key minted outside Headboard.
  */
@@ -123,7 +132,9 @@ export function countTone(n: number, bad: 'warn' | 'danger' = 'warn'): Tone {
   return n > 0 ? bad : undefined
 }
 
-/** The line under the Offline servers count: "0 · tagged devices" read as a count of tags (#95). */
-export function offlineServersNote(count: number | undefined): string {
-  return count === 0 ? 'no tagged device is offline' : count === 1 ? 'tagged device offline' : 'tagged devices offline'
+/** The line under the "Important offline" count; with none marked it says how to mark one. */
+export function offlineServersNote(count: number | undefined, marked?: number): string {
+  if (marked === 0) return 'none marked important'
+
+  return count === 0 ? 'all marked devices are online' : count === 1 ? 'marked device offline' : 'marked devices offline'
 }

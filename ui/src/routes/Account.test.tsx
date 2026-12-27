@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Account } from './Account'
 import { Tabs } from '../components/Tabs'
 import { RouterContext } from '../lib/routerContext'
-import { accountTabs, initials, pickAccountTab, signInMethod } from '../lib/accountTabs'
+import { accountTabs, initials, pickAccountTab, pickSecuritySection, securitySections, signInMethod } from '../lib/accountTabs'
 import type { Me } from '../lib/api'
 
 const ADMIN = ['view:self', 'manage:keys', 'manage:users']
@@ -149,5 +149,27 @@ describe('Tabs', () => {
     expect(html).toContain('role="tablist" aria-label="Sections"')
     expect(html).toContain('id="x-tab-a" aria-controls="x-panel-a" aria-selected="false" tabindex="-1"')
     expect(html).toContain('id="x-tab-b" aria-controls="x-panel-b" aria-selected="true" tabindex="0"')
+  })
+})
+
+describe('security sub-tabs', () => {
+  it('lists Passkeys only while the feature is on and Sudo PIN only for an account with one', () => {
+    expect(securitySections({ pinSet: true }, true).map((x) => x.id)).toEqual(['password', 'passkeys', 'pin'])
+    expect(securitySections({ pinSet: false }, false).map((x) => x.id)).toEqual(['password'])
+    expect(securitySections({ pinSet: true }, false).map((x) => x.id)).toEqual(['password', 'pin'])
+  })
+
+  it('opens the sub-tab a link names, the first one otherwise', () => {
+    const all = securitySections({ pinSet: true }, true)
+    expect(pickSecuritySection('#passkeys', all)).toBe('passkeys')
+    expect(pickSecuritySection('pin', all)).toBe('pin')
+    expect(pickSecuritySection('sudo', all)).toBe('pin')
+    expect(pickSecuritySection('security', all)).toBe('password')
+    // A member has no PIN: an old #pin link lands on Password, not an empty panel.
+    expect(pickSecuritySection('pin', securitySections({ pinSet: false }, true))).toBe('password')
+  })
+
+  it('keeps passkeys links on the Security tab', () => {
+    expect(pickAccountTab('passkeys', new URLSearchParams(), accountTabs({ capabilities: ['view:self'] }))).toBe('security')
   })
 })

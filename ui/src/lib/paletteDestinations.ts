@@ -30,3 +30,22 @@ export function policyTabDestinations(capabilities: string[]) {
 
   return POLICY_TABS.map((t) => ({ id: `acl-${t.id}`, label: `Access control: ${t.label}`, to: policyTabHref(t.id) }))
 }
+
+/**
+ * Palette actions that open a page's dialog ("New Headscale user…"), gated by
+ * the capability the button on that page needs. Each is a `?do=` link the page
+ * handles with usePageAction.
+ */
+export function paletteActions(capabilities: string[]) {
+  const can = (c: string) => capabilities.includes(c)
+
+  return [
+    { id: 'do-approve', label: 'Approve a registration…', to: '/keys?do=approve', show: can('manage:devices') },
+    { id: 'do-enrol-server', label: 'Enrol a server…', to: '/keys?do=enrol-server', show: can('manage:devices') },
+    { id: 'do-new-api-key', label: 'New Headscale API key…', to: '/keys?do=new-api-key', show: can('manage:keys') },
+    { id: 'do-new-user', label: 'New Headscale user…', to: '/people?do=new-user', show: can('manage:users') },
+    { id: 'do-add-agent', label: 'Add an SSH agent…', to: '/ssh?do=add-agent', show: can('manage:ssh') },
+  ]
+    .filter((a) => a.show)
+    .map(({ id, label, to }) => ({ id, label, to }))
+}

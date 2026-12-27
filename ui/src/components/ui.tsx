@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertTriangle, Check, Copy, MoreVertical, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, MoreVertical, X } from 'lucide-react'
 import { isCancelledSudo } from '../lib/api'
 import { cn } from '../lib/cn'
 import { copyText } from '../lib/clipboard'
@@ -226,78 +226,322 @@ export function IconButton({
   )
 }
 
+type IconType = React.ComponentType<{ className?: string; strokeWidth?: number; 'aria-hidden'?: boolean }>
+
+export interface MenuItem {
+  label: string
+  icon?: IconType
+  onSelect: () => void
+  danger?: boolean
+  /** Listed but not usable; `hint` says why, under the label. */
+  disabled?: boolean
+  hint?: string
+  /** A rule above this item, to set destructive actions apart. */
+  separated?: boolean
+}
+
 /**
- * A ⋮ menu for actions that are rare or destructive, so a card header stays
- * calm. Closes on Escape, on a pick, and on a press anywhere outside it.
+ * A dropdown for actions that are rare or destructive, so a row or a footer
+ * stays calm. The trigger is ⋮, or a labelled button when `text` is given.
+ * Every item keeps its label; the icon only leads it.
+ *
+ * The list is portaled and fixed, so a table's or drawer's overflow cannot
+ * clip it, and it opens upward when there is no room below. Closes on Escape,
+ * Tab, a pick, a scroll, and a press anywhere outside it.
  */
 export function Menu({
   label,
   items,
+  text,
+  icon: TriggerIcon,
+  className,
 }: {
   label: string
-  items: { label: string; icon?: React.ComponentType<{ className?: string; strokeWidth?: number; 'aria-hidden'?: boolean }>; onSelect: () => void; danger?: boolean }[]
+  items: MenuItem[]
+  /** Visible trigger label ("More"); without it the trigger is a ⋮ icon. */
+  text?: string
+  icon?: IconType
+  className?: string
 }) {
-  const [open, setOpen] = useState(false)
-  const root = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState<React.CSSProperties | null>(null)
+  const open = pos !== null
   const trigger = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+
+  const close = (refocus = true) => {
+    setPos(null)
+    if (refocus) trigger.current?.focus()
+  }
+
+  const toggle = () => {
+    if (open || !trigger.current) return close(false)
+
+    const r = trigger.current.getBoundingClientRect()
+    const below = window.innerHeight - r.bottom
+    const up = below < items.length * 44 + 16 && r.top > below
+
+    setPos({
+      ...(up ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }),
+      // Right edges line up unless that would push the list off the left of the screen.
+      ...(r.right >= 232 ? { right: window.innerWidth - r.right } : { left: r.left }),
+    })
+  }
 
   useEffect(() => {
     if (!open) return
-    root.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+
+    enabledItems(list.current)[0]?.focus({ preventScroll: true })
+
     const onDown = (e: PointerEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false)
+      const t = e.target as Node
+      if (!list.current?.contains(t) && !trigger.current?.contains(t)) setPos(null)
     }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      setOpen(false)
-      trigger.current?.focus()
+    const onMove = (e: Event) => {
+      if (e.type === 'scroll' && list.current?.contains(e.target as Node)) return
+      setPos(null)
     }
+
     document.addEventListener('pointerdown', onDown)
-    document.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', onMove, true)
+    window.addEventListener('resize', onMove)
+
     return () => {
       document.removeEventListener('pointerdown', onDown)
-      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', onMove, true)
+      window.removeEventListener('resize', onMove)
     }
   }, [open])
 
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape' || e.key === 'Tab') {
+      e.preventDefault()
+      e.stopPropagation()
+      close()
+
+      return
+    }
+
+    const options = enabledItems(list.current)
+    const at = options.indexOf(document.activeElement as HTMLElement)
+    const next =
+      e.key === 'ArrowDown' ? options[(at + 1) % options.length]
+      : e.key === 'ArrowUp' ? options[(at - 1 + options.length) % options.length]
+      : e.key === 'Home' ? options[0]
+      : e.key === 'End' ? options[options.length - 1]
+      : undefined
+
+    if (next) {
+      e.preventDefault()
+      next.focus()
+    }
+  }
+
   return (
-    <div ref={root} className="relative">
+    <>
       <button
         ref={trigger}
         type="button"
         aria-label={label}
-        title={label}
+        title={text ? undefined : label}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="relative inline-grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground md:size-9"
+        onClick={toggle}
+        className={cn(
+          'relative shrink-0 transition-colors',
+          text
+            ? 'btn inline-flex h-11 min-h-0 items-center gap-1.5 rounded-lg border border-border bg-surface-1 px-3 text-sm font-medium shadow-none hover:border-accent-500/40 hover:bg-surface-2 md:h-9'
+            : 'inline-grid size-11 place-items-center rounded-lg text-muted-foreground hover:bg-surface-2 hover:text-foreground md:size-9',
+          open && 'bg-surface-2',
+          className,
+        )}
       >
-        <MoreVertical aria-hidden className="size-4" strokeWidth={1.5} />
+        {text ? (
+          <>
+            {TriggerIcon && <TriggerIcon aria-hidden className="size-4 shrink-0" strokeWidth={1.5} />}
+            {text}
+            <ChevronDown aria-hidden className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-100', open && 'rotate-180')} strokeWidth={1.5} />
+          </>
+        ) : (
+          <MoreVertical aria-hidden className="size-4" strokeWidth={1.5} />
+        )}
       </button>
-      {open && (
-        <div role="menu" aria-label={label} className="absolute right-0 top-full z-20 mt-1 min-w-44 rounded-lg border border-border bg-surface-1 p-1 shadow-raised animate-rise">
+      {open && portal(
+        <div
+          ref={list}
+          role="menu"
+          aria-label={label}
+          style={pos}
+          onKeyDown={onKeyDown}
+          className="fixed z-[60] max-h-[min(24rem,calc(100dvh-1rem))] min-w-48 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-border bg-surface-0 p-1 shadow-raised animate-rise"
+        >
           {items.map((it) => (
-            <button
-              key={it.label}
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false)
-                it.onSelect()
-              }}
-              className={cn(
-                'flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left text-sm outline-none transition-colors md:min-h-9',
-                it.danger ? 'text-danger hover:bg-danger/10 focus-visible:bg-danger/10' : 'hover:bg-surface-2 focus-visible:bg-surface-2',
-              )}
-            >
-              {it.icon && <it.icon aria-hidden className="size-4" strokeWidth={1.5} />}
-              {it.label}
-            </button>
+            <div key={it.label} role="none">
+              {it.separated && <div role="separator" className="mx-1 my-1 border-t border-border" />}
+              <button
+                type="button"
+                role="menuitem"
+                aria-disabled={it.disabled || undefined}
+                onClick={() => {
+                  if (it.disabled) return
+                  close()
+                  it.onSelect()
+                }}
+                className={cn(
+                  'flex min-h-11 w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-left text-sm outline-none transition-colors md:min-h-9',
+                  it.disabled
+                    ? 'cursor-not-allowed text-muted-foreground'
+                    : it.danger
+                      ? 'text-danger hover:bg-danger/10 focus-visible:bg-danger/10'
+                      : 'hover:bg-surface-2 focus-visible:bg-surface-2',
+                )}
+              >
+                {it.icon && <it.icon aria-hidden className={cn('size-4 shrink-0', it.disabled && 'opacity-50')} strokeWidth={1.5} />}
+                <span className="min-w-0">
+                  <span className={cn('block', it.disabled && 'opacity-60')}>{it.label}</span>
+                  {it.hint && <span className="block text-xs text-muted-foreground">{it.hint}</span>}
+                </span>
+              </button>
+            </div>
           ))}
-        </div>
+        </div>,
       )}
-    </div>
+    </>
   )
+}
+
+function enabledItems(list: HTMLElement | null) {
+  return [...(list?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled])') ?? [])]
+}
+
+/**
+ * The one select: the browser's own control (so a phone gets its wheel and a
+ * keyboard its type-ahead) under our border, height and chevron. `className`
+ * sizes the wrapper.
+ */
+export function Select({
+  value,
+  onChange,
+  children,
+  className,
+  disabled,
+  id,
+  invalid,
+  'aria-label': ariaLabel,
+  'aria-describedby': describedBy,
+}: {
+  value: string | number
+  onChange: (v: string) => void
+  children: ReactNode
+  className?: string
+  disabled?: boolean
+  id?: string
+  invalid?: boolean
+  'aria-label'?: string
+  'aria-describedby'?: string
+}) {
+  return (
+    <span className={cn('relative inline-flex min-w-0 max-w-full', className)}>
+      <select
+        id={id}
+        aria-label={ariaLabel}
+        aria-describedby={describedBy}
+        aria-invalid={invalid || undefined}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        className={cn(
+          'h-11 w-full min-w-0 appearance-none truncate rounded-lg border border-border bg-surface-1 pl-3 pr-9 text-sm md:h-9',
+          'transition-colors hover:border-accent-500/40 focus:border-accent-500 focus:outline-none',
+          'disabled:cursor-not-allowed disabled:text-muted-foreground disabled:hover:border-border',
+          invalid && 'border-danger focus:border-danger',
+        )}
+      >
+        {children}
+      </select>
+      <ChevronDown aria-hidden className={cn('pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground', disabled && 'opacity-40')} strokeWidth={1.5} />
+    </span>
+  )
+}
+
+/**
+ * Previous and Next over a list the server pages by cursor. There is no total
+ * to count pages from, so it says which rows are on screen and the page number.
+ */
+export function Pager({
+  page,
+  shown,
+  pageSize,
+  sizes = [10, 20, 50],
+  onPageSize,
+  hasNext,
+  onPrev,
+  onNext,
+  busy,
+}: {
+  /** 1-based. */
+  page: number
+  /** Rows on this page. */
+  shown: number
+  pageSize: number
+  sizes?: number[]
+  onPageSize: (size: number) => void
+  hasNext: boolean
+  onPrev: () => void
+  onNext: () => void
+  busy?: boolean
+}) {
+  const first = (page - 1) * pageSize + 1
+
+  return (
+    <nav aria-label="Pagination" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm text-muted-foreground">
+      <p aria-live="polite" className="tabular-nums">
+        {shown === 0 ? 'Nothing on this page' : `Showing ${first}–${first + shown - 1}`}
+      </p>
+      <div className="flex items-center gap-2">
+        <Select aria-label="Rows per page" value={pageSize} onChange={(v) => onPageSize(Number(v))} className="text-foreground">
+          {sizes.map((n) => <option key={n} value={n}>{n} per page</option>)}
+        </Select>
+        <IconButton icon={ChevronLeft} label="Previous page" disabled={page <= 1 || busy} onClick={onPrev} />
+        <span className="min-w-14 text-center tabular-nums text-foreground">Page {page}</span>
+        <IconButton icon={ChevronRight} label="Next page" disabled={!hasNext || busy} onClick={onNext} />
+      </div>
+    </nav>
+  )
+}
+
+/**
+ * A labelled form control: label above, then the control, the hint, and the
+ * error under it when there is one. `group` is for a
+ * control made of several parts (a tag box), where a wrapping <label> would
+ * send a click on the label to the first button inside.
+ */
+export function FormField({
+  label,
+  hint,
+  error,
+  children,
+  className,
+  group,
+}: {
+  label: ReactNode
+  hint?: ReactNode
+  error?: ReactNode
+  children: ReactNode
+  className?: string
+  group?: boolean
+}) {
+  const body = (
+    <>
+      <span className="block text-sm font-medium">{label}</span>
+      <div className="mt-1.5">{children}</div>
+      {hint && <p className="mt-1.5 text-xs text-muted-foreground">{hint}</p>}
+      {error && <p role="alert" className="mt-1 text-xs text-danger">{error}</p>}
+    </>
+  )
+
+  return group
+    ? <div role="group" aria-label={typeof label === 'string' ? label : undefined} className={cn('block', className)}>{body}</div>
+    : <label className={cn('block', className)}>{body}</label>
 }
 
 export function Input({
@@ -470,6 +714,113 @@ export function Confirm({
             {confirmLabel}
           </Button>
         </div>
+      </div>
+    </div>,
+  )
+}
+
+const noop = () => {}
+
+/**
+ * A form or a one-time secret in a dialog: the task gets the screen and the
+ * page behind does not move. A sheet from the bottom on a phone, centred on a
+ * desktop. With `onSubmit` the body and footer are one <form>, so Enter in a
+ * field submits. `dismissible={false}` is for a secret shown once: Escape and
+ * the backdrop do nothing, only the footer closes it.
+ */
+export function Modal({
+  open,
+  onClose,
+  title,
+  description,
+  icon: Icon,
+  children,
+  footer,
+  onSubmit,
+  size = 'md',
+  dismissible = true,
+}: {
+  open: boolean
+  onClose: () => void
+  title: string
+  description?: ReactNode
+  icon?: IconType
+  children: ReactNode
+  /** Buttons, right-aligned: the safe choice first, the action last. */
+  footer?: ReactNode
+  onSubmit?: () => void
+  size?: 'md' | 'lg'
+  dismissible?: boolean
+}) {
+  const panel = useRef<HTMLDivElement>(null)
+  const heading = useId()
+  useModal(open, panel, dismissible ? onClose : noop)
+
+  // After useModal has focused the panel: a form starts in its first field.
+  useEffect(() => {
+    if (!open) return
+    panel.current
+      ?.querySelector<HTMLElement>('[data-modal-body] :is(input, select, textarea):not([disabled])')
+      ?.focus({ preventScroll: true })
+  }, [open])
+
+  if (!open) return null
+
+  const body = (
+    <>
+      <div data-modal-body className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">{children}</div>
+      {footer && (
+        <footer className="flex flex-wrap justify-end gap-2 border-t border-border bg-surface-1 px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:rounded-b-xl">
+          {footer}
+        </footer>
+      )}
+    </>
+  )
+
+  return portal(
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+      <button
+        type="button"
+        aria-label="Close"
+        tabIndex={-1}
+        className={cn('absolute inset-0 bg-black/50 animate-fade-in', !dismissible && 'cursor-default')}
+        onClick={dismissible ? onClose : undefined}
+      />
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={heading}
+        className={cn(
+          'relative z-50 flex max-h-[calc(100dvh-1.5rem)] w-full flex-col rounded-t-2xl border border-border bg-surface-0 shadow-raised outline-none animate-rise sm:rounded-xl',
+          size === 'lg' ? 'sm:max-w-2xl' : 'sm:max-w-md',
+        )}
+      >
+        <header className="flex items-start gap-3 px-5 pt-5">
+          {Icon && (
+            <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full bg-accent-500/12 text-accent-700 dark:text-accent-400">
+              <Icon className="size-4" strokeWidth={1.6} />
+            </span>
+          )}
+          <div className="min-w-0 flex-1">
+            <h2 id={heading} className="text-title">{title}</h2>
+            {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
+          </div>
+          {dismissible && <IconButton icon={X} label="Close" variant="ghost" onClick={onClose} className="-mr-2 -mt-2" />}
+        </header>
+        {onSubmit ? (
+          <form
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={(e) => {
+              e.preventDefault()
+              onSubmit()
+            }}
+          >
+            {body}
+          </form>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col">{body}</div>
+        )}
       </div>
     </div>,
   )

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Account, AppNotification, Device } from './api'
 import { boardRows } from './board'
-import { countTone, dashboardCards, expiresIn, deviceStats, hasDashboard, headboardKey, landingPath, offlineServersNote, openNotifications, peopleStats } from './dashboard'
+import { countTone, dashboardCards, expiresIn, deviceStats, hasDashboard, headboardKey, landingPath, offlineServersNote, openNotifications, userStats, peopleStats } from './dashboard'
 
 const owner = ['view:self', 'view:all', 'manage:devices', 'manage:policy', 'manage:users', 'manage:keys', 'view:audit', 'manage:owners', 'manage:ssh']
 const admin = owner.filter((c) => c !== 'manage:owners')
@@ -39,8 +39,8 @@ describe('who gets the dashboard', () => {
 describe('deviceStats', () => {
   const devices = [
     dev({ id: 1, name: 'web-1', tags: ['tag:server'] }),
-    dev({ id: 2, name: 'db-1', tags: ['tag:db'], online: false, lastSeen: new Date(NOW - 5 * DAY).toISOString() }),
-    dev({ id: 3, name: 'gw', tags: ['tag:router'], online: false, lastSeen: new Date(NOW - DAY).toISOString() }),
+    dev({ id: 2, name: 'db-1', tags: ['tag:db'], important: true, online: false, lastSeen: new Date(NOW - 5 * DAY).toISOString() }),
+    dev({ id: 3, name: 'gw', important: true, online: false, lastSeen: new Date(NOW - DAY).toISOString() }),
     dev({ id: 4, name: 'laptop', online: false }),
     dev({ id: 5, name: 'phone', expiry: new Date(NOW + 2 * DAY).toISOString() }),
     dev({ id: 6, name: 'tablet', expiry: new Date(NOW + 6 * DAY).toISOString() }),
@@ -53,7 +53,7 @@ describe('deviceStats', () => {
     expect([s.total, s.online, s.offline]).toEqual([8, 5, 3])
   })
 
-  it('lists offline tagged devices only, most recently offline first', () => {
+  it('lists offline devices marked important only, most recently offline first', () => {
     expect(s.offlineServers.map((d) => d.name)).toEqual(['gw', 'db-1'])
   })
 
@@ -107,10 +107,18 @@ describe('the other cards', () => {
   })
 })
 
-describe('offlineServersNote (#95)', () => {
-  it('reads as a sentence, not a count of tags', () => {
-    expect(offlineServersNote(0)).toBe('no tagged device is offline')
-    expect(offlineServersNote(1)).toBe('tagged device offline')
-    expect(offlineServersNote(3)).toBe('tagged devices offline')
+describe('offlineServersNote', () => {
+  it('reads as a sentence for 0, 1 and many, and says when nothing is marked', () => {
+    expect(offlineServersNote(0, 2)).toBe('all marked devices are online')
+    expect(offlineServersNote(1, 2)).toBe('marked device offline')
+    expect(offlineServersNote(3, 5)).toBe('marked devices offline')
+    expect(offlineServersNote(0, 0)).toBe('none marked important')
+  })
+})
+
+describe('userStats', () => {
+  it('counts Headscale users apart from accounts, and how many own a device', () => {
+    expect(userStats([{ devices: 2 }, { devices: 0 }, { devices: 1 }])).toEqual({ total: 3, withDevices: 2 })
+    expect(userStats([])).toEqual({ total: 0, withDevices: 0 })
   })
 })

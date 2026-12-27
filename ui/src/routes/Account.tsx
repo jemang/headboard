@@ -4,12 +4,13 @@ import { api, type Me } from '../lib/api'
 import { Badge, Button, ErrorNote, Section, Status } from '../components/ui'
 import { Tip } from '../components/Tip'
 import { Tabs } from '../components/Tabs'
+import { ChipRadios } from '../components/ChipRadios'
 import { useToast } from '../components/toastContext'
 import { Download, KeyRound, LockKeyhole, X } from 'lucide-react'
 import { PinField } from '../components/Sudo'
 import { pinSetupStatus } from '../lib/sudo'
 import { useRouter } from '../lib/routerContext'
-import { accountTabs, initials, pickAccountTab, signInMethod, type AccountTab } from '../lib/accountTabs'
+import { accountTabs, initials, pickAccountTab, pickSecuritySection, securitySections, signInMethod, type AccountTab, type SecuritySection } from '../lib/accountTabs'
 import { mailTarget } from '../lib/notifyPrefs'
 import { Link } from '../lib/router'
 import { NotifySection } from './NotifySection'
@@ -211,8 +212,20 @@ function SecurityTab({ me }: { me: Me }) {
   const tooShort = next !== '' && next.length < 12
   const ready = current !== '' && next !== '' && !mismatch && !tooShort
 
+  // One section at a time. The others stay mounted, so a half-typed password
+  // survives a look at another sub-tab.
+  const { hash, navigate } = useRouter()
+  const sections = securitySections(me, status.data?.passkeysEnabled ?? false)
+  const section = pickSecuritySection(hash, sections)
+  const shown = (id: SecuritySection) => ({ hidden: section !== id, 'data-section': id })
+
   return (
     <>
+      {sections.length > 1 && (
+        <ChipRadios items={sections} value={section} onChange={(id) => navigate(`/account#${id}`, { replace: true })} label="Security sections" />
+      )}
+
+      <div {...shown('password')}>
       <Section title="Password" id="password">
         {me.local ? (
           <form
@@ -264,10 +277,17 @@ function SecurityTab({ me }: { me: Me }) {
           </p>
         )}
       </Section>
+      </div>
 
-      <PasskeysSection me={me} enabled={status.data?.passkeysEnabled ?? false} />
+      <div {...shown('passkeys')}>
+        <PasskeysSection me={me} enabled={status.data?.passkeysEnabled ?? false} />
+      </div>
 
-      {me.pinSet && <PinSection />}
+      {me.pinSet && (
+        <div {...shown('pin')}>
+          <PinSection />
+        </div>
+      )}
     </>
   )
 }

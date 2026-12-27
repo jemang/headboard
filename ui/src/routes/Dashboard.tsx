@@ -14,6 +14,9 @@ import { SEVERITY, shortTime } from '../lib/notifications'
 import { seenAgo } from '../lib/seenAgo'
 import { isConnectionNotice, type NeedItem } from '../lib/needs'
 import { cn } from '../lib/cn'
+import { BarList, Donut, StackedColumns } from '../components/charts'
+import { dayTick, fillDays, fleetShares, lastSeenBuckets, niceMax, versionCounts } from '../lib/reports'
+import { clientVersionIssue } from '../lib/clientVersion'
 import {
   EXPIRING_DAYS,
   RECENT_ACTIVITY,
@@ -25,9 +28,13 @@ import {
   headboardKey,
   openNotifications,
   peopleStats,
+  userStats,
   type Tone,
   offlineServersNote,
 } from '../lib/dashboard'
+
+/** How far back the activity chart looks. */
+const REPORT_DAYS = 14
 
 const linkText = 'font-medium text-accent-700 underline-offset-4 hover:underline dark:text-accent-400'
 const frame = 'overflow-hidden rounded-xl border border-border bg-surface-1 shadow-card'
@@ -44,6 +51,7 @@ export function Dashboard({ me, needs, health, healthUnavailable }: { me: Me; ne
 
   const devices = useQuery({ queryKey: ['devices'], queryFn: api.devices, enabled: cards.devices })
   const accounts = useQuery({ queryKey: ['accounts'], queryFn: api.accounts, enabled: cards.people, refetchInterval: 15000 })
+  const users = useQuery({ queryKey: ['tailnet-users'], queryFn: api.tailnetUsers, enabled: cards.people, refetchInterval: 60000 })
   // Hourly while it answers; after a failure (Headscale down or erroring) try
   // again every 15 s so the tile recovers with Headscale, like the others do.
   const apiKeys = useQuery({
@@ -53,9 +61,11 @@ export function Dashboard({ me, needs, health, healthUnavailable }: { me: Me; ne
   const reminder = useQuery({ queryKey: ['key-reminder'], queryFn: api.keyReminder, enabled: cards.email })
   const audit = useQuery({ queryKey: ['audit', 'dashboard'], queryFn: () => api.audit({}), enabled: cards.activity, refetchInterval: 30000 })
   const notes = useQuery({ queryKey: ['notifications', 'dashboard'], queryFn: () => api.notifications({}), enabled: cards.notifications })
+  const daily = useQuery({ queryKey: ['audit', 'daily', REPORT_DAYS], queryFn: () => api.auditDaily(REPORT_DAYS), enabled: cards.activity, refetchInterval: 60_000 })
 
   const stats = devices.data ? deviceStats(devices.data.devices, now) : null
   const people = accounts.data ? peopleStats(accounts.data.accounts) : null
+  const owners = users.data ? userStats(users.data.users) : null
   const key = apiKeys.data ? headboardKey(apiKeys.data.keys, now) : null
   const conn = healthUnavailable ? connectionPresentation({ headscaleState: 'unavailable' }) : connectionPresentation(health)
 
@@ -108,12 +118,12 @@ export function Dashboard({ me, needs, health, healthUnavailable }: { me: Me; ne
                 sub={stats ? `${stats.offline} offline` : undefined}
               />
               <Tile
-                label="Offline servers"
+                label="Important offline"
                 to="/devices?filter=servers-offline"
                 query={devices}
                 value={stats?.offlineServers.length}
                 tone={stats ? countTone(stats.offlineServers.length, 'danger') : undefined}
-                sub={offlineServersNote(stats?.offlineServers.length)}
+                sub={offlineServersNote(stats?.offlineServers.length, devices.data?.devices.filter((d) => d.important).length)}
               />
               <Tile
                 label={`Keys expiring in ${EXPIRING_DAYS} days`}
@@ -126,14 +136,23 @@ export function Dashboard({ me, needs, health, healthUnavailable }: { me: Me; ne
             </>
           )}
           {cards.people && (
-            <Tile
-              label="People"
-              to="/people"
-              query={accounts}
-              value={people?.total}
-              sub={people ? (people.pending ? `${people.pending} waiting for approval` : 'none waiting') : undefined}
-              tone={people ? countTone(people.pending) : undefined}
-            />
+            <>
+              <Tile
+                label="Accounts"
+                to="/people"
+                query={accounts}
+                value={people?.total}
+                sub={people ? (people.pending ? `${people.pending} waiting for approval` : 'sign in to Headboard') : undefined}
+                tone={people ? countTone(people.pending) : undefined}
+              />
+              <Tile
+                label="Headscale users"
+                to="/people"
+                query={users}
+                value={owners?.total}
+                sub={owners ? `${owners.withDevices} own devices` : undefined}
+              />
+            </>
           )}
           <Tile
             label="Headscale"
@@ -167,14 +186,42 @@ export function Dashboard({ me, needs, health, healthUnavailable }: { me: Me; ne
         </ul>
       </section>
 
+      {(cards.devices || cards.activity) && (
+        <section aria-labelledby="dash-reports" className="space-y-3">
+          <h2 id="dash-reports" className="text-title text-foreground">Reports</h2>
+          <div className="grid gap-4 lg:grid-cols-2">
+            {cards.devices && (
+              <ChartCard title="Devices" note={devices.data ? `${devices.data.devices.length} in the tailnet` : undefined} to="/devices" query={devices}>
+                {devices.data && <FleetChart devices={devices.data.devices} />}
+              </ChartCard>
+            )}
+            {cards.activity && (
+              <ChartCard title="Activity" note={`last ${REPORT_DAYS} days`} to="/activity" query={daily}>
+                {daily.data && <ActivityChart days={fillDays(daily.data.days, REPORT_DAYS, now)} />}
+              </ChartCard>
+            )}
+            {cards.devices && (
+              <ChartCard title="Tailscale versions" note="devices per client version" to="/devices?sort=version" query={devices}>
+                {devices.data && <VersionsChart devices={devices.data.devices} server={health?.headscaleServerVersion} />}
+              </ChartCard>
+            )}
+            {cards.devices && (
+              <ChartCard title="Last seen" note="how long since each device answered" to="/devices?sort=lastSeen" query={devices}>
+                {devices.data && <BarList label="Devices by when they were last seen" rows={lastSeenBuckets(devices.data.devices, now)} />}
+              </ChartCard>
+            )}
+          </div>
+        </section>
+      )}
+
       {cards.devices && (
         <div className="grid gap-8 lg:grid-cols-2">
           <ShortList
             id="dash-offline"
-            title="Offline servers"
+            title="Important devices offline"
             query={devices}
             rows={stats?.offlineServers}
-            empty="Every tagged device is online."
+            empty={devices.data?.devices.some((d) => d.important) ? 'Every important device is online.' : 'No device is marked important. Mark one on its page (More, Mark as important) to be told when it goes offline.'}
             seeAll="/devices?filter=servers-offline"
             render={(d) => <DeviceRow device={d} detail={d.lastSeen ? `last seen ${seenAgo(d.lastSeen)}` : 'never seen'} exact={d.lastSeen ? `Last seen ${new Date(d.lastSeen).toLocaleString()}` : undefined} tone="danger" />}
           />
@@ -395,4 +442,93 @@ function NotificationRow({ note }: { note: AppNotification }) {
   ) : (
     <div className="flex items-start gap-3 px-4 py-2.5 text-sm">{inner}</div>
   )
+}
+
+/** One chart in a framed card: a title, what it counts, a link to the list behind it, and its own loading and error state. */
+function ChartCard({
+  title,
+  note,
+  to,
+  query,
+  children,
+}: {
+  title: string
+  note?: string
+  to: string
+  query: Pick<UseQueryResult, 'isPending' | 'isError' | 'error'>
+  children: ReactNode
+}) {
+  return (
+    <article className={cn(frame, 'flex min-w-0 flex-col gap-4 p-4')}>
+      <header className="flex items-baseline justify-between gap-3">
+        <h3 className="text-sm font-semibold">
+          {title}
+          {note && <span className="ml-2 font-normal text-muted-foreground">{note}</span>}
+        </h3>
+        <Link to={to} className={cn(linkText, 'inline-flex min-h-11 shrink-0 items-center text-sm md:min-h-6')}>
+          Open<span className="sr-only"> {title.toLowerCase()}</span>
+        </Link>
+      </header>
+      {query.isError ? (
+        <ErrorNote error={query.error} />
+      ) : query.isPending ? (
+        <div className="space-y-3" aria-busy="true">
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-24 w-full" />
+        </div>
+      ) : children}
+    </article>
+  )
+}
+
+/** Online, offline and key-expired devices as shares of the tailnet. Status colours, because these are states. */
+function FleetChart({ devices }: { devices: Device[] }) {
+  const [online, offline, expired] = fleetShares(devices)
+
+  return (
+    <Donut
+      label={`${online.value} of ${devices.length} devices online, ${offline.value} offline, ${expired.value} with an expired key`}
+      center={online.value}
+      centerLabel={`of ${devices.length} online`}
+      slices={[
+        { ...online, color: 'var(--ok)', to: '/devices?filter=online' },
+        { ...offline, color: 'var(--chart-absent)', to: '/devices?filter=offline' },
+        { ...expired, color: 'var(--warn)', to: '/devices?filter=expired' },
+      ]}
+    />
+  )
+}
+
+/** Changes, sign-ins and failed sign-ins per day. */
+function ActivityChart({ days }: { days: { day: string; changes: number; signIns: number; failedSignIns: number }[] }) {
+  const top = Math.max(0, ...days.map((d) => d.changes + d.signIns + d.failedSignIns))
+
+  return (
+    <StackedColumns
+      label="Changes, sign-ins and failed sign-ins per day"
+      max={niceMax(top)}
+      series={[
+        { id: 'changes', label: 'Changes', color: 'var(--chart-1)' },
+        { id: 'signins', label: 'Sign-ins', color: 'var(--chart-2)' },
+        { id: 'failed', label: 'Failed sign-ins', color: 'var(--chart-3)' },
+      ]}
+      columns={days.map((d) => ({ tick: dayTick(d.day), title: dayTick(d.day, true), values: [d.changes, d.signIns, d.failedSignIns] }))}
+    />
+  )
+}
+
+/** Devices per Tailscale version, newest first; a version Headscale cannot serve properly is flagged. */
+function VersionsChart({ devices, server }: { devices: Device[]; server?: string }) {
+  const rows = versionCounts(devices).map((r) => {
+    const sample = devices.find((d) => d.clientVersion?.replace(/^v/, '').startsWith(`${r.id}.`))
+    const issue = sample ? clientVersionIssue(sample.clientVersion, server) : null
+
+    return { ...r, muted: r.id === 'unknown', flag: issue ? issue.detail : undefined }
+  })
+
+  if (rows.every((r) => r.id === 'unknown')) {
+    return <p className="text-sm text-muted-foreground">No device reports its version yet. Headboard reads it from Headscale&apos;s debug server.</p>
+  }
+
+  return <BarList label="Devices per Tailscale version" rows={rows} mono />
 }

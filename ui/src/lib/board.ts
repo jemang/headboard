@@ -2,7 +2,7 @@ import type { Device } from './api'
 import { compareVersions } from './clientVersion'
 
 export type DeviceFilter = 'all' | 'online' | 'offline' | 'routes' | 'expiring' | 'expired' | 'tagged' | 'servers-offline'
-export type DeviceSort = 'default' | 'name' | 'lastSeen' | 'status' | 'version'
+export type DeviceSort = 'default' | 'name' | 'lastSeen' | 'owner' | 'version'
 
 export const FILTERS: { id: DeviceFilter; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -12,7 +12,7 @@ export const FILTERS: { id: DeviceFilter; label: string }[] = [
   { id: 'expiring', label: 'Expiring soon' },
   { id: 'expired', label: 'Expired' },
   { id: 'tagged', label: 'Tagged' },
-  { id: 'servers-offline', label: 'Servers offline' },
+  { id: 'servers-offline', label: 'Important offline' },
 ]
 
 const DAY = 24 * 60 * 60 * 1000
@@ -20,8 +20,11 @@ const DAY = 24 * 60 * 60 * 1000
 /** How far ahead a device key counts as expiring soon (the dashboard uses the same window). */
 export const EXPIRING_DAYS = 7
 
-/** Tagged devices are servers, expected to stay online. */
-export const isOfflineServer = (d: Device) => !d.online && (d.tags ?? []).length > 0
+/**
+ * A device someone marked important, now offline. Only these are worth a
+ * notice: a tag says what a device is, not that it must never sleep.
+ */
+export const isOfflineServer = (d: Device) => !d.online && d.important === true
 
 /** A key that expires within EXPIRING_DAYS and has not expired yet. */
 export function expiresSoon(d: Device, now: number): boolean {
@@ -35,9 +38,13 @@ export const SORTS: { id: DeviceSort; label: string }[] = [
   // Online by name, offline by last seen: see boardGroups.
   { id: 'default', label: 'Default' },
   { id: 'name', label: 'Name' },
-  { id: 'lastSeen', label: 'Last seen' },
-  { id: 'status', label: 'Status' },
-  { id: 'version', label: 'Tailscale version' },
+  // The board is always split into online and offline, so a sort orders the
+  // rows inside each group. Every option must differ from Default there: a
+  // "Status" sort and a newest-first "Last seen" both left the board as it
+  // was, and read as a control that did nothing.
+  { id: 'lastSeen', label: 'Longest offline' },
+  { id: 'owner', label: 'Owner' },
+  { id: 'version', label: 'Oldest Tailscale version' },
 ]
 
 /**
@@ -67,15 +74,19 @@ const keep: Record<DeviceFilter, (d: Device, now: number) => boolean> = {
 }
 
 const byName = (a: Device, b: Device) => a.name.localeCompare(b.name)
-const rank = (d: Device) => (d.online ? 0 : d.expired ? 1 : 2)
 const seen = (d: Device) => (d.online ? Number.POSITIVE_INFINITY : d.lastSeen ? Date.parse(d.lastSeen) : 0)
+
+/** Most recently seen first: the Default order of the offline group. */
+const recentFirst = (a: Device, b: Device) => (seen(b) - seen(a)) || byName(a, b)
 
 const order: Record<DeviceSort, (a: Device, b: Device) => number> = {
   default: byName,
   name: byName,
-  status: (a, b) => rank(a) - rank(b) || byName(a, b),
-  // Infinity - Infinity is NaN for two online devices; fall through to name.
-  lastSeen: (a, b) => (seen(b) - seen(a)) || byName(a, b),
+  // Stale first: never seen, then the longest offline. Infinity - Infinity is
+  // NaN for two online devices; fall through to name.
+  lastSeen: (a, b) => (seen(a) - seen(b)) || byName(a, b),
+  // Owners A to Z, then tagged devices (which have none), each by name.
+  owner: (a, b) => Number(!a.owner) - Number(!b.owner) || (a.owner ?? '').localeCompare(b.owner ?? '') || byName(a, b),
   // Oldest client first: those are the ones to upgrade.
   version: (a, b) => compareVersions(a.clientVersion, b.clientVersion) || byName(a, b),
 }
@@ -151,9 +162,24 @@ export type DeviceGroups = { online: Device[]; offline: Device[] }
 export function boardGroups(rows: Device[], sort: DeviceSort): DeviceGroups {
   const online = rows.filter((d) => d.online)
   const offline = rows.filter((d) => !d.online)
-  if (sort === 'default') offline.sort(order.lastSeen)
+  if (sort === 'default') offline.sort(recentFirst)
 
   return { online, offline }
+}
+
+/**
+ * The order of one group, in words beside its title, so a chosen sort is
+ * visible even when it moves few rows. Nothing for an empty group, or for the
+ * online group on Default and Longest offline, where the order is by name.
+ */
+export function groupOrderNote(sort: DeviceSort, online: boolean, count: number): string | undefined {
+  if (count === 0) return undefined
+  if (sort === 'owner') return 'by owner'
+  if (sort === 'version') return 'oldest Tailscale first'
+  if (sort === 'name') return 'by name'
+  if (online) return undefined
+
+  return sort === 'lastSeen' ? 'longest offline first' : 'most recently seen first'
 }
 
 /** Policy tags for the tag editor: matching the draft, not already chosen, at most 8. */

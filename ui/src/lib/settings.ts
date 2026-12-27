@@ -35,8 +35,8 @@ export const SETTING_META: Record<string, SettingMeta> = {
     off: 'Every duplicate is raised as a notification to merge by hand.',
   },
   server_offline_severity: {
-    label: 'Server offline alert',
-    help: 'How loudly a tagged server going offline is reported.',
+    label: 'Offline alert for important devices',
+    help: 'How loudly a device marked important going offline is reported.',
     choices: {
       important: 'Important: E-mails the admins who get important alerts.',
       info: 'Info: In-app only, unless an admin opted in to info e-mail.',

@@ -4,8 +4,9 @@ import { Tabs } from '../components/Tabs'
 import { MD, useMediaQuery } from '../lib/useMediaQuery'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type Grant, type PatchOp, type Policy, type PolicyPreview, type SshRule } from '../lib/api'
-import { Button, Badge, Confirm, Empty, ErrorNote, Input, Section, IconButton } from '../components/ui'
+import { Button, Badge, Confirm, Empty, ErrorNote, FormField, Input, Menu, Modal, Section, Select, IconButton } from '../components/ui'
 import { Tip } from '../components/Tip'
+import { Cell, Table } from '../components/Table'
 import { TokenPicker } from '../components/TokenPicker'
 import { validateTokens } from '../lib/tokenValidation'
 import { TestsTab } from './AclTests'
@@ -14,8 +15,9 @@ import { Loading, Skeleton } from '../components/Skeleton'
 import { cascadePolicyDeletion, type CascadeResult, grantsWithPendingChanges, newMapEntryPatch, schemaWithPendingChanges } from '../lib/policyDraft'
 import { grantsEmptyState, grantStageOp, jumpTarget, POLICY_TABS, policyStateNotice, policyTabHref, tabFromParam, type PolicyTab } from '../lib/grantEditor'
 import { useRouter } from '../lib/routerContext'
+import { cn } from '../lib/cn'
 import { Link } from '../lib/router'
-import { ArrowRight, Eye, Plus, Save, Trash2, Undo2 } from 'lucide-react'
+import { ArrowRight, Boxes, Check, Eye, Network, Pencil, Plus, Save, ShieldCheck, Tag, Terminal, Trash2, Undo2, UserRound, Users } from 'lucide-react'
 import { retryUnlessDenied } from '../lib/policyQuery'
 
 
@@ -31,6 +33,10 @@ export function Acl() {
   const [rawDraft, setRawDraft] = useState<string | null>(null)
   const [highlight, setHighlight] = useState<string | null>(null)
   const [note, setNote] = useState('')
+  // The diff is reviewed in a dialog. Closing it keeps what is staged, so
+  // another change can be added before saving.
+  const [reviewing, setReviewing] = useState(false)
+  const [discarding, setDiscarding] = useState(false)
 
   // Only routed for manage:policy; a 403 here would not change on a retry.
   const policy = useQuery({ queryKey: ['policy'], queryFn: api.policy, retry: retryUnlessDenied })
@@ -48,6 +54,7 @@ export function Acl() {
       setPending([])
       setRawDraft(null)
       setNote('')
+      setReviewing(false)
       preview.reset()
       toast.ok('Policy saved')
     },
@@ -140,45 +147,84 @@ export function Acl() {
 
       {change && (
         // Sits above the phone's bottom bar; on desktop it keeps to the page bottom.
-        <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-10 max-h-[70dvh] space-y-3 overflow-y-auto rounded-xl border border-accent-500/35 bg-surface-1/95 p-3 shadow-raised backdrop-blur sm:p-4 lg:bottom-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="mr-auto text-sm font-semibold">
+        <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-10 flex flex-wrap items-center gap-2 rounded-xl border border-accent-500/35 bg-surface-1/95 p-3 shadow-raised backdrop-blur sm:p-4 lg:bottom-4">
+          <span className="mr-auto">
+            <span className="block text-sm font-semibold">
               {rawDraft !== null ? 'Raw edit staged' : `${pending.length} change${pending.length === 1 ? '' : 's'} staged`}
             </span>
+            <span className="block text-xs text-muted-foreground">Not saved yet. Keep editing, or review and save.</span>
+          </span>
 
-            <Button
-              icon={Eye}
-              onClick={() => preview.mutate({ sha256: p.sha256, ...change })}
-              disabled={preview.isPending}
-            >
-              {preview.isPending ? 'Checking…' : 'Preview diff'}
-            </Button>
-            <IconButton
-              icon={Undo2}
-              label="Discard staged changes"
-              onClick={() => {
-                setPending([])
-                setRawDraft(null)
-                preview.reset()
-              }}
-            />
-          </div>
-
-          {preview.error && <ErrorNote error={preview.error} />}
-
-          {preview.data && (
-            <>
-            {/* Asked for here, with the diff in view, rather than taking a row of the bar on a phone. */}
-            <Input aria-label="Why this change (saved with the revision)" value={note} onChange={setNote} placeholder="Why? (saved with the revision)" className="w-full" />
-            <PreviewPanel
-              preview={preview.data}
-              saving={save.isPending}
-              onSave={() => save.mutate({ sha256: p.sha256, note, ...change })}
-            />
-            </>
-          )}
+          <Button icon={Undo2} onClick={() => setDiscarding(true)}>Discard</Button>
+          <Button
+            variant="primary"
+            icon={Eye}
+            onClick={() => {
+              preview.mutate({ sha256: p.sha256, ...change })
+              setReviewing(true)
+            }}
+          >
+            Review and save
+          </Button>
         </div>
       )}
+
+      <Modal
+        open={reviewing && change !== null}
+        onClose={() => setReviewing(false)}
+        size="lg"
+        title="Review changes"
+        description="This is exactly what will change in the policy. Closing keeps your staged changes."
+        icon={Eye}
+        footer={
+          <>
+            <Button onClick={() => setReviewing(false)}>Keep editing</Button>
+            <Button
+              variant="primary"
+              icon={Save}
+              disabled={!preview.data?.valid || preview.data.diff.identical || save.isPending || !change}
+              onClick={() => change && save.mutate({ sha256: p.sha256, note, ...change })}
+            >
+              {save.isPending ? 'Saving…' : 'Save policy'}
+            </Button>
+          </>
+        }
+      >
+        {preview.isPending && (
+          <Loading label="Checking the policy with Headscale">
+            <div className="space-y-2">
+              <Skeleton className="h-4 w-1/2" />
+              <Skeleton className="h-40 w-full" />
+            </div>
+          </Loading>
+        )}
+        {preview.error && <ErrorNote error={preview.error} />}
+        {preview.data && (
+          <>
+            <PreviewPanel preview={preview.data} />
+            {preview.data.valid && !preview.data.diff.identical && (
+              <FormField label="Why this change" hint="Optional. Saved with the revision.">
+                <Input value={note} onChange={setNote} placeholder="e.g. let engineers reach the CI runners" className="w-full" />
+              </FormField>
+            )}
+          </>
+        )}
+      </Modal>
+
+      <Confirm
+        open={discarding}
+        title={rawDraft !== null ? 'Discard the raw edit?' : `Discard ${pending.length} staged change${pending.length === 1 ? '' : 's'}?`}
+        body="Everything you staged and have not saved is dropped. The policy on Headscale stays as it is."
+        confirmLabel="Discard"
+        onConfirm={() => {
+          setPending([])
+          setRawDraft(null)
+          setReviewing(false)
+          setDiscarding(false)
+          preview.reset()
+        }}
+        onCancel={() => setDiscarding(false)}
+      />
     </div>
   )
 }
@@ -188,15 +234,7 @@ export function Acl() {
  * people out of machines, so "are you sure" is not enough — the confirm has to
  * show what is actually about to change.
  */
-function PreviewPanel({
-  preview,
-  onSave,
-  saving,
-}: {
-  preview: PolicyPreview
-  onSave: () => void
-  saving: boolean
-}) {
+function PreviewPanel({ preview }: { preview: PolicyPreview }) {
   if (preview.diff.identical) {
     return <p className="text-sm text-muted-foreground">That change would not alter the policy.</p>
   }
@@ -244,16 +282,13 @@ function PreviewPanel({
           ))}
         </pre>
       </div>
-
-      <Button variant="primary" icon={Save} onClick={onSave} disabled={!preview.valid || saving}>
-        {saving ? 'Saving…' : 'Save policy'}
-      </Button>
     </div>
   )
 }
 
 function PolicyStateNotice({ policy, onRaw }: { policy: Policy; onRaw: () => void }) {
   const notice = policyStateNotice(policy.sections ?? [], policy.schema ?? {})
+  if (!notice) return null
 
   return (
     <div className={notice.tone === 'warn' ? 'rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm' : 'rounded-lg border border-accent-500/25 bg-accent-500/5 p-3 text-sm'}>
@@ -276,156 +311,314 @@ function GrantsTab({
 }) {
   const grants = grantsWithPendingChanges(policy.schema?.grants ?? [], pending)
   const hasGrantsSection = Object.hasOwn(schemaWithPendingChanges(policy.schema, pending), 'grants')
+  // The grant open in the dialog: its index, 'new', or null while closed.
+  const [editing, setEditing] = useState<number | 'new' | null>(null)
+  const wide = useMediaQuery(MD)
+  // Said once above the list, not under every row it applies to.
+  const routed = grants.flatMap((g, i) => (g.app === undefined && grantNeedsRoute(g, policy) ? [i] : []))
+  const rows = grants.map((grant, i) => (
+    <GrantRow
+      key={i}
+      index={i}
+      grant={grant}
+      policy={policy}
+      table={wide}
+      onEdit={() => setEditing(i)}
+      onDelete={() => queue({ op: 'remove', path: `/grants/${i}` })}
+      highlighted={highlight === `/grants/${i}`}
+    />
+  ))
 
   return (
     <Section
       title={`${grants.length} grant${grants.length === 1 ? '' : 's'}`}
-      actions={
-        <Button
-          icon={Plus}
-          onClick={() => queue(grantStageOp('new', { src: [], dst: [], ip: ['*'] }, hasGrantsSection))}
-        >
-          Add grant
-        </Button>
-      }
+      actions={<Button icon={Plus} onClick={() => setEditing('new')}>Add grant</Button>}
     >
-      {grants.length === 0 && (
-        <Empty {...grantsEmptyState(policy.sections ?? [])} />
+      {routed.length > 0 && (
+        <RouteGuidance grants={routed} />
       )}
-      <ol className="space-y-2">
-        {grants.map((grant, i) => (
-          <GrantRow
-            key={i}
-            index={i}
-            grant={grant}
-            policy={policy}
-            queue={queue}
-            highlighted={highlight === `/grants/${i}`}
-          />
-        ))}
-      </ol>
+      {grants.length === 0 ? (
+        <Empty {...grantsEmptyState(policy.sections ?? [])} />
+      ) : wide ? (
+        <Table fit columns={[{ label: '#', width: 'w-14' }, 'From', 'To', { label: 'Ports', width: 'w-[18%]' }, { label: 'Via', width: 'w-[14%]' }, { label: 'Actions', align: 'right', width: 'w-28' }]}>{rows}</Table>
+      ) : (
+        <ol className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-1 shadow-card">{rows}</ol>
+      )}
+
+      {/* Mounted per open, so the fields always start from the grant as it is now. */}
+      {editing !== null && (
+        <GrantDialog
+          index={editing}
+          grant={editing === 'new' ? { src: [], dst: [], ip: ['*'] } : grants[editing]}
+          policy={policy}
+          onStage={(next) => {
+            queue(grantStageOp(editing, next, editing === 'new' ? hasGrantsSection : true))
+            setEditing(null)
+          }}
+          onClose={() => setEditing(null)}
+        />
+      )}
     </Section>
   )
 }
 
+/** What a policy token names, from its spelling: `alice@`, `group:eng`, `tag:prod`, `autogroup:member`, or a host or address. */
+function tokenKind(token: string): { icon: typeof Tag; name: string } | null {
+  if (token.startsWith('tag:')) return { icon: Tag, name: 'tag' }
+  if (token.startsWith('group:')) return { icon: Users, name: 'group' }
+  if (token.startsWith('autogroup:')) return { icon: Boxes, name: 'autogroup' }
+  if (token.endsWith('@')) return { icon: UserRound, name: 'user' }
+  if (token === '*') return null
+
+  return { icon: Network, name: 'host or address' }
+}
+
+/**
+ * Policy tokens as read-only chips, each led by an icon for what it names, so
+ * a row of users, groups, tags and addresses reads at a glance. Tags are teal
+ * as everywhere else; `plain` is for ports, which name nothing.
+ */
+function TokenChips({ values, label, plain }: { values: string[]; label: string; plain?: boolean }) {
+  if (values.length === 0) return <span className="text-sm text-muted-foreground" aria-label={`${label}: none`}>—</span>
+
+  // Every token shows, wrapping onto more lines: which addresses a grant
+  // opens is the thing to read here, so none is folded away (Jemang, 2026-12-27).
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-1" aria-label={`${label}: ${values.join(', ')}`}>
+      {values.map((v) => {
+        const kind = plain ? null : tokenKind(v)
+        const KindIcon = kind?.icon
+
+        return (
+          <span
+            key={v}
+            title={kind ? `${v} (${kind.name})` : v}
+            className={cn(
+              'inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-xs font-medium',
+              kind?.name === 'tag' ? 'bg-accent-500/15 text-accent-700 dark:text-accent-400' : 'bg-surface-2 text-foreground',
+            )}
+          >
+            {KindIcon && <KindIcon aria-hidden className="size-3 shrink-0 opacity-70" strokeWidth={1.75} />}
+            <span className="truncate">{v}</span>
+          </span>
+        )
+      })}
+    </span>
+  )
+}
+
+/**
+ * One grant, read-only: who, where, on which ports, through what. A table row
+ * on a desktop, where the columns line up down the list; a sentence on a
+ * phone. Editing happens in the dialog.
+ */
 function GrantRow({
   index,
   grant,
   policy,
-  queue,
+  table,
+  onEdit,
+  onDelete,
   highlighted,
 }: {
   index: number
   grant: Grant
   policy: Policy
-  queue: (op: PatchOp) => void
+  table: boolean
+  onEdit: () => void
+  onDelete: () => void
   highlighted?: boolean
+}) {
+  const src = grant.src ?? []
+  const dst = grant.dst ?? []
+  const ip = grant.ip ?? []
+  const via = grant.via ?? []
+  const raw = grant.app !== undefined
+  const issues = raw ? [] : grantIssues({ src, dst, ip, via }, policy)
+  const number = <span className="font-mono text-xs text-muted-foreground">#{index}</span>
+  const rawNote = (
+    <div className="space-y-1">
+      <Badge tone="warn">Raw HuJSON only</Badge>
+      <p className="text-sm text-muted-foreground">This grant contains application capabilities. It stays in place and can only be edited in Raw HuJSON.</p>
+    </div>
+  )
+  const actions = !raw && (
+    <span className="inline-flex items-center">
+      <IconButton icon={Pencil} variant="ghost" label={`Edit grant #${index}`} onClick={onEdit} />
+      <Menu label={`Actions for grant #${index}`} items={[{ label: 'Delete', icon: Trash2, danger: true, onSelect: onDelete }]} />
+    </span>
+  )
+  const notes = issues.length > 0 && <TokenIssues issues={issues} />
+
+  if (table) {
+    return (
+      <>
+        <tr className={cn('border-t border-border', highlighted && 'bg-accent-500/10')}>
+          <Cell>{number}</Cell>
+          {raw ? (
+            <td colSpan={4} className="px-4 py-3">{rawNote}</td>
+          ) : (
+            <>
+              <Cell><TokenChips values={src} label="From" /></Cell>
+              <Cell><TokenChips values={dst} label="To" /></Cell>
+              <Cell><TokenChips values={ip} label="Ports" plain /></Cell>
+              <Cell><TokenChips values={via} label="Via" /></Cell>
+            </>
+          )}
+          <Cell align="right">{actions}</Cell>
+        </tr>
+        {notes && (
+          <tr className={cn(highlighted && 'bg-accent-500/10')}>
+            <td />
+            <td colSpan={5} className="px-4 pb-3">{notes}</td>
+          </tr>
+        )}
+      </>
+    )
+  }
+
+  return (
+    <li className={cn('px-4 py-3', highlighted && 'bg-accent-500/10 ring-1 ring-inset ring-accent-500')}>
+      <div className="flex items-center gap-3">
+        <span className="w-7 shrink-0">{number}</span>
+        {raw ? (
+          <div className="min-w-0 flex-1">{rawNote}</div>
+        ) : (
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+            <TokenChips values={src} label="From" />
+            <ArrowRight aria-hidden className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+            <TokenChips values={dst} label="To" />
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              ports <TokenChips values={ip} label="Ports" plain />
+            </span>
+            {via.length > 0 && (
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                via <TokenChips values={via} label="Via" />
+              </span>
+            )}
+          </div>
+        )}
+        {actions}
+      </div>
+      {notes && <div className="ml-10 mt-1.5">{notes}</div>}
+    </li>
+  )
+}
+
+/**
+ * Whether a grant only works once a route is approved: it names a router
+ * (`via`), or its destination is an address, a subnet or a host alias. A tag
+ * or a group also has a colon in it, which is not an address.
+ */
+function grantNeedsRoute(g: { dst?: string[]; via?: string[] }, policy: Policy): boolean {
+  const address = (v: string) => /^[0-9a-f.:]+(\/\d+)?$/i.test(v) && /\d/.test(v) && /[.:]/.test(v)
+
+  return (g.via?.length ?? 0) > 0 || (g.dst ?? []).some((v) => address(v) || policy.tokens.hosts.includes(v))
+}
+
+function grantIssues(g: { src: string[]; dst: string[]; ip: string[]; via: string[] }, policy: Policy) {
+  return [
+    ...validateTokens(g.src, policy.tokens, 'src'),
+    ...validateTokens(g.dst, policy.tokens, 'grant-dst'),
+    ...validateTokens(g.ip, policy.tokens, 'ip'),
+    ...validateTokens(g.via, policy.tokens, 'via'),
+  ]
+}
+
+function TokenIssues({ issues, className }: { issues: ReturnType<typeof validateTokens>; className?: string }) {
+  if (issues.length === 0) return null
+
+  return (
+    <ul className={cn('space-y-0.5 text-xs text-danger', className)}>
+      {issues.map((issue) => (
+        <li key={issue.token} className={issue.severity === 'warning' ? 'text-warn' : ''}>
+          <span className="font-mono">{issue.token}</span> — {issue.reason}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** The reminder that a grant through a router or to a subnet also needs its route approved; `grants` names which ones. */
+function RouteGuidance({ grants, className }: { grants?: number[]; className?: string }) {
+  const which = !grants ? 'This grant goes'
+    : grants.length === 1 ? `Grant #${grants[0]} goes`
+    : `Grants ${grants.slice(0, -1).map((i) => `#${i}`).join(', ')} and #${grants[grants.length - 1]} go`
+
+  return (
+    <p className={cn('flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground', className)}>
+      <span>
+        {which} through a route: also approve the route on <Link to="/devices?filter=routes" className="text-accent-700 underline underline-offset-2 dark:text-accent-400">Devices</Link>.
+      </span>
+      <Tip label="Why routing is separate" content="Policy permission is separate from routing: advertise and approve the route, enable forwarding on the router, and have clients accept routes." />
+    </p>
+  )
+}
+
+/** Add or edit one grant. Staging adds it to the pending changes; nothing reaches Headscale until Save policy. */
+function GrantDialog({
+  index,
+  grant,
+  policy,
+  onStage,
+  onClose,
+}: {
+  index: number | 'new'
+  grant: Grant
+  policy: Policy
+  onStage: (next: Grant) => void
+  onClose: () => void
 }) {
   const [src, setSrc] = useState(grant.src ?? [])
   const [dst, setDst] = useState(grant.dst ?? [])
   const [ip, setIP] = useState(grant.ip ?? [])
   const [via, setVia] = useState(grant.via ?? [])
 
-  const issues = useMemo(
-    () => [
-      ...validateTokens(src, policy.tokens, 'src'),
-      ...validateTokens(dst, policy.tokens, 'grant-dst'),
-      ...validateTokens(ip, policy.tokens, 'ip'),
-      ...validateTokens(via, policy.tokens, 'via'),
-    ],
-    [src, dst, ip, via, policy.tokens],
-  )
-
+  const issues = useMemo(() => grantIssues({ src, dst, ip, via }, policy), [src, dst, ip, via, policy])
   const next = { src, dst, ip, ...(via.length ? { via } : {}) }
-  const dirty = JSON.stringify(next) !== JSON.stringify({ src: grant.src ?? [], dst: grant.dst ?? [], ip: grant.ip ?? [], ...(grant.via?.length ? { via: grant.via } : {}) })
+  const dirty = index === 'new' || JSON.stringify(next) !== JSON.stringify({ src: grant.src ?? [], dst: grant.dst ?? [], ip: grant.ip ?? [], ...(grant.via?.length ? { via: grant.via } : {}) })
   const blocking = issues.some((issue) => issue.severity === 'blocking')
-  const routeGuidance = via.length > 0 || dst.some((value) => /[.:]/.test(value))
+  const routeGuidance = grantNeedsRoute({ dst, via }, policy)
 
   return (
-    <li
-      className={
-        highlighted
-          ? 'rounded-lg border border-accent-500 bg-surface-1 p-3 ring-1 ring-accent-500'
-          : 'rounded-lg border border-border bg-surface-1 p-3'
+    <Modal
+      open
+      onClose={onClose}
+      size="lg"
+      title={index === 'new' ? 'Add a grant' : `Edit grant #${index}`}
+      description="Who may reach what. Staged with your other changes; nothing reaches Headscale until you save the policy."
+      icon={ShieldCheck}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            icon={Check}
+            disabled={!dirty || src.length === 0 || dst.length === 0 || ip.length === 0 || blocking}
+            onClick={() => onStage(next)}
+          >
+            Stage change
+          </Button>
+        </>
       }
     >
-      {grant.app !== undefined ? (
-        <div className="space-y-1">
-          <Badge tone="warn">Raw HuJSON only</Badge>
-          <p className="text-sm text-muted-foreground">This grant contains application capabilities. It stays in place and can only be edited in Raw HuJSON.</p>
-        </div>
-      ) : <>
-      <h3 className="mb-2 truncate text-sm font-semibold">
-        <span className="font-mono text-muted-foreground">#{index}</span>{' '}
-        {src[0] ?? '…'}{src.length > 1 ? ` +${src.length - 1}` : ''} → {dst[0] ?? '…'}{dst.length > 1 ? ` +${dst.length - 1}` : ''}
-      </h3>
-      <div className="flex flex-wrap items-start gap-2">
-
-        <div className="flex min-w-64 flex-1 flex-col gap-1">
-          <span className="text-xs text-muted-foreground">from</span>
-          <TokenPicker
-            values={src}
-            onChange={setSrc}
-            tokens={policy.tokens}
-            slot="src"
-            label="Grant source"
-            placeholder="alice@, group:eng, tag:prod…"
-          />
-        </div>
-
-        <ArrowRight aria-hidden className="mt-7 hidden size-4 shrink-0 text-muted-foreground md:block" strokeWidth={1.5} />
-
-        <div className="flex min-w-64 flex-1 flex-col gap-1">
-          <span className="text-xs text-muted-foreground">to</span>
-          <TokenPicker
-            values={dst}
-            onChange={setDst}
-            tokens={policy.tokens}
-            slot="grant-dst"
-            label="Grant destination"
-            placeholder="tag:prod, 13.0.0.0/24…"
-          />
-        </div>
-
-        <div className="flex min-w-40 flex-1 flex-col gap-1">
-          <span className="text-xs text-muted-foreground">ports</span>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FormField group label="From" hint="Users, groups, tags or hosts.">
+          <TokenPicker values={src} onChange={setSrc} tokens={policy.tokens} slot="src" label="Grant source" placeholder="alice@, group:eng, tag:prod…" />
+        </FormField>
+        <FormField group label="To" hint="Where they may connect.">
+          <TokenPicker values={dst} onChange={setDst} tokens={policy.tokens} slot="grant-dst" label="Grant destination" placeholder="tag:prod, 198.51.100.0/24…" />
+        </FormField>
+        <FormField group label="Ports" hint="* for every port, or tcp:443, udp:53.">
           <TokenPicker values={ip} onChange={setIP} tokens={policy.tokens} slot="ip" label="Grant ports" placeholder="*, tcp:443…" />
-        </div>
-
-        <div className="flex min-w-40 flex-1 flex-col gap-1">
-          <span className="text-xs text-muted-foreground">via (optional)</span>
+        </FormField>
+        <FormField group label="Via" hint="Optional: the tagged router traffic goes through.">
           <TokenPicker values={via} onChange={setVia} tokens={policy.tokens} slot="via" label="Grant via (optional)" placeholder="tag:router…" />
-        </div>
-
-        <div className="mt-5 flex gap-1">
-          <Button
-            disabled={!dirty || src.length === 0 || dst.length === 0 || ip.length === 0 || blocking}
-            onClick={() => queue(grantStageOp(index, next, true))}
-            title="Add to the pending changes; nothing reaches Headscale until Save policy"
-          >
-            Stage
-          </Button>
-          <IconButton icon={Trash2} variant="danger" label={`Delete grant #${index}`} onClick={() => queue({ op: 'remove', path: `/grants/${index}` })} />
-        </div>
+        </FormField>
       </div>
-      </>}
-
-      {issues.length > 0 && (
-        <ul className="mt-2 space-y-0.5 text-xs text-danger">
-          {issues.map((issue) => (
-            <li key={issue.token} className={issue.severity === 'warning' ? 'text-warn' : ''}>
-              <span className="font-mono">{issue.token}</span> — {issue.reason}
-            </li>
-          ))}
-        </ul>
-      )}
-      {routeGuidance && grant.app === undefined && (
-        <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-          The route must also be approved on <Link to="/devices" className="text-accent-700 underline underline-offset-2 dark:text-accent-400">Devices</Link>.
-          <Tip label="Why routing is separate" content="Policy permission is separate from routing: advertise and approve the route, enable forwarding on the router, and have clients accept routes." />
-        </p>
-      )}
-    </li>
+      <TokenIssues issues={issues} />
+      {routeGuidance && <RouteGuidance />}
+    </Modal>
   )
 }
 
@@ -560,7 +753,7 @@ function MapListRow({
         <Button disabled={!dirty || issues.length > 0} onClick={() => onStage(values)} title="Add to the pending changes; nothing reaches Headscale until Save policy">
           Stage
         </Button>
-        <IconButton icon={Trash2} variant="danger" label={`Delete ${name}`} onClick={onDelete} />
+        <Menu label={`Actions for ${name}`} items={[{ label: 'Delete', icon: Trash2, danger: true, onSelect: onDelete }]} />
       </div>
       {issues.length > 0 && (
         <ul className="w-full space-y-0.5 text-xs text-danger">
@@ -625,52 +818,135 @@ function HostRow({ host, value, queue }: { host: string; value: string; queue: (
       >
         Stage
       </Button>
-      <IconButton icon={Trash2} variant="danger" label={`Delete host ${host}`} onClick={() => queue({ op: 'remove', path: `/hosts/${escape(host)}` })} />
+      <Menu label={`Actions for host ${host}`} items={[{ label: 'Delete', icon: Trash2, danger: true, onSelect: () => queue({ op: 'remove', path: `/hosts/${escape(host)}` }) }]} />
     </li>
   )
 }
 
 function SshTab({ policy, pending, queue }: { policy: Policy; pending: PatchOp[]; queue: (op: PatchOp) => void }) {
   const rules = schemaWithPendingChanges(policy.schema, pending).ssh ?? []
+  // The rule open in the dialog: its index, 'new', or null while closed.
+  const [editing, setEditing] = useState<number | 'new' | null>(null)
+  const wide = useMediaQuery(MD)
+  const rows = rules.map((r, i) => (
+    <SshRow key={i} index={i} rule={r} policy={policy} table={wide} onEdit={() => setEditing(i)} onDelete={() => queue({ op: 'remove', path: `/ssh/${i}` })} />
+  ))
 
   return (
-    <Section
-      title="SSH rules"
-      actions={
-        <Button
-          onClick={() =>
-            queue({
-              op: 'add',
-              path: '/ssh/-',
-              value: { action: 'accept', src: [], dst: [], users: ['root'] },
-            })
-          }
-        >
-          Add SSH rule
-        </Button>
-      }
-    >
-      {rules.length === 0 && <Empty title="No SSH rules" hint="Tailscale SSH is denied by default." />}
+    <Section title="SSH rules" actions={<Button icon={Plus} onClick={() => setEditing('new')}>Add SSH rule</Button>}>
+      {rules.length === 0 ? (
+        <Empty title="No SSH rules" hint="Tailscale SSH is denied by default." />
+      ) : wide ? (
+        <Table fit columns={[{ label: '#', width: 'w-14' }, { label: 'Action', width: 'w-32' }, 'From', 'To', { label: 'Unix users', width: 'w-[18%]' }, { label: 'Actions', align: 'right', width: 'w-28' }]}>{rows}</Table>
+      ) : (
+        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-1 shadow-card">{rows}</ul>
+      )}
 
-      <ul className="space-y-2">
-        {rules.map((r, i) => (
-          <SshRow key={i} index={i} rule={r} policy={policy} queue={queue} />
-        ))}
-      </ul>
+      {editing !== null && (
+        <SshRuleDialog
+          index={editing}
+          rule={editing === 'new' ? { action: 'accept', src: [], dst: [], users: ['root'] } : rules[editing]}
+          policy={policy}
+          onStage={(next) => {
+            queue(editing === 'new' ? { op: 'add', path: '/ssh/-', value: next } : { op: 'replace', path: `/ssh/${editing}`, value: next })
+            setEditing(null)
+          }}
+          onClose={() => setEditing(null)}
+        />
+      )}
     </Section>
   )
 }
 
+/** One SSH rule, read-only: a table row on a desktop, a sentence on a phone. Editing happens in the dialog. */
 function SshRow({
   index,
   rule,
   policy,
-  queue,
+  table,
+  onEdit,
+  onDelete,
 }: {
   index: number
   rule: SshRule
   policy: Policy
-  queue: (op: PatchOp) => void
+  table: boolean
+  onEdit: () => void
+  onDelete: () => void
+}) {
+  const src = rule.src ?? []
+  const dst = rule.dst ?? []
+  const issues = [...validateTokens(src, policy.tokens, 'src'), ...validateTokens(dst, policy.tokens, 'src')]
+  const number = <span className="font-mono text-xs text-muted-foreground">#{index}</span>
+  const action = (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <Badge tone={rule.action === 'check' ? 'warn' : 'accent'}>{rule.action}</Badge>
+      {rule.action === 'check' && rule.checkPeriod && (
+        <span className="text-xs text-muted-foreground">every <span className="font-mono text-foreground">{rule.checkPeriod}</span></span>
+      )}
+    </span>
+  )
+  const actions = (
+    <span className="inline-flex items-center">
+      <IconButton icon={Pencil} variant="ghost" label={`Edit SSH rule #${index}`} onClick={onEdit} />
+      <Menu label={`Actions for SSH rule #${index}`} items={[{ label: 'Delete', icon: Trash2, danger: true, onSelect: onDelete }]} />
+    </span>
+  )
+
+  if (table) {
+    return (
+      <>
+        <tr className="border-t border-border">
+          <Cell>{number}</Cell>
+          <Cell>{action}</Cell>
+          <Cell><TokenChips values={src} label="From" /></Cell>
+          <Cell><TokenChips values={dst} label="To" /></Cell>
+          <Cell><TokenChips values={rule.users ?? []} label="Unix users" plain /></Cell>
+          <Cell align="right">{actions}</Cell>
+        </tr>
+        {issues.length > 0 && (
+          <tr>
+            <td />
+            <td colSpan={5} className="px-4 pb-3"><TokenIssues issues={issues} /></td>
+          </tr>
+        )}
+      </>
+    )
+  }
+
+  return (
+    <li className="px-4 py-3">
+      <div className="flex items-center gap-3">
+        <span className="w-7 shrink-0">{number}</span>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+          {action}
+          <TokenChips values={src} label="From" />
+          <ArrowRight aria-hidden className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+          <TokenChips values={dst} label="To" />
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            as <TokenChips values={rule.users ?? []} label="Unix users" plain />
+          </span>
+        </div>
+        {actions}
+      </div>
+      <TokenIssues issues={issues} className="ml-10 mt-1.5" />
+    </li>
+  )
+}
+
+/** Add or edit one SSH rule; staged like every other policy change. */
+function SshRuleDialog({
+  index,
+  rule,
+  policy,
+  onStage,
+  onClose,
+}: {
+  index: number | 'new'
+  rule: SshRule
+  policy: Policy
+  onStage: (next: SshRule) => void
+  onClose: () => void
 }) {
   const [action, setAction] = useState(rule.action)
   const [src, setSrc] = useState(rule.src ?? [])
@@ -680,52 +956,54 @@ function SshRow({
   const nextUsers = users.split(',').map((user) => user.trim()).filter(Boolean)
   const issues = [...validateTokens(src, policy.tokens, 'src'), ...validateTokens(dst, policy.tokens, 'src')]
   const next = { ...rule, action, src, dst, users: nextUsers, ...(checkPeriod ? { checkPeriod } : { checkPeriod: undefined }) }
-  const dirty = JSON.stringify(next) !== JSON.stringify(rule)
+  const dirty = index === 'new' || JSON.stringify(next) !== JSON.stringify(rule)
 
   return (
-    <li className="space-y-3 rounded-lg border border-border bg-surface-1 shadow-card p-3">
-      <div className="flex flex-wrap items-end gap-2">
-        <div>
-          <span className="text-xs text-muted-foreground">action</span>
-          <select
-            aria-label="SSH rule action"
-            value={action}
-            onChange={(event) => setAction(event.target.value)}
-            className="block h-11 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
+    <Modal
+      open
+      onClose={onClose}
+      size="lg"
+      title={index === 'new' ? 'Add an SSH rule' : `Edit SSH rule #${index}`}
+      description="Who may use Tailscale SSH into what, as which unix user. Staged with your other changes until you save the policy."
+      icon={Terminal}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            icon={Check}
+            disabled={!dirty || src.length === 0 || dst.length === 0 || nextUsers.length === 0 || issues.length > 0}
+            onClick={() => onStage(next)}
           >
+            Stage change
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FormField group label="From" hint="Users, groups or tags.">
+          <TokenPicker values={src} onChange={setSrc} tokens={policy.tokens} slot="src" label="SSH sources" placeholder="group:eng…" />
+        </FormField>
+        <FormField group label="To" hint="The servers they may log in to.">
+          <TokenPicker values={dst} onChange={setDst} tokens={policy.tokens} slot="src" label="SSH destinations" placeholder="tag:prod…" />
+        </FormField>
+        <FormField label="Unix users" hint="Comma-separated, e.g. root, autogroup:nonroot.">
+          <Input value={users} onChange={setUsers} placeholder="root, autogroup:nonroot" className="w-full font-mono text-xs" />
+        </FormField>
+        <FormField label="Action" hint="check asks the person to sign in again first.">
+          <Select value={action} onChange={setAction} className="w-full">
             <option value="accept">accept</option>
             <option value="check">check</option>
-          </select>
-        </div>
-        <div className="min-w-56 flex-1">
-          <span className="text-xs text-muted-foreground">from</span>
-          <TokenPicker values={src} onChange={setSrc} tokens={policy.tokens} slot="src" label="SSH sources" placeholder="group:eng…" />
-        </div>
-        <div className="min-w-56 flex-1">
-          <span className="text-xs text-muted-foreground">to</span>
-          <TokenPicker values={dst} onChange={setDst} tokens={policy.tokens} slot="src" label="SSH destinations" placeholder="tag:prod…" />
-        </div>
-        <div className="min-w-40 flex-1">
-          <span className="text-xs text-muted-foreground">users</span>
-          <Input aria-label="SSH unix users" value={users} onChange={setUsers} placeholder="root, autogroup:nonroot" className="font-mono text-xs" />
-        </div>
+          </Select>
+        </FormField>
         {action === 'check' && (
-          <div className="w-32">
-            <span className="text-xs text-muted-foreground">check period</span>
-            <Input aria-label="SSH check period" value={checkPeriod} onChange={setCheckPeriod} placeholder="12h" className="font-mono text-xs" />
-          </div>
+          <FormField label="Check period" hint="How long a sign-in counts, e.g. 12h.">
+            <Input value={checkPeriod} onChange={setCheckPeriod} placeholder="12h" className="w-full font-mono text-xs" />
+          </FormField>
         )}
-        <Button disabled={!dirty || src.length === 0 || dst.length === 0 || nextUsers.length === 0 || issues.length > 0} onClick={() => queue({ op: 'replace', path: `/ssh/${index}`, value: next })}>
-          Stage
-        </Button>
-        <IconButton icon={Trash2} variant="danger" label={`Delete SSH rule #${index}`} onClick={() => queue({ op: 'remove', path: `/ssh/${index}` })} />
       </div>
-      {issues.length > 0 && (
-        <ul className="space-y-0.5 text-xs text-danger">
-          {issues.map((issue) => <li key={issue.token}><span className="font-mono">{issue.token}</span> — {issue.reason}</li>)}
-        </ul>
-      )}
-    </li>
+      <TokenIssues issues={issues} />
+    </Modal>
   )
 }
 

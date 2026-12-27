@@ -11,7 +11,7 @@ import {
   tabFromParam,
 } from './grantEditor'
 
-const grant: Grant = { src: ['tag:agent'], dst: ['13.0.0.0/24'], ip: ['*'] }
+const grant: Grant = { src: ['tag:agent'], dst: ['198.51.100.0/24'], ip: ['*'] }
 
 describe('policyStateNotice', () => {
   it('distinguishes Headscale allow-all from an explicit deny-all grants array', () => {
@@ -25,15 +25,12 @@ describe('policyStateNotice', () => {
     })
   })
 
-  it('marks legacy ACLs as Raw HuJSON-only', () => {
+  // Legacy ACLs are the normal state of an older policy: no banner above the tabs.
+  it('says nothing while legacy ACLs are enforced', () => {
     const schema: AclSchema = { acls: [{ action: 'accept', src: ['*'], dst: ['*:*'] }] }
 
-    expect(policyStateNotice(['acls'], schema)).toMatchObject({
-      tone: 'warn',
-      rawPointer: '/acls',
-      // QA finding 6: the button read "Open Raw HuJSON (/acls)", which looks like a page address
-      rawLabel: 'Edit the acls section in Raw HuJSON',
-    })
+    expect(policyStateNotice(['acls'], schema)).toBeNull()
+    expect(policyStateNotice(['acls', 'grants'], { ...schema, grants: [{ src: ['alice@'], dst: ['bob@'], ip: ['*'] }] })).toBeNull()
   })
 })
 
@@ -71,35 +68,35 @@ describe('jumpTarget', () => {
 describe('simulationRequest', () => {
   it('builds exactly one destination form and rejects CIDRs before submission', () => {
     expect(simulationRequest('device', 1, 2, '', '22')).toEqual({ src: 1, dst: 2, port: 22 })
-    expect(simulationRequest('ip', 1, 0, '13.0.0.25', '443')).toEqual({
+    expect(simulationRequest('ip', 1, 0, '198.51.100.25', '443')).toEqual({
       src: 1,
-      destinationIP: '13.0.0.25',
+      destinationIP: '198.51.100.25',
       port: 443,
     })
-    expect(simulationRequest('ip', 1, 0, '13.0.0.0/24', '443')).toEqual({
+    expect(simulationRequest('ip', 1, 0, '198.51.100.0/24', '443')).toEqual({
       error: 'Enter one IPv4 or IPv6 address, not a CIDR.',
     })
     expect(simulationRequest('device', 0, 2, '', '22')).toEqual({ error: 'Choose a source device.' })
     expect(simulationRequest('device', 1, 0, '', '22')).toEqual({ error: 'Choose a destination device.' })
-    expect(simulationRequest('ip', 1, 0, '13.0.0.25', '70000')).toEqual({ error: 'Enter a port from 1 to 65535.' })
+    expect(simulationRequest('ip', 1, 0, '198.51.100.25', '70000')).toEqual({ error: 'Enter a port from 1 to 65535.' })
   })
 })
 
 describe('testDestinationIssue', () => {
-  const hosts = { 'backend-lan': '11.0.0.0/24', printer: '11.0.0.9', 'printer32': '11.0.0.9/32' }
+  const hosts = { 'backend-lan': '198.51.100.0/24', printer: '198.51.100.9', 'printer32': '198.51.100.9/32' }
 
   it('blocks a destination covering more than one machine', () => {
     expect(testDestinationIssue('backend-lan:22', hosts)).toBe(
-      'backend-lan is 11.0.0.0/24 — a test needs one machine, e.g. 11.0.0.5:22',
+      'backend-lan is 198.51.100.0/24 — a test needs one machine, e.g. 198.51.100.5:22',
     )
-    expect(testDestinationIssue('11.0.0.0/24:22', hosts)).toBe(
-      '11.0.0.0/24 covers a range of addresses — a test needs one machine, e.g. 11.0.0.5:22',
+    expect(testDestinationIssue('198.51.100.0/24:22', hosts)).toBe(
+      '198.51.100.0/24 covers a range of addresses — a test needs one machine, e.g. 198.51.100.5:22',
     )
   })
 
   it('accepts every form Headscale treats as a single host', () => {
     expect(testDestinationIssue('tag:prod:22', hosts)).toBeUndefined()
-    expect(testDestinationIssue('11.0.0.106:22', hosts)).toBeUndefined()
+    expect(testDestinationIssue('198.51.100.106:22', hosts)).toBeUndefined()
     expect(testDestinationIssue('printer:22', hosts)).toBeUndefined()
     expect(testDestinationIssue('printer32:22', hosts)).toBeUndefined()
     expect(testDestinationIssue('', hosts)).toBeUndefined()
@@ -107,8 +104,8 @@ describe('testDestinationIssue', () => {
   })
 
   it('rejects a literal prefix even at /32, matching the engine', () => {
-    expect(testDestinationIssue('11.0.0.9/32:22', hosts)).toBe(
-      '11.0.0.9/32 is written as a prefix — a test destination is a plain address, e.g. 11.0.0.9:22',
+    expect(testDestinationIssue('198.51.100.9/32:22', hosts)).toBe(
+      '198.51.100.9/32 is written as a prefix — a test destination is a plain address, e.g. 198.51.100.9:22',
     )
   })
 })

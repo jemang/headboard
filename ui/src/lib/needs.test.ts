@@ -132,14 +132,16 @@ describe('a rejected API key', () => {
     expect(deriveNeeds({ capabilities: [], health, devices: [device({ clientVersion: '1.106.4' })] })).toEqual([])
   })
 
-  it('raises offline tagged servers as one item, but not offline laptops', () => {
+  it('raises offline devices marked important as one item, and nothing else that is offline', () => {
     const devices = [
-      device({ id: 1, name: 'db-1', online: false, tags: ['tag:prod'] }),
+      device({ id: 1, name: 'db-1', online: false, important: true }),
       device({ id: 2, name: 'alice-laptop', online: false }),
+      // tagged, offline, not marked: a status, not a task
+      device({ id: 3, name: 'ci-runner', online: false, tags: ['tag:ci'] }),
     ]
     const items = deriveNeeds({ capabilities: all, health, devices })
     expect(items.map((i) => i.id)).toEqual(['server:offline'])
-    expect(items[0]).toMatchObject({ label: 'Server db-1 is offline', to: '/devices?filter=servers-offline' })
+    expect(items[0]).toMatchObject({ label: 'db-1 is offline', to: '/devices?filter=servers-offline' })
   })
 
   it('raises active pre-auth keys for whoever manages keys', () => {

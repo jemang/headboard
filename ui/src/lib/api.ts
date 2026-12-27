@@ -7,6 +7,7 @@ import { describeRule } from './ruleText'
  */
 
 import { withBase } from './basePath'
+import { sudoActionLabel } from './sudoAction'
 
 export class ApiError extends Error {
   readonly status: number
@@ -24,7 +25,10 @@ export class ApiError extends Error {
   }
 }
 
-let sudoPrompt: (() => Promise<boolean>) | null = null
+/** Opens the PIN prompt; `action` says what the PIN unlocks ("Removing a device"). */
+type SudoPrompt = (action?: string | null) => Promise<boolean>
+
+let sudoPrompt: SudoPrompt | null = null
 
 /**
  * A sudo_required that reaches a caller means the person saw the PIN prompt
@@ -39,7 +43,7 @@ export function isCancelledSudo(err: unknown) {
  * "sudo_required" opens it, and is sent once more if the PIN was accepted, so
  * no caller has to know which actions are dangerous.
  */
-export function setSudoPrompt(prompt: (() => Promise<boolean>) | null) {
+export function setSudoPrompt(prompt: SudoPrompt | null) {
   sudoPrompt = prompt
 }
 
@@ -53,10 +57,10 @@ export function sudoActive(until: string | undefined, now = Date.now()) {
  * person is asked first instead of the request being refused and retried.
  * True when the request may go ahead; false when they cancelled.
  */
-export async function ensureSudo(until: string | undefined): Promise<boolean> {
+export async function ensureSudo(until: string | undefined, action?: string): Promise<boolean> {
   if (sudoActive(until) || !sudoPrompt) return true
 
-  return sudoPrompt()
+  return sudoPrompt(action)
 }
 
 /** The request never reached the server: offline, DNS, a dropped connection. */
@@ -72,7 +76,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     return await requestOnce<T>(path, init)
   } catch (err) {
     if (!(err instanceof ApiError) || err.code !== 'sudo_required' || !sudoPrompt) throw err
-    if (!(await sudoPrompt())) throw err
+    if (!(await sudoPrompt(sudoActionLabel(init?.method, path)))) throw err
 
     return requestOnce<T>(path, init)
   }
@@ -188,7 +192,18 @@ export interface AuditEntry {
   before?: unknown
   after?: unknown
   ip?: string
+  /** The caller's User-Agent header as sent; absent for the CLI, agents and older records. */
+  userAgent?: string
   createdAt: string
+}
+
+/** One local day of the activity log, counted for the dashboard chart. */
+export interface AuditDay {
+  /** YYYY-MM-DD in the reader's timezone. */
+  day: string
+  changes: number
+  signIns: number
+  failedSignIns: number
 }
 
 export type AuditCategory = '' | 'devices' | 'policy' | 'people' | 'keys' | 'ssh' | 'signin' | 'settings'
@@ -250,6 +265,8 @@ export interface NotificationQuery {
   unread?: boolean
   severity?: Severity
   before?: number
+  /** Page size; the server's default is 50. */
+  limit?: number
 }
 
 export interface NotifyPrefs {
@@ -344,6 +361,8 @@ export interface Device {
   /** the Tailscale version the device last reported; absent when unknown */
   clientVersion?: string
   mine: boolean
+  /** Marked on the device's page: only an important device is reported when it stays offline. */
+  important?: boolean
 }
 
 /** One owner-editable setting; the server owns its rules and where its value comes from. */
@@ -711,6 +730,7 @@ export const api = {
     send<Device>('PUT', `/api/devices/${id}/routes`, { routes }),
   expireDevice: (id: number) => send<Device>('POST', `/api/devices/${id}/expire`),
   deleteDevice: (id: number) => send<void>('DELETE', `/api/devices/${id}`),
+  setDeviceImportant: (id: number, important: boolean) => send<Device>('PUT', `/api/devices/${id}/important`, { important }),
   reassignDevice: (id: number, authId: string, user: string, userId?: number) =>
     send<Device>('POST', `/api/devices/${id}/reassign`, { authId, user, userId }),
 
@@ -760,6 +780,7 @@ export const api = {
     if (q.unread) params.set('unread', 'true')
     if (q.severity) params.set('severity', q.severity)
     if (q.before) params.set('before', String(q.before))
+    if (q.limit) params.set('limit', String(q.limit))
     const qs = params.toString()
 
     return request<{ notifications: AppNotification[]; next?: number }>(`/api/notifications${qs ? `?${qs}` : ''}`)
@@ -790,15 +811,19 @@ export const api = {
     send<void>('POST', `/api/ssh/targets/${encodeURIComponent(host)}`, { agentId, targetRef }),
   unbindSshTarget: (host: string) => send<void>('DELETE', `/api/ssh/targets/${encodeURIComponent(host)}`),
   removeSshOrphan: (host: string) => send<void>('DELETE', `/api/ssh/access/${encodeURIComponent(host)}`),
-  audit: (q: { category?: AuditCategory; actor?: string; before?: number }) => {
+  audit: (q: { category?: AuditCategory; actor?: string; search?: string; before?: number }) => {
     const p = new URLSearchParams()
     if (q.category) p.set('category', q.category)
     if (q.actor) p.set('actor', q.actor)
+    if (q.search) p.set('q', q.search)
     if (q.before) p.set('before', String(q.before))
     const qs = p.toString()
 
     return request<{ entries: AuditEntry[]; next: number }>(`/api/audit${qs ? `?${qs}` : ''}`)
   },
+  /** Changes, sign-ins and failed sign-ins per local day, for the dashboard chart. */
+  auditDaily: (days: number) =>
+    request<{ days: AuditDay[] }>(`/api/audit/daily?days=${days}&offset=${-new Date().getTimezoneOffset()}`),
   sshAgents: () => request<{ agents: SshAgent[] }>('/api/ssh/agents'),
   createSshAgent: (name: string) => send<{ agent: SshAgent; token: string }>('POST', '/api/ssh/agents', { name }),
   rotateSshAgent: (id: number) => send<{ token: string }>('POST', `/api/ssh/agents/${id}/rotate`),

@@ -7,10 +7,11 @@ import { countOf } from '../lib/plural'
 import { cn } from '../lib/cn'
 import { seenAgo } from '../lib/seenAgo'
 import { useRouter } from '../lib/routerContext'
+import { usePageAction } from '../lib/pageAction'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, CircleAlert, Clock, Info, KeyRound, Link2, Link2Off, Plus, RotateCw, Search, Server, Trash2 } from 'lucide-react'
+import { Check, ChevronRight, CircleAlert, Clock, Info, KeyRound, Link2, Link2Off, Plus, RotateCw, Search, Server, Trash2 } from 'lucide-react'
 import { api, type SshAccess as SshAccessData, type SshAgent, type SshServer } from '../lib/api'
-import { Badge, Button, Confirm, Empty, ErrorNote, Input, Menu, Mono, Section, Status, IconButton } from '../components/ui'
+import { Badge, Button, Confirm, Empty, ErrorNote, FormField, Input, Menu, Modal, Mono, Section, Status, IconButton } from '../components/ui'
 import { Tip } from '../components/Tip'
 import { TagSelector } from '../components/TagSelector'
 import { useToast } from '../components/toastContext'
@@ -238,9 +239,7 @@ export function SshAccess() {
                     {o.bound ? ' · still bound to an agent' : ''}
                   </p>
                 </div>
-                <Button variant="danger" icon={Trash2} onClick={() => setRemovingOrphan(o.hostName)}>
-                  Remove
-                </Button>
+                <IconButton icon={Trash2} variant="danger" label={`Remove ${o.hostName}`} onClick={() => setRemovingOrphan(o.hostName)} />
               </li>
             ))}
           </ul>
@@ -506,7 +505,10 @@ export function AgentsSection() {
   const toast = useToast()
   const agents = useQuery({ queryKey: ['ssh-agents'], queryFn: api.sshAgents, refetchInterval: 15000 })
   const reg = useQuery({ queryKey: ['registration-info'], queryFn: api.registrationInfo })
-  const [name, setName] = useState('')
+  // The name being typed; null while the Add agent dialog is closed.
+  const [name, setNameState] = useState<string | null>(null)
+  const typed = name ?? ''
+  usePageAction({ 'add-agent': () => setNameState('') })
   const [token, setToken] = useState<{ agent: string; token: string } | null>(null)
   const [revoking, setRevoking] = useState<SshAgent | null>(null)
   const [rotating, setRotating] = useState<SshAgent | null>(null)
@@ -521,12 +523,16 @@ export function AgentsSection() {
   const refresh = () => void qc.invalidateQueries({ queryKey: ['ssh-agents'] })
 
   const create = useMutation({
-    mutationFn: () => api.createSshAgent(name.trim()),
-    onSuccess: (r) => { setToken({ agent: r.agent.name, token: r.token }); setName(''); refresh() },
+    mutationFn: () => api.createSshAgent(typed.trim()),
+    onSuccess: (r) => { setToken({ agent: r.agent.name, token: r.token }); setNameState(null); refresh() },
     // shown under the field, where it stays until the name changes
   })
+  const setName = (v: string | null) => {
+    setNameState(v)
+    if (create.error) create.reset()
+  }
   // The local rule first; else what the server said about the value it got.
-  const nameProblem = agentNameProblem(name.trim()) ?? fieldProblem(create.error, 'name', name.trim())
+  const nameProblem = agentNameProblem(typed.trim()) ?? fieldProblem(create.error, 'name', typed.trim())
   const rotate = useMutation({
     mutationFn: (a: SshAgent) => api.rotateSshAgent(a.id).then((r) => ({ agent: a.name, token: r.token })),
     onSuccess: (t) => { setToken(t); setRotating(null) },
@@ -555,85 +561,15 @@ export function AgentsSection() {
   const url = headboardUrl()
 
   return (
-    <Section title="Agents">
+    <Section
+      title="Agents"
+      tip={<Tip label="About agents" content="One agent per Proxmox host or plain server. An agent on a Proxmox host writes keys into every container. A normal tailnet device still needs only tailscale up." />}
+      actions={<Button icon={Plus} onClick={() => setName('')}>Add agent</Button>}
+    >
       <div className="space-y-4">
-        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          One agent per Proxmox host or plain server.
-          <Tip label="About agents" content="An agent on a Proxmox host writes keys into every container. A normal tailnet device still needs only tailscale up." />
-        </p>
-
-        <form
-          className="space-y-1"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (name.trim() !== '' && !nameProblem) create.mutate()
-          }}
-        >
-          <div className="flex gap-2">
-            <Input
-              aria-label="Agent name"
-              aria-describedby="agent-name-rule"
-              invalid={nameProblem !== null}
-              value={name}
-              onChange={(v) => {
-                setName(v)
-                if (create.error) create.reset()
-              }}
-              placeholder="agent name, e.g. pve1"
-            />
-            <Tip label="Agent name rule" content={AGENT_NAME_RULE} className="self-center" />
-            <Button type="submit" variant="primary" icon={Plus} disabled={name.trim() === '' || nameProblem !== null || create.isPending}>
-              Add agent
-            </Button>
-          </div>
-          {/* The rule shows only when the name breaks it; the tip by the field has it otherwise. */}
-          <p id="agent-name-rule" className={cn('text-xs', nameProblem ? 'text-danger' : 'sr-only')} role={nameProblem ? 'alert' : undefined}>
-            {nameProblem ? `Not a valid agent name: ${nameProblem}. ` : 'Agent name: '}
-            {AGENT_NAME_RULE}
-          </p>
-          {create.error && !fieldProblem(create.error, 'name', name.trim()) && <ErrorNote error={create.error} />}
-        </form>
-
-        {token && (
-          <div className="space-y-3 rounded-lg border border-accent-500/40 bg-accent-500/5 p-3">
-            <p className="text-sm">
-              Token for <strong>{token.agent}</strong> — shown once. The installer asks for it; it is not part of the command.
-            </p>
-            {/* Labelled, or the copy tooltip would show the token itself. */}
-            <Mono value={token.token} label="agent token" />
-            {insecureInstallUrl(url) && (
-              <p className="text-xs text-danger">
-                Headboard is reached over {new URL(url).protocol.replace(':', '')}, not https. The installer and agent
-                refuse that; publish Headboard behind https before running these commands.
-              </p>
-            )}
-            <CommandCard
-              title="Install on the Proxmox host or server"
-              description="One command, token included. Run it where the agent should live."
-              command={sshAgentOneLiner(url, token.token)}
-              note="Run as root in bash. It turns off history for that shell so the token is not saved to .bash_history; rotate the token if it was saved anyway."
-            />
-            {reg.data?.headscalePublicUrl && (
-              <CommandCard
-                title="New machine"
-                description="Joins the tailnet (an admin approves the registration), then installs the agent."
-                command={sshNewMachineCommand(reg.data.headscalePublicUrl, url)}
-                note="Run as root on the Proxmox host or server."
-              />
-            )}
-            <CommandCard
-              title="Without the token in the command"
-              description="Installs the agent and asks for the token on the terminal."
-              command={sshAgentInstallCommand(url)}
-              note="Run as root. Headboard must be reached over https."
-            />
-            <Button variant="ghost" onClick={() => setToken(null)}>I saved the token</Button>
-          </div>
-        )}
-
         {agents.error ? <ErrorNote error={agents.error} /> : null}
 
-        <ul className="divide-y divide-border rounded-lg border border-border">
+        <ul className="divide-y divide-border rounded-xl border border-border bg-surface-1">
           {agents.data?.agents.map((a) => (
             <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 text-sm">
               <span className="font-mono font-medium">{a.name}</span>
@@ -664,10 +600,14 @@ export function AgentsSection() {
                   )}
                 </span>
               )}
-              <span className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
-                <Button variant="ghost" icon={RotateCw} onClick={() => setRotating(a)}>Rotate token</Button>
-                <Button variant="danger" icon={Trash2} onClick={() => setRevoking(a)}>Revoke</Button>
-              </span>
+              <Menu
+                label={`Actions for agent ${a.name}`}
+                className="ml-auto"
+                items={[
+                  { label: 'Rotate token', icon: RotateCw, onSelect: () => setRotating(a) },
+                  { label: 'Revoke', icon: Trash2, danger: true, separated: true, onSelect: () => setRevoking(a) },
+                ]}
+              />
               {a.warnings.length > 0 && (
                 <ul className="w-full space-y-0.5 text-xs text-danger">
                   {a.warnings.map((w, i) => (
@@ -707,6 +647,77 @@ export function AgentsSection() {
           </div>
         )}
       </div>
+
+      <Modal
+        open={name !== null}
+        onClose={() => setName(null)}
+        title="Add an agent"
+        description="One agent per Proxmox host or plain server. You get its token and install commands next."
+        icon={Server}
+        onSubmit={() => {
+          if (typed.trim() !== '' && !nameProblem && !create.isPending) create.mutate()
+        }}
+        footer={
+          <>
+            <Button onClick={() => setName(null)}>Cancel</Button>
+            <Button type="submit" variant="primary" icon={Plus} disabled={typed.trim() === '' || nameProblem !== null || create.isPending}>
+              {create.isPending ? 'Adding…' : 'Add agent'}
+            </Button>
+          </>
+        }
+      >
+        {create.error && !fieldProblem(create.error, 'name', typed.trim()) ? <ErrorNote error={create.error} /> : null}
+        <FormField label="Agent name" hint={AGENT_NAME_RULE} error={nameProblem ? `Not a valid agent name: ${nameProblem}.` : null}>
+          <Input invalid={nameProblem !== null} value={typed} onChange={setName} placeholder="e.g. pve1" className="w-full font-mono" />
+        </FormField>
+      </Modal>
+
+      <Modal
+        open={token !== null}
+        onClose={() => setToken(null)}
+        dismissible={false}
+        size="lg"
+        title={`Token for ${token?.agent ?? 'the agent'}`}
+        description="Shown once. The installer asks for it; it is not part of the last command."
+        icon={KeyRound}
+        footer={<Button variant="primary" icon={Check} onClick={() => setToken(null)}>I saved the token</Button>}
+      >
+        {token && (
+          <>
+            <div className="flex items-center gap-2 rounded-lg bg-surface-2 p-2">
+              <code className="min-w-0 flex-1 select-all break-all font-mono text-xs">{token.token}</code>
+              {/* Labelled, or the copy tooltip would show the token itself. */}
+              <Mono compact value={token.token} label="agent token" className="shrink-0 bg-surface-1" />
+            </div>
+            {insecureInstallUrl(url) && (
+              <p className="text-xs text-danger">
+                Headboard is reached over {new URL(url).protocol.replace(':', '')}, not https. The installer and agent
+                refuse that; publish Headboard behind https before running these commands.
+              </p>
+            )}
+            <CommandCard
+              title="Install on the Proxmox host or server"
+              description="One command, token included. Run it where the agent should live."
+              command={sshAgentOneLiner(url, token.token)}
+              note="Run as root in bash. It turns off history for that shell so the token is not saved to .bash_history; rotate the token if it was saved anyway."
+            />
+            {reg.data?.headscalePublicUrl && (
+              <CommandCard
+                title="New machine"
+                description="Joins the tailnet (an admin approves the registration), then installs the agent."
+                command={sshNewMachineCommand(reg.data.headscalePublicUrl, url)}
+                note="Run as root on the Proxmox host or server."
+              />
+            )}
+            <CommandCard
+              title="Without the token in the command"
+              description="Installs the agent and asks for the token on the terminal."
+              command={sshAgentInstallCommand(url)}
+              note="Run as root. Headboard must be reached over https."
+            />
+          </>
+        )}
+      </Modal>
 
       <Confirm
         open={revoking !== null}

@@ -32,15 +32,14 @@ export type PolicyNotice = {
   rawLabel?: string
 }
 
-export function policyStateNotice(sections: string[], schema: AclSchema): PolicyNotice {
-  if (sections.includes('acls')) {
-    return {
-      tone: 'warn',
-      message: 'Legacy ACLs are enforced. Edit them only in Raw HuJSON.',
-      rawPointer: '/acls',
-      rawLabel: 'Edit the acls section in Raw HuJSON',
-    }
-  }
+/**
+ * The line above the tabs that says what the policy does as a whole. Null
+ * while legacy ACLs are enforced: that is the normal state of an older policy,
+ * not a warning, and the Grants tab's empty state already says where access
+ * comes from (Jemang, 2026-12-27).
+ */
+export function policyStateNotice(sections: string[], schema: AclSchema): PolicyNotice | null {
+  if (sections.includes('acls')) return null
 
   if (sections.includes('grants') && (schema.grants?.length ?? 0) === 0) {
     return { tone: 'warn', message: 'Deny all: no traffic is allowed by policy.' }
@@ -99,7 +98,7 @@ export function jumpTarget(pointer: string): PolicyTab {
  * error — for a line the operator was told to write here.
  *
  * Grants made this easy to hit: their destinations are subnets, so `hosts`
- * now tends to hold CIDR aliases like backend-lan = 11.0.0.0/24, and
+ * now tends to hold CIDR aliases like backend-lan = 198.51.100.0/24, and
  * `backend-lan:22` reads like a perfectly good test. Measured against the
  * engine: a literal prefix is refused even at /32, while a host alias whose
  * value is a single address — bare or /32 — is accepted.

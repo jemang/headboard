@@ -19,7 +19,7 @@ export function accountTabs(me: Pick<Me, 'capabilities'>): { id: AccountTab; lab
 
 // Anchors that pointed at sections before the page had tabs, so old links
 // still land on the right tab.
-const ALIASES: Record<string, AccountTab> = { password: 'security', pin: 'security', sudo: 'security', role: 'profile' }
+const ALIASES: Record<string, AccountTab> = { password: 'security', passkeys: 'security', pin: 'security', sudo: 'security', role: 'profile' }
 
 /**
  * Which tab a link opens: `#notifications` or `?tab=notifications`, the hash
@@ -33,6 +33,28 @@ export function pickAccountTab(hash: string, search: URLSearchParams, tabs: read
   }
 
   return 'profile'
+}
+
+export type SecuritySection = 'password' | 'passkeys' | 'pin'
+
+/**
+ * The Security tab's sub-tabs for this account: Passkeys only while the
+ * feature is on, Sudo PIN only for an account that has one.
+ */
+export function securitySections(me: Pick<Me, 'pinSet'>, passkeysEnabled: boolean): { id: SecuritySection; label: string }[] {
+  const sections: { id: SecuritySection; label: string }[] = [{ id: 'password', label: 'Password' }]
+  if (passkeysEnabled) sections.push({ id: 'passkeys', label: 'Passkeys' })
+  if (me.pinSet) sections.push({ id: 'pin', label: 'Sudo PIN' })
+
+  return sections
+}
+
+/** Which sub-tab a link opens (`#passkeys`, `#pin`, the older `#sudo`); the first one otherwise. */
+export function pickSecuritySection(hash: string, sections: readonly { id: SecuritySection }[]): SecuritySection {
+  const want = hash.replace(/^#/, '').toLowerCase()
+  const id = (want === 'sudo' ? 'pin' : want) as SecuritySection
+
+  return sections.some((x) => x.id === id) ? id : sections[0].id
 }
 
 /** How this account signs in, in words. */

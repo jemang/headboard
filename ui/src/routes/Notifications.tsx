@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ChipRadios } from '../components/ChipRadios'
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bell, CheckCheck, ChevronRight } from 'lucide-react'
 import { api, type AppNotification } from '../lib/api'
 import { Link } from '../lib/router'
 import { cn } from '../lib/cn'
-import { Button, Empty, ErrorNote } from '../components/ui'
+import { Button, Empty, ErrorNote, Pager } from '../components/ui'
 import { Tip } from '../components/Tip'
 import { FILTERS, SEVERITY, emailNote, filterQuery, occurrenceLabel, shortTime, type NotificationFilter } from '../lib/notifications'
 
@@ -14,14 +14,21 @@ export function Notifications() {
   const qc = useQueryClient()
   const [filter, setFilter] = useState<NotificationFilter>('all')
   const [unreadOnly, setUnreadOnly] = useState(false)
-  const list = useInfiniteQuery({
-    queryKey: ['notifications', filter, unreadOnly],
-    queryFn: ({ pageParam }) => api.notifications({ ...filterQuery(filter, unreadOnly), before: pageParam || undefined }),
-    initialPageParam: 0,
-    getNextPageParam: (last) => last.next || undefined,
+  const [pageSize, setPageSize] = useState(10)
+  // The server pages by cursor, so going back needs the cursor each page
+  // started from: cursors[i] opens page i + 1, and 0 is the newest.
+  const [cursors, setCursors] = useState<number[]>([0])
+  const before = cursors[cursors.length - 1]
+  const firstPage = () => setCursors([0])
+  const list = useQuery({
+    queryKey: ['notifications', filter, unreadOnly, pageSize, before],
+    queryFn: () => api.notifications({ ...filterQuery(filter, unreadOnly), before: before || undefined, limit: pageSize }),
     refetchInterval: 60_000,
+    // The page on screen stays while the next one loads, so the list does not blink.
+    placeholderData: keepPreviousData,
   })
-  const items = list.data?.pages.flatMap((p) => p.notifications) ?? []
+  const items = list.data?.notifications ?? []
+  const filtered = filter !== 'all' || unreadOnly
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['notifications'] })
@@ -48,9 +55,9 @@ export function Notifications() {
       </header>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <ChipRadios items={FILTERS} value={filter} onChange={setFilter} />
+        <ChipRadios items={FILTERS} value={filter} onChange={(f) => { setFilter(f); firstPage() }} />
         <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm md:min-h-0">
-          <input type="checkbox" checked={unreadOnly} onChange={(e) => setUnreadOnly(e.target.checked)} />
+          <input type="checkbox" checked={unreadOnly} onChange={(e) => { setUnreadOnly(e.target.checked); firstPage() }} />
           Unread only
         </label>
       </div>
@@ -61,19 +68,28 @@ export function Notifications() {
         <ErrorNote error={list.error} />
       ) : list.isPending ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && cursors.length === 1 ? (
         <Empty
           icon={Bell}
-          title={filter === 'all' && !unreadOnly ? 'No notifications yet' : 'Nothing matches'}
-          hint={filter === 'all' && !unreadOnly ? 'Security events and maintenance warnings appear here as they happen.' : 'Try another filter.'}
+          title={filtered ? 'Nothing matches' : 'No notifications yet'}
+          hint={filtered ? 'Try another filter.' : 'Security events and maintenance warnings appear here as they happen.'}
         />
       ) : (
         <NotificationList
           items={items}
           onRead={(id) => readOne.mutate(id)}
-          hasMore={list.hasNextPage}
-          loadingMore={list.isFetchingNextPage}
-          onMore={() => void list.fetchNextPage()}
+          footer={
+            <Pager
+              page={cursors.length}
+              shown={items.length}
+              pageSize={pageSize}
+              onPageSize={(n) => { setPageSize(n); firstPage() }}
+              hasNext={Boolean(list.data?.next)}
+              onPrev={() => setCursors(cursors.slice(0, -1))}
+              onNext={() => list.data?.next && setCursors([...cursors, list.data.next])}
+              busy={list.isPlaceholderData}
+            />
+          }
         />
       )}
     </div>
@@ -83,30 +99,25 @@ export function Notifications() {
 export function NotificationList({
   items,
   onRead,
-  hasMore,
-  loadingMore,
-  onMore,
+  footer,
   now,
 }: {
   items: AppNotification[]
   onRead: (id: number) => void
-  hasMore: boolean
-  loadingMore: boolean
-  onMore: () => void
+  /** The pager, under the list. */
+  footer?: ReactNode
   now?: Date
 }) {
   return (
     <div className="space-y-4">
-      <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-1 shadow-card">
-        {items.map((n) => (
-          <NotificationRow key={n.id} n={n} onRead={onRead} now={now} />
-        ))}
-      </ul>
-      {hasMore && (
-        <div className="flex justify-center">
-          <Button onClick={onMore} disabled={loadingMore}>{loadingMore ? 'Loading…' : 'Load more'}</Button>
-        </div>
+      {items.length > 0 && (
+        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-1 shadow-card">
+          {items.map((n) => (
+            <NotificationRow key={n.id} n={n} onRead={onRead} now={now} />
+          ))}
+        </ul>
       )}
+      {footer}
     </div>
   )
 }

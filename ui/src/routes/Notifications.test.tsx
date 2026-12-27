@@ -38,9 +38,7 @@ describe('NotificationList', () => {
         note({ id: 3, severity: 'important', title: 'Failed sign-ins', occurrences: 6, emailState: 'skipped', emailError: 'no address that can receive mail' }),
       ]}
       onRead={() => {}}
-      hasMore
-      loadingMore={false}
-      onMore={() => {}}
+      footer={<nav aria-label="Pagination">pager</nav>}
       now={now}
     />,
   )
@@ -56,7 +54,7 @@ describe('NotificationList', () => {
   it('links through and offers mark read only on unread rows', () => {
     expect(html).toContain('href="/keys#apikeys"')
     expect(html.match(/Mark read/g)?.length).toBe(2)
-    expect(html).toContain('Load more')
+    expect(html).toContain('aria-label="Pagination"')
   })
 
   it('counts merged events and explains the e-mail', () => {
@@ -151,9 +149,6 @@ describe('resolved notifications', () => {
     <NotificationList
       items={[note({ id: 9, title: 'Headscale is unreachable', resolvedAt: '2026-12-01T14:00:00Z' })]}
       onRead={() => {}}
-      hasMore={false}
-      loadingMore={false}
-      onMore={() => {}}
       now={now}
     />,
   )

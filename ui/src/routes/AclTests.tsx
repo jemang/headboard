@@ -9,7 +9,7 @@ import {
   type PolicyDraft,
   type Simulation,
 } from '../lib/api'
-import { Badge, Button, Empty, ErrorNote, Input, Section, Status, IconButton } from '../components/ui'
+import { Badge, Button, Empty, ErrorNote, Input, Menu, Section, Select, Status } from '../components/ui'
 import { Tip } from '../components/Tip'
 import { ArrowRight, FlaskConical, Play, Plus, Radar, Trash2 } from 'lucide-react'
 import { TokenPicker } from '../components/TokenPicker'
@@ -188,7 +188,7 @@ function TestsRunner({
                 <span className="font-mono text-sm">{group[0].src}</span>
                 {group[0].proto && <Badge>{group[0].proto}</Badge>}
 
-                <IconButton icon={Trash2} variant="danger" label={`Delete test for ${group[0].src}`} className="ml-auto" onClick={() => queue({ op: 'remove', path: pointer })} />
+                <Menu label={`Actions for the test for ${group[0].src}`} className="ml-auto" items={[{ label: 'Delete', icon: Trash2, danger: true, onSelect: () => queue({ op: 'remove', path: pointer }) }]} />
               </div>
 
               <ul className="mt-2 space-y-1">
@@ -256,15 +256,10 @@ function AddTest({ policy, queue }: { policy: Policy; queue: (op: PatchOp) => vo
           />
         </div>
 
-        <select
-          aria-label="Expectation"
-          value={kind}
-          onChange={(e) => setKind(e.target.value as 'accept' | 'deny')}
-          className="h-11 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
-        >
+        <Select aria-label="Expectation" value={kind} onChange={(v) => setKind(v as 'accept' | 'deny')}>
           <option value="accept">must reach</option>
           <option value="deny">must not reach</option>
-        </select>
+        </Select>
 
         <Input
           aria-label="Destination, e.g. tag:prod:22"
@@ -358,22 +353,17 @@ function Simulator({
         <ArrowRight aria-hidden className="mb-3 hidden size-4 shrink-0 text-muted-foreground sm:block" strokeWidth={1.5} />
         <div>
           <span className="text-xs text-muted-foreground">destination type</span>
-          <select
-            aria-label="Destination type"
-            value={destinationMode}
-            onChange={(event) => setDestinationMode(event.target.value as 'device' | 'ip')}
-            className="block h-11 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
-          >
+          <Select aria-label="Destination type" value={destinationMode} onChange={(v) => setDestinationMode(v as 'device' | 'ip')} className="flex">
             <option value="device">Tailnet device</option>
             <option value="ip">IP address</option>
-          </select>
+          </Select>
         </div>
         {destinationMode === 'device' ? (
           <DevicePicker label="to" value={dst} onChange={setDst} devices={list} />
         ) : (
           <div>
             <span className="text-xs text-muted-foreground">IP address</span>
-            <Input aria-label="Destination IP address" value={destinationIP} onChange={setDestinationIP} placeholder="13.0.0.25" className="w-40 font-mono text-xs" />
+            <Input aria-label="Destination IP address" value={destinationIP} onChange={setDestinationIP} placeholder="198.51.100.25" className="w-40 font-mono text-xs" />
           </div>
         )}
 
@@ -411,12 +401,7 @@ function DevicePicker({
     <div className="min-w-0 basis-full sm:basis-auto">
       <span className="text-xs text-muted-foreground">{label}</span>
       {/* A select is as wide as its longest option; a long device name widened the page. */}
-      <select
-        aria-label={label}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="block h-11 w-full max-w-full rounded-lg border border-border bg-surface-1 px-2 text-sm sm:w-64 md:h-9"
-      >
+      <Select aria-label={label} value={value} onChange={(v) => onChange(Number(v))} className="flex w-full sm:w-64">
         <option value={0}>— choose a device —</option>
         {devices.map((d) => (
           <option key={d.id} value={d.id}>
@@ -424,7 +409,7 @@ function DevicePicker({
             {d.owner ? ` (${d.owner})` : d.tags?.length ? ` (${d.tags.join(', ')})` : ''}
           </option>
         ))}
-      </select>
+      </Select>
     </div>
   )
 }

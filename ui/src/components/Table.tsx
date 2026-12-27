@@ -14,20 +14,28 @@ export function Table({
   children,
   className,
   bodies = false,
+  fit = false,
 }: {
-  columns: (string | { label: string; align?: 'left' | 'right' })[]
+  columns: (string | { label: string; align?: 'left' | 'right'; width?: string })[]
   children: ReactNode
   className?: string
   /** Children are `GroupBody` sections rather than rows. */
   bodies?: boolean
+  /**
+   * The table never grows past its frame: columns take their `width` (a
+   * Tailwind width class; the rest share what is left) and cell content wraps.
+   * For cells that hold a variable number of chips, where growing the table to
+   * fit one long row would push the other columns off screen.
+   */
+  fit?: boolean
 }) {
   return (
     <div className={cn('overflow-x-auto rounded-xl border border-border bg-surface-1 shadow-card', className)}>
-      <table className="w-full min-w-max text-sm">
+      <table className={cn('w-full text-sm', fit ? 'table-fixed' : 'min-w-max')}>
         <thead>
           <tr>
             {columns.map((c) => {
-              const col = typeof c === 'string' ? { label: c, align: 'left' as const } : c
+              const col: { label: string; align?: 'left' | 'right'; width?: string } = typeof c === 'string' ? { label: c } : c
 
               return (
                 <th
@@ -37,6 +45,7 @@ export function Table({
                     // Sticky so column names survive a long device list.
                     'sticky top-0 z-10 bg-surface-2/95 px-4 py-3 text-eyebrow font-semibold uppercase text-muted-foreground backdrop-blur',
                     col.align === 'right' ? 'text-right' : 'text-left',
+                    col.width,
                   )}
                 >
                   {col.label}

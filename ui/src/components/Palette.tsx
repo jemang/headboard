@@ -5,13 +5,15 @@ import { useQuery } from '@tanstack/react-query'
 import { api, type Me } from '../lib/api'
 import { useRouter } from '../lib/routerContext'
 import type { Theme } from '../lib/theme'
-import { paletteDestinations, policyTabDestinations } from '../lib/paletteDestinations'
+import { paletteActions, paletteDestinations, policyTabDestinations } from '../lib/paletteDestinations'
 import { useInstall } from '../lib/install'
 
 interface Command {
   id: string
   label: string
   hint?: string
+  /** Matched by search but not shown: a device's addresses. */
+  keywords?: string
   group: string
   run: () => void
 }
@@ -85,16 +87,25 @@ export function Palette({
       run: () => navigate(d.to),
     }))
 
+    const actions: Command[] = paletteActions(me.capabilities).map((a) => ({
+      id: a.id,
+      label: a.label,
+      group: 'Do',
+      run: () => navigate(a.to),
+    }))
+
     const machines: Command[] = (devices.data?.devices ?? []).map((d) => ({
       id: `device-${d.id}`,
       label: d.name,
       hint: d.owner ?? d.tags?.join(', '),
+      keywords: d.ips.join(' '),
       group: 'Devices',
       run: () => onDevice(d.id),
     }))
 
     return [
       ...pages,
+      ...actions,
       ...policyTabs,
       ...machines,
       {
@@ -142,10 +153,10 @@ export function Palette({
         onClick={(e) => e.stopPropagation()}
       >
         <input
-          aria-label="Search pages and devices"
+          aria-label="Search pages, actions and devices"
           ref={inputRef}
           value={query}
-          placeholder="Search pages and devices…"
+          placeholder="Search pages, actions and devices…"
           onChange={(e) => {
             setQuery(e.target.value)
             setActive(0)
@@ -202,5 +213,5 @@ export function Palette({
 }
 
 function searchable(c: Command) {
-  return `${c.label} ${c.hint ?? ''} ${c.group}`.toLowerCase()
+  return `${c.label} ${c.hint ?? ''} ${c.keywords ?? ''} ${c.group}`.toLowerCase()
 }

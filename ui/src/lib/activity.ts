@@ -99,6 +99,8 @@ export function describeEntry(e: AuditEntry): Described {
       return out(`changed tags on ${target}`, arrow(list(e.before).join(', '), list(e.after).join(', ')))
     case 'device.routes':
       return out(`changed approved routes on ${target}`, arrow(list(e.before).join(', '), list(e.after).join(', ')))
+    case 'device.important':
+      return out(after.important ? `marked ${target} as important` : `stopped watching ${target}`, after.important ? 'told when it goes offline' : 'no alert when it goes offline')
     case 'device.expire':
       return out(`expired the key of ${target}`, undefined, 'warn')
     case 'device.delete':

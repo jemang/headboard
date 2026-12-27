@@ -2,12 +2,12 @@ import { useState } from 'react'
 import { registrationDoneMessage, registrationIdHint } from '../lib/formHints'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, ensureSudo, sudoActive, type Account, type Device, type Me, type Role, type TailnetUser } from '../lib/api'
-import { Badge, Button, Confirm, Drawer, EnvText, Empty, ErrorNote, Input, Mono, Section, Status } from '../components/ui'
+import { Badge, Button, Confirm, Drawer, EnvText, Empty, ErrorNote, FormField, Input, Modal, Mono, Section, Select, Status } from '../components/ui'
 import { Tip } from '../components/Tip'
 import { Cell, Row, SpanRow, Table } from '../components/Table'
 import { Loading, SkeletonRows } from '../components/Skeleton'
 import { useToast } from '../components/toastContext'
-import { Check, Fingerprint, GitMerge, KeyRound, Pencil, ShieldCheck, Trash2, UserPlus, UserRound, Users, X } from 'lucide-react'
+import { Ban, Check, Fingerprint, GitMerge, KeyRound, Mail, Pencil, Plus, Search, Server, ShieldCheck, Trash2, UserPlus, UserRound, Users, X } from 'lucide-react'
 import { canRemovePasskeys } from '../lib/passkey'
 import { countOf } from '../lib/plural'
 import { SshKeysSection } from '../components/SshKeysSection'
@@ -23,6 +23,9 @@ import { serverRegistrationCommand, type ServerRegistrationKind } from '../lib/s
 import { Link } from '../lib/router'
 import { useRouter } from '../lib/routerContext'
 import { useHashScroll } from '../lib/useHashScroll'
+import { usePageAction } from '../lib/pageAction'
+import { listUsers, USER_FILTERS, type UserFilter } from '../lib/peopleUsers'
+import { ChipRadios } from '../components/ChipRadios'
 import { MD, useMediaQuery } from '../lib/useMediaQuery'
 import { CardList, ListRow } from '../components/ListRow'
 import { devicesForOwner, ownerBoardHref } from '../lib/ownerDevices'
@@ -55,8 +58,11 @@ export function People({ me }: { me: Me }) {
   const { search, navigate } = useRouter()
   const wide = useMediaQuery(MD)
 
-  const [newUser, setNewUser] = useState('')
+  const [newUser, setNewUser] = useState<string | null>(null)
+  usePageAction({ 'new-user': () => setNewUser('') })
   const [selectedUserID, setSelectedUserID] = useState<number | null>(null)
+  const [userQuery, setUserQuery] = useState('')
+  const [userFilter, setUserFilter] = useState<UserFilter>('all')
   const [deleteTarget, setDeleteTarget] = useState<TailnetUser | null>(null)
   const [mergeTarget, setMergeTarget] = useState<MergePair | null>(null)
 
@@ -68,11 +74,11 @@ export function People({ me }: { me: Me }) {
   const create = useMutation({
     mutationFn: (name: string) => api.createTailnetUser({ name }),
     onSuccess: (u) => {
-      setNewUser('')
+      setNewUser(null)
       invalidate()
       toast.ok(`Created ${u.name}`)
     },
-    onError: toast.error,
+    // The refusal stays in the dialog, beside the name that caused it.
   })
 
   const remove = useMutation({
@@ -90,7 +96,7 @@ export function People({ me }: { me: Me }) {
     mutationFn: async ({ pair, acceptNoRefresh }: { pair: MergePair; acceptNoRefresh: boolean }) => {
       // Ask for the PIN first, like the dialog said, rather than sending a
       // request the server refuses with sudo_required.
-      if (!(await ensureSudo(me.sudoUntil))) throw new ApiError(403, 'sudo PIN not entered', 'sudo_required')
+      if (!(await ensureSudo(me.sudoUntil, 'Merging two users'))) throw new ApiError(403, 'sudo PIN not entered', 'sudo_required')
       return api.mergeTailnetUser(pair.remove.id, pair.keep.id, acceptNoRefresh)
     },
     onSuccess: (r) => {
@@ -116,7 +122,6 @@ export function People({ me }: { me: Me }) {
       invalidate()
       toast.ok(`Renamed to ${u.name}`)
     },
-    onError: toast.error,
   })
 
   const link = useMutation({
@@ -175,6 +180,8 @@ export function People({ me }: { me: Me }) {
   const duplicateEmails = duplicateAccountEmails(accounts.data?.accounts ?? [])
 
   const allAccounts = accounts.data?.accounts ?? []
+  // Searched, filtered, and the users owning the most devices first.
+  const shownUsers = listUsers(users.data?.users ?? [], allAccounts, userQuery, userFilter)
   const pending = allAccounts.filter((a) => a.admission === 'pending' && a.id !== me.user.id)
   const settled = allAccounts.filter((a) => !pending.includes(a))
   const accountParam = search.get('account')
@@ -288,7 +295,15 @@ export function People({ me }: { me: Me }) {
         )}
       </Section>
 
-      <Section title="Headscale users" actions={<span className="text-xs text-muted-foreground">who own devices</span>}>
+      <Section
+        title="Headscale users"
+        actions={
+          <span className="flex items-center gap-3">
+            <span className="text-xs text-muted-foreground">who own devices</span>
+            <Button icon={UserPlus} onClick={() => { create.reset(); setNewUser('') }}>New user</Button>
+          </span>
+        }
+      >
         {duplicateNames.size > 0 && (
           <DuplicateNamesNotice
             users={users.data?.users ?? []}
@@ -298,12 +313,26 @@ export function People({ me }: { me: Me }) {
             onMerge={setMergeTarget}
           />
         )}
-        {!wide ? (
+        <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center">
+          <div className="relative md:w-64">
+            <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
+            <Input aria-label="Find a Headscale user" value={userQuery} onChange={setUserQuery} placeholder="Find a user or e-mail" className="w-full pl-9" />
+          </div>
+          <ChipRadios items={USER_FILTERS} value={userFilter} onChange={setUserFilter} label="Show users" />
+          {users.data && (
+            <span className="text-xs tabular-nums text-muted-foreground md:ml-auto">
+              {shownUsers.length === users.data.users.length ? `${shownUsers.length} users` : `${shownUsers.length} of ${users.data.users.length} users`}, most devices first
+            </span>
+          )}
+        </div>
+        {users.isSuccess && shownUsers.length === 0 ? (
+          <Empty icon={Users} title="No user matches" hint="Try another name, or show all users." />
+        ) : !wide ? (
           users.isPending ? (
             <Loading label="Loading users"><SkeletonRows rows={3} cols={1} /></Loading>
           ) : (
             <CardList label="Headscale users">
-              {users.data?.users.map((u) => (
+              {shownUsers.map((u) => (
                 <ListRow
                   key={u.id}
                   title={<>{u.name}{duplicateNames.has(u.name.toLowerCase()) && <> <Badge tone="danger">duplicate name</Badge></>}</>}
@@ -324,7 +353,7 @@ export function People({ me }: { me: Me }) {
               </Loading>
             </SpanRow>
           ) : (
-            users.data?.users.map((u) => (
+            shownUsers.map((u) => (
               <Row key={u.id} onClick={() => setSelectedUserID(u.id)} label={`Open ${u.name}`}>
                 <Cell>
                   <div className="flex items-center gap-2">
@@ -363,9 +392,15 @@ export function People({ me }: { me: Me }) {
           )}
         </Table>
         )}
-
-        <NewUserForm value={newUser} onChange={setNewUser} busy={create.isPending} onCreate={() => create.mutate(newUser)} />
       </Section>
+
+      <NewUserDialog
+        value={newUser}
+        onChange={setNewUser}
+        busy={create.isPending}
+        error={create.error}
+        onCreate={(name) => create.mutate(name)}
+      />
 
       <Confirm
         open={roleChange !== null}
@@ -485,29 +520,29 @@ function LinkHint({ account, users, busy, onLink }: { account: Account; users: T
 
 function RoleSelect({ account, me, onChange }: { account: Account; me: Me; onChange: (r: Role) => void }) {
   return (
-    <select
+    <Select
       aria-label={`Role for ${account.email}`}
       value={account.role}
       disabled={account.id === me.user.id}
-      onChange={(e) => onChange(e.target.value as Role)}
-      className="h-11 w-full rounded-lg border border-border bg-surface-1 px-2 text-sm disabled:opacity-50 md:h-9 md:w-auto"
+      onChange={(v) => onChange(v as Role)}
+      className="w-full md:w-44"
     >
       {roles.map((r) => (
         <option key={r} value={r}>
           {r}
         </option>
       ))}
-    </select>
+    </Select>
   )
 }
 
 function LinkSelect({ account, users, onChange }: { account: Account; users: TailnetUser[]; onChange: (hsID: number | null) => void }) {
   return (
-    <select
+    <Select
       aria-label={`Headscale user for ${account.email}`}
       value={account.headscaleUserId ?? ''}
-      onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
-      className="h-11 w-full rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9 md:w-auto"
+      onChange={(v) => onChange(v === '' ? null : Number(v))}
+      className="w-full md:w-52"
     >
       <option value="">— not linked —</option>
       {users.map((u) => (
@@ -515,7 +550,7 @@ function LinkSelect({ account, users, onChange }: { account: Account; users: Tai
           {userOptionLabel(u, users)}
         </option>
       ))}
-    </select>
+    </Select>
   )
 }
 
@@ -557,7 +592,8 @@ function AccountDrawer({
       title={a ? a.displayName || a.email : 'Account'}
       icon={UserRound}
       subtitle={a && <span className="text-xs">{a.email}</span>}
-      actions={a && a.id !== me.user.id && (
+      // An owner's admission is an owner's decision; the server refuses anyone else.
+      actions={a && a.id !== me.user.id && (a.role !== 'owner' || me.capabilities.includes('manage:owners')) && (
         // Admission can always be changed: a rejected account can be let back
         // in, and an active one shut out.
         <>
@@ -680,7 +716,7 @@ function UserDrawer({
   devices: Device[]
   devicesPending: boolean
   devicesError: unknown
-  rename: { mutate: (vars: { id: number; name: string }) => void }
+  rename: { mutate: (vars: { id: number; name: string }, opts?: { onSuccess?: () => void }) => void; isPending: boolean; error: unknown; reset: () => void }
   link: { mutate: (vars: { id: number; hsID: number | null }) => void }
   onDelete: (user: TailnetUser) => void
   onClose: () => void
@@ -695,9 +731,9 @@ function UserDrawer({
       title={user?.name ?? 'User'}
       icon={UserRound}
       subtitle={user?.email && <span className="break-all text-xs">{user.email}</span>}
-      actions={user && renaming === null && (
+      actions={user && (
         <div className="flex w-full flex-wrap items-center gap-2">
-          <Button icon={Pencil} onClick={() => setRenaming(user.name)}>Rename</Button>
+          <Button icon={Pencil} onClick={() => { rename.reset(); setRenaming(user.name) }}>Rename</Button>
           {/* A disabled control says why, in words beside it, not only in a tooltip. */}
           {user.devices > 0 && <span className="ml-auto text-xs text-muted-foreground">Owns {user.devices} device{user.devices === 1 ? '' : 's'}; remove or reassign them to delete.</span>}
           <Button icon={Trash2} variant="danger" disabled={user.devices > 0} onClick={() => onDelete(user)} className={user.devices > 0 ? '' : 'ml-auto'}>
@@ -737,19 +773,19 @@ function UserDrawer({
               )}
             </Field>
             <Field label="Linked Headboard account" wide>
-              <select
+              <Select
                 aria-label="Linked Headboard account"
                 value={linkedAccount?.id ?? ''}
-                onChange={(e) => {
+                onChange={(v) => {
                   if (!user) return
 
-                  if (e.target.value === '') {
+                  if (v === '') {
                     if (linkedAccount) link.mutate({ id: linkedAccount.id, hsID: null })
                   } else {
-                    link.mutate({ id: Number(e.target.value), hsID: user.id })
+                    link.mutate({ id: Number(v), hsID: user.id })
                   }
                 }}
-                className="h-11 w-full rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
+                className="w-full"
               >
                 <option value="">— not linked —</option>
                 {accounts.map((a) => (
@@ -757,43 +793,9 @@ function UserDrawer({
                     {a.email} ({a.role})
                   </option>
                 ))}
-              </select>
+              </Select>
             </Field>
           </dl>
-
-          {renaming !== null && (
-          <Section title="Rename">
-            <form
-              className="space-y-1"
-              onSubmit={(e) => {
-                e.preventDefault()
-                if (renaming === '' || userNameProblem(renaming)) return
-                rename.mutate({ id: user.id, name: renaming })
-                setRenaming(null)
-              }}
-            >
-              <div className="flex w-full flex-col gap-2 sm:flex-row">
-                <Input
-                  value={renaming}
-                  onChange={setRenaming}
-                  autoFocus
-                  className="flex-1"
-                  aria-label={`New name for ${user.name}`}
-                  aria-describedby="rename-user-problem rename-user-rule"
-                  invalid={userNameProblem(renaming) !== null}
-                />
-                <Button type="submit" variant="primary" icon={Check} disabled={renaming === '' || userNameProblem(renaming) !== null}>
-                  Save
-                </Button>
-                <Button variant="ghost" icon={X} onClick={() => setRenaming(null)}>
-                  Cancel
-                </Button>
-              </div>
-              <NameRule id="rename-user-rule" name={renaming} />
-              <NameProblem id="rename-user-problem" problem={userNameProblem(renaming)} />
-            </form>
-          </Section>
-          )}
 
           {canManageSsh && <SshKeysSection userId={user.id} userName={user.name} />}
 
@@ -802,70 +804,95 @@ function UserDrawer({
           </Section>
         </div>
       )}
+
+      <Modal
+        open={user !== undefined && renaming !== null}
+        onClose={() => setRenaming(null)}
+        title={`Rename ${user?.name ?? 'user'}`}
+        description="Policy rules that name this user by the old name stop matching."
+        icon={Pencil}
+        onSubmit={() => {
+          if (!user || renaming === null || renaming === '' || userNameProblem(renaming)) return
+          rename.mutate({ id: user.id, name: renaming }, { onSuccess: () => setRenaming(null) })
+        }}
+        footer={
+          <>
+            <Button onClick={() => setRenaming(null)}>Cancel</Button>
+            <Button type="submit" variant="primary" icon={Check} disabled={renaming === null || renaming === '' || renaming === user?.name || userNameProblem(renaming) !== null || rename.isPending}>
+              {rename.isPending ? 'Renaming…' : 'Rename'}
+            </Button>
+          </>
+        }
+      >
+        {rename.error ? <ErrorNote error={rename.error} /> : null}
+        <FormField label="New name" hint={USER_NAME_RULE} error={renaming === null ? null : userNameProblem(renaming)}>
+          <Input
+            value={renaming ?? ''}
+            onChange={setRenaming}
+            className="w-full"
+            invalid={renaming !== null && userNameProblem(renaming) !== null}
+          />
+        </FormField>
+        <NameCount name={renaming ?? ''} />
+      </Modal>
     </Drawer>
   )
 }
 
 /** Create a Headscale user, with Headscale's name rule checked as you type. */
-function NewUserForm({ value, onChange, busy, onCreate }: { value: string; onChange: (v: string) => void; busy: boolean; onCreate: () => void }) {
-  const problem = userNameProblem(value)
+function NewUserDialog({
+  value,
+  onChange,
+  busy,
+  error,
+  onCreate,
+}: {
+  /** The name being typed; null while the dialog is closed. */
+  value: string | null
+  onChange: (v: string | null) => void
+  busy: boolean
+  error: unknown
+  onCreate: (name: string) => void
+}) {
+  const name = value ?? ''
+  const problem = userNameProblem(name)
 
   return (
-    <form
-      className="space-y-1"
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (value !== '' && !problem) onCreate()
+    <Modal
+      open={value !== null}
+      onClose={() => onChange(null)}
+      title="New Headscale user"
+      description="A user owns devices. People who sign in through the identity provider get theirs on first sign-in; make one here for a CLI-style user."
+      icon={UserPlus}
+      onSubmit={() => {
+        if (name !== '' && !problem && !busy) onCreate(name)
       }}
+      footer={
+        <>
+          <Button onClick={() => onChange(null)}>Cancel</Button>
+          <Button type="submit" variant="primary" icon={UserPlus} disabled={name === '' || problem !== null || busy}>
+            {busy ? 'Creating…' : 'Create user'}
+          </Button>
+        </>
+      }
     >
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <Input
-          value={value}
-          onChange={onChange}
-          placeholder="new username"
-          className="w-full sm:w-56"
-          aria-label="New Headscale user name"
-          aria-describedby="new-user-problem new-user-rule"
-          invalid={problem !== null}
-        />
-        <Tip label="User name rule" content={USER_NAME_RULE} />
-        <Button type="submit" icon={UserPlus} disabled={value === '' || problem !== null || busy}>
-          Create user
-        </Button>
-      </div>
-      <NameRule id="new-user-rule" name={value} />
-      <NameProblem id="new-user-problem" problem={problem} />
-    </form>
+      {error ? <ErrorNote error={error} /> : null}
+      <FormField label="User name" hint={USER_NAME_RULE} error={problem}>
+        <Input value={name} onChange={onChange} placeholder="e.g. alice" className="w-full" invalid={problem !== null} />
+      </FormField>
+      <NameCount name={name} />
+    </Modal>
   )
 }
 
-/** The rule for screen readers (sighted users get the tip by the field), and a counter near the cap. */
-function NameRule({ id, name }: { id: string; name: string }) {
+/** A counter only once the name cap is in sight. */
+function NameCount({ name }: { name: string }) {
   const length = [...name].length
+  if (length <= USER_NAME_MAX - 20) return null
 
   return (
-    <p id={id} className="flex gap-2 text-xs text-muted-foreground">
-      <span className="sr-only">{USER_NAME_RULE}</span>
-      {/* A counter only once the cap is in sight. */}
-      {length > USER_NAME_MAX - 20 && (
-        <span className={cn('shrink-0 font-mono tabular-nums', length > USER_NAME_MAX && 'text-danger')}>
-          {length}/{USER_NAME_MAX}
-        </span>
-      )}
-    </p>
-  )
-}
-
-/**
- * The one reason a name is refused, under the help line. Only the reason: the
- * rule is already the help line above it (Retest 2 item 32).
- */
-function NameProblem({ id, problem }: { id: string; problem: string | null }) {
-  if (!problem) return null
-
-  return (
-    <p id={id} role="alert" className="text-xs text-danger">
-      {problem}
+    <p className={cn('font-mono text-xs tabular-nums text-muted-foreground', length > USER_NAME_MAX && 'text-danger')}>
+      {length}/{USER_NAME_MAX}
     </p>
   )
 }
@@ -943,8 +970,17 @@ export function Keys({ me }: { me: Me }) {
   const [apiKey, setApiKey] = useState<{ key: string; warning: string } | null>(null)
   const [apiKeyLifetime, setApiKeyLifetime] = useState('90')
   const [customApiKeyDays, setCustomApiKeyDays] = useState('')
-  const [confirmApiKey, setConfirmApiKey] = useState(false)
+  const [mintingApiKey, setMintingApiKey] = useState(false)
   const [confirmRevokeKeys, setConfirmRevokeKeys] = useState(false)
+  const [revokingApiKey, setRevokingApiKey] = useState<string | null>(null)
+  const [revokingPreAuth, setRevokingPreAuth] = useState<string | null>(null)
+  const [approving, setApproving] = useState(false)
+  const [serverCommand, setServerCommand] = useState(false)
+  usePageAction({
+    approve: deviceManager ? () => setApproving(true) : undefined,
+    'enrol-server': deviceManager ? () => setServerCommand(true) : undefined,
+    'new-api-key': admin ? () => setMintingApiKey(true) : undefined,
+  })
 
   const keys = useQuery({ queryKey: ['preauth-keys'], queryFn: api.preAuthKeys, enabled: admin })
   const users = useQuery({ queryKey: ['tailnet-users'], queryFn: api.tailnetUsers, enabled: admin })
@@ -958,11 +994,15 @@ export function Keys({ me }: { me: Me }) {
     mutationFn: () => api.createApiKey(apiKeyExpiry),
     onSuccess: (res) => {
       setApiKey(res)
-      setConfirmApiKey(false)
       void qc.invalidateQueries({ queryKey: ['api-keys'] })
     },
-    onError: toast.error,
+    // A refusal shows in the dialog that asked.
   })
+  const closeApiKeyDialog = () => {
+    setMintingApiKey(false)
+    setApiKey(null)
+    createApi.reset()
+  }
 
   const revokeApi = useMutation({
     mutationFn: (prefix: string) => api.expireApiKey(prefix),
@@ -971,6 +1011,7 @@ export function Keys({ me }: { me: Me }) {
       void qc.invalidateQueries({ queryKey: ['api-keys'] })
     },
     onError: toast.error,
+    onSettled: () => setRevokingApiKey(null),
   })
   const testReminder = useMutation({
     mutationFn: api.testKeyReminder,
@@ -984,17 +1025,18 @@ export function Keys({ me }: { me: Me }) {
       toast.ok(`Pre-auth key ${id} revoked`)
     },
     onError: toast.error,
+    onSettled: () => setRevokingPreAuth(null),
   })
   const revokePreAuth = useMutation({
     mutationFn: api.revokeActivePreAuthKeys,
     onSuccess: (result) => {
-      setConfirmRevokeKeys(false)
       void qc.invalidateQueries({ queryKey: ['preauth-keys'] })
       const msg = preAuthRevokeMessage(result)
       if (msg.ok) toast.ok(msg.text)
       else toast.error(msg.text)
     },
     onError: toast.error,
+    onSettled: () => setConfirmRevokeKeys(false),
   })
   const hardening = preAuthHardening(keys.data?.keys ?? [])
 
@@ -1003,11 +1045,18 @@ export function Keys({ me }: { me: Me }) {
 
   return (
     <div className="space-y-6">
-      <header>
-        <h1 className="text-display font-semibold lg:text-page">Keys</h1>
-        <p className="text-sm text-muted-foreground">
-          {preAuthSummary(admin, keys.isSuccess, hardening.active.length)}
-        </p>
+      <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+        <div>
+          <h1 className="text-display font-semibold lg:text-page">Keys</h1>
+          <p className="text-sm text-muted-foreground">
+            {preAuthSummary(admin, keys.isSuccess, hardening.active.length)}
+          </p>
+        </div>
+        {deviceManager && (
+          <Button variant="primary" icon={ShieldCheck} onClick={() => setApproving(true)} className="max-sm:w-full max-sm:justify-center">
+            Approve a registration
+          </Button>
+        )}
       </header>
 
       {/* In-page links, named like the headings they jump to; styled as links so
@@ -1015,8 +1064,6 @@ export function Keys({ me }: { me: Me }) {
       <nav aria-label="Sections" className="-mx-4 flex gap-x-5 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0 [&::-webkit-scrollbar]:hidden">
         {[
           { to: '/keys#enrol', label: 'Enrol a device', show: true },
-          { to: '/keys#server', label: 'Enrol a server', show: deviceManager },
-          { to: '/keys#approve', label: 'Approve a registration', show: deviceManager },
           { to: '/keys#preauth', label: 'Pre-auth keys', show: admin },
           { to: '/keys#apikeys', label: 'Headscale API keys', show: admin },
         ].filter((c) => c.show).map((c) => (
@@ -1030,17 +1077,13 @@ export function Keys({ me }: { me: Me }) {
         <ErrorNote error={keys.error ?? headscaleKeys.error} />
       )}
 
-      <EnrolDevice />
-
-      {deviceManager && <ApproveRegistration users={users.data?.users ?? []} capabilities={me.capabilities} />}
+      <EnrolDevice onServer={deviceManager ? () => setServerCommand(true) : undefined} />
 
       {admin && !hardening.compliant && (
         <Section title="Automatic enrolment risk">
           <div className="space-y-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm">
             <p>{hardening.active.length} active pre-auth key{hardening.active.length === 1 ? '' : 's'} can still enrol a device without approval.</p>
-            {confirmRevokeKeys ? (
-              <div className="flex flex-wrap gap-2"><Button variant="primary" disabled={revokePreAuth.isPending} onClick={() => revokePreAuth.mutate()}>{revokePreAuth.isPending ? 'Revoking…' : 'Revoke all active keys'}</Button><Button variant="ghost" onClick={() => setConfirmRevokeKeys(false)}>Cancel</Button></div>
-            ) : <Button onClick={() => setConfirmRevokeKeys(true)}>Revoke all…</Button>}
+            <Button variant="danger" icon={Ban} onClick={() => setConfirmRevokeKeys(true)}>Revoke all active keys</Button>
           </div>
         </Section>
       )}
@@ -1069,7 +1112,7 @@ export function Keys({ me }: { me: Me }) {
                     </span>
                   </span>
                   {state === 'active' && (
-                    <Button variant="danger" disabled={expireKey.isPending} onClick={() => expireKey.mutate(k.id)}>Revoke</Button>
+                    <Button variant="danger" icon={Ban} ariaLabel={`Revoke pre-auth key ${k.id}`} onClick={() => setRevokingPreAuth(k.id)}>Revoke</Button>
                   )}
                 </li>
               )
@@ -1115,7 +1158,7 @@ export function Keys({ me }: { me: Me }) {
                 </Cell>
                 <Cell align="right">
                   {state === 'active' && (
-                    <Button variant="danger" disabled={expireKey.isPending} onClick={() => expireKey.mutate(k.id)}>
+                    <Button variant="danger" icon={Ban} ariaLabel={`Revoke pre-auth key ${k.id}`} onClick={() => setRevokingPreAuth(k.id)}>
                       Revoke
                     </Button>
                   )}
@@ -1141,86 +1184,8 @@ export function Keys({ me }: { me: Me }) {
           id="apikeys"
           title="Headscale API keys"
           tip={<Tip label="About API keys" content="For trusted server-to-server automation only. A key grants full administrator access to this tailnet, cannot enrol a device, and has no read-only scope on Headscale v0.29." />}
+          actions={<Button icon={Plus} onClick={() => setMintingApiKey(true)}>New API key</Button>}
         >
-
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="block">
-              <span className="text-xs text-muted-foreground">key lifetime</span>
-              <select
-                value={apiKeyLifetime}
-                onChange={(event) => {
-                  setApiKeyLifetime(event.target.value)
-                  setConfirmApiKey(false)
-                }}
-                className="mt-1 block h-11 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
-              >
-                <option value="30">30 days</option>
-                <option value="90">90 days</option>
-                <option value="180">180 days</option>
-                <option value="365">365 days</option>
-                <option value="custom">Custom…</option>
-              </select>
-            </label>
-            {apiKeyLifetime === 'custom' && (
-              <label className="block">
-                <span className="text-xs text-muted-foreground">days</span>
-                <Input
-                  value={customApiKeyDays}
-                  onChange={(value) => {
-                    setCustomApiKeyDays(value)
-                    setConfirmApiKey(false)
-                  }}
-                  placeholder="e.g. 45"
-                  className="mt-1 w-28"
-                />
-              </label>
-            )}
-            <Button
-              icon={KeyRound}
-              disabled={!apiKeyExpiry || createApi.isPending}
-              onClick={() => setConfirmApiKey(true)}
-            >
-              Create API key…
-            </Button>
-          </div>
-
-          {apiKeyLifetime === 'custom' && customApiKeyDays !== '' && !apiKeyExpiry && (
-            <p className="text-xs text-danger">Enter a positive whole number of days.</p>
-          )}
-
-          {confirmApiKey && apiKeyExpiry && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm">
-              <p className="flex-1">
-                This will create a full-access API key that expires in <strong>{apiKeyDays} day{Number(apiKeyDays) === 1 ? '' : 's'}</strong>.
-                It is shown once and cannot be retrieved again.
-              </p>
-              <Button variant="primary" icon={KeyRound} disabled={createApi.isPending} onClick={() => createApi.mutate()}>
-                {createApi.isPending ? 'Minting…' : 'Mint API key'}
-              </Button>
-              <Button variant="ghost" onClick={() => setConfirmApiKey(false)}>Cancel</Button>
-            </div>
-          )}
-
-          {apiKey && (
-            <div className="space-y-2 rounded-md border border-warn/40 bg-warn/10 p-3">
-              <p className="text-sm">{apiKey.warning}</p>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 overflow-x-auto whitespace-nowrap rounded bg-surface-2 px-2 py-1.5 font-mono text-xs">
-                  {apiKey.key}
-                </code>
-                <Mono
-                  compact
-                  label="the API key"
-                  value={apiKey.key}
-                  className="shrink-0 border border-border px-2 py-1.5"
-                />
-              </div>
-              <Button variant="ghost" onClick={() => setApiKey(null)}>
-                I&apos;ve copied it
-              </Button>
-            </div>
-          )}
-
           {keyReminder.data && (
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <span className={cn('inline-flex flex-1 items-center gap-1', reminderStatusLine(keyReminder.data).tone === 'warn' && 'text-warn')} data-testid="reminder-status">
@@ -1230,6 +1195,7 @@ export function Keys({ me }: { me: Me }) {
               {keyReminder.data.enabled && (
                 <Button
                   variant="ghost"
+                  icon={Mail}
                   disabled={testReminder.isPending || keyReminder.data.recipients === 0}
                   onClick={() => testReminder.mutate()}
                 >
@@ -1274,15 +1240,7 @@ export function Keys({ me }: { me: Me }) {
                       </span>
                     )}
                     {!expired && !k.protected && (
-                      <Button
-                        variant="ghost"
-                        disabled={revokeApi.isPending}
-                        onClick={() => {
-                          if (window.confirm(`Revoke API key ${k.prefix}? Any automation using it will stop immediately.`)) {
-                            revokeApi.mutate(k.prefix)
-                          }
-                        }}
-                      >
+                      <Button variant="danger" icon={Ban} ariaLabel={`Revoke API key ${k.prefix}`} onClick={() => setRevokingApiKey(k.prefix)}>
                         Revoke
                       </Button>
                     )}
@@ -1293,20 +1251,103 @@ export function Keys({ me }: { me: Me }) {
           </ul>
         </Section>
       )}
+
+      <Modal
+        open={mintingApiKey}
+        onClose={closeApiKeyDialog}
+        dismissible={!apiKey}
+        title={apiKey ? 'Copy the API key now' : 'New Headscale API key'}
+        description={apiKey ? apiKey.warning : 'A full-access key for server-to-server automation. It is shown once and cannot be retrieved again.'}
+        icon={KeyRound}
+        onSubmit={apiKey ? undefined : () => { if (apiKeyExpiry && !createApi.isPending) createApi.mutate() }}
+        footer={apiKey ? (
+          <Button variant="primary" icon={Check} onClick={closeApiKeyDialog}>I&apos;ve copied it</Button>
+        ) : (
+          <>
+            <Button onClick={closeApiKeyDialog}>Cancel</Button>
+            <Button type="submit" variant="primary" icon={KeyRound} disabled={!apiKeyExpiry || createApi.isPending}>
+              {createApi.isPending ? 'Minting…' : 'Mint API key'}
+            </Button>
+          </>
+        )}
+      >
+        {apiKey ? (
+          <div className="flex items-center gap-2 rounded-lg bg-surface-2 p-2">
+            <code className="min-w-0 flex-1 select-all break-all font-mono text-xs">{apiKey.key}</code>
+            <Mono compact label="the API key" value={apiKey.key} className="shrink-0 bg-surface-1" />
+          </div>
+        ) : (
+          <>
+            {createApi.error ? <ErrorNote error={createApi.error} /> : null}
+            <div className="flex flex-wrap gap-3">
+              <FormField label="Key lifetime" className="min-w-40 flex-1">
+                <Select value={apiKeyLifetime} onChange={setApiKeyLifetime} className="w-full">
+                  <option value="30">30 days</option>
+                  <option value="90">90 days</option>
+                  <option value="180">180 days</option>
+                  <option value="365">365 days</option>
+                  <option value="custom">Custom…</option>
+                </Select>
+              </FormField>
+              {apiKeyLifetime === 'custom' && (
+                <FormField
+                  label="Days"
+                  className="w-28"
+                  error={customApiKeyDays !== '' && !apiKeyExpiry ? 'A positive whole number.' : null}
+                >
+                  <Input value={customApiKeyDays} onChange={setCustomApiKeyDays} placeholder="e.g. 45" className="w-full" invalid={customApiKeyDays !== '' && !apiKeyExpiry} />
+                </FormField>
+              )}
+            </div>
+            {apiKeyExpiry && (
+              <p className="text-sm text-muted-foreground">
+                Expires in <strong className="font-medium text-foreground">{apiKeyDays} day{Number(apiKeyDays) === 1 ? '' : 's'}</strong>,
+                on {new Date(Date.now() + Number(apiKeyDays) * 86_400_000).toLocaleDateString()}.
+              </p>
+            )}
+          </>
+        )}
+      </Modal>
+
+      <Confirm
+        open={revokingApiKey !== null}
+        title={`Revoke API key ${revokingApiKey ?? ''}…?`}
+        body="Any automation using it stops working immediately. This cannot be undone."
+        confirmLabel="Revoke key"
+        onConfirm={() => revokingApiKey && revokeApi.mutate(revokingApiKey)}
+        onCancel={() => setRevokingApiKey(null)}
+        busy={revokeApi.isPending}
+      />
+      <Confirm
+        open={revokingPreAuth !== null}
+        title={`Revoke pre-auth key ${revokingPreAuth ?? ''}?`}
+        body="No further device can enrol with it. Devices that already joined stay on the tailnet."
+        confirmLabel="Revoke key"
+        onConfirm={() => revokingPreAuth && expireKey.mutate(revokingPreAuth)}
+        onCancel={() => setRevokingPreAuth(null)}
+        busy={expireKey.isPending}
+      />
+      <Confirm
+        open={confirmRevokeKeys}
+        title={`Revoke ${hardening.active.length === 1 ? 'the active pre-auth key' : `all ${hardening.active.length} active pre-auth keys`}?`}
+        body="After this, every device joins only through an approved registration. Devices that already joined stay on the tailnet."
+        confirmLabel="Revoke all"
+        onConfirm={() => revokePreAuth.mutate()}
+        onCancel={() => setConfirmRevokeKeys(false)}
+        busy={revokePreAuth.isPending}
+      />
+
+      {deviceManager && (
+        <>
+          <ApproveRegistrationDialog open={approving} onClose={() => setApproving(false)} users={users.data?.users ?? []} />
+          <ServerCommandDialog open={serverCommand} onClose={() => setServerCommand(false)} capabilities={me.capabilities} onApprove={() => { setServerCommand(false); setApproving(true) }} />
+        </>
+      )}
     </div>
   )
 }
 
-/**
- * Approve a device that started registering itself.
- *
- * A form rather than an inbox, because Headscale v0.29.3 offers approve, reject
- * and register by auth id and nothing that enumerates what is pending. The id
- * travels out of band: the Tailscale client prints it on the device, and the
- * person enrolling passes it on. Headscale main's /api/v2 is expected to expose
- * the queue, at which point this becomes a list.
- */
-function EnrolDevice() {
+function EnrolDevice({ onServer }: { onServer?: () => void }) {
   const registrationInfo = useQuery({ queryKey: ['registration-info'], queryFn: api.registrationInfo })
   const command = registrationInfo.data?.headscalePublicUrl
     ? serverRegistrationCommand(registrationInfo.data.headscalePublicUrl, 'standard', '')
@@ -1316,61 +1357,36 @@ function EnrolDevice() {
     <Section
       id="enrol"
       title="Enrol a device"
-      tip={<Tip label="How enrolment works" content="Running the command creates a pending request only. Send its hskey-authreq-… ID to an owner, admin or network admin, who approves it below." />}
+      tip={<Tip label="How enrolment works" content="Running the command creates a pending request only. Send its hskey-authreq-… ID to an owner, admin or network admin, who approves it with Approve a registration." />}
+      actions={onServer && <Button icon={Server} onClick={onServer}>Enrol a server</Button>}
     >
       <p className="text-sm text-muted-foreground">Run this on the device; it joins once approved.</p>
       {registrationInfo.error && <ErrorNote error={registrationInfo.error} />}
       {command ? (
-        <div className="flex items-center gap-2 rounded-md bg-surface-2 px-2 py-1.5">
-          <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-xs">{command}</code>
-          <Mono compact label="device enrolment command" value={command} className="shrink-0" />
-        </div>
+        <CommandLine command={command} label="device enrolment command" />
       ) : !registrationInfo.error && <p className="text-xs text-muted-foreground">Loading the Headscale address…</p>}
     </Section>
   )
 }
 
-function ApproveRegistration({ users, capabilities }: { users: TailnetUser[]; capabilities: string[] }) {
-  const qc = useQueryClient()
-  const [authId, setAuthId] = useState('')
-  const [user, setUser] = useState('')
-  const [done, setDone] = useState<string | null>(null)
-  const toast = useToast()
+/** A command on one scrolling line with its copy button. */
+function CommandLine({ command, label }: { command: string; label: string }) {
+  return (
+    <div className="flex items-center gap-2 rounded-lg bg-surface-2 py-1.5 pl-3 pr-1.5">
+      <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-xs">{command}</code>
+      <Mono compact label={label} value={command} className="shrink-0 bg-surface-1" />
+    </div>
+  )
+}
+
+/** A command for a tagged server, subnet router or exit node. */
+function ServerCommandDialog({ open, onClose, capabilities, onApprove }: { open: boolean; onClose: () => void; capabilities: string[]; onApprove: () => void }) {
   const [serverKind, setServerKind] = useState<ServerRegistrationKind>('tagged')
   const [serverValue, setServerValue] = useState('')
   const [selectedTags, setSelectedTags] = useState<string[]>([])
   const registrationInfo = useQuery({ queryKey: ['registration-info'], queryFn: api.registrationInfo })
   const policy = useQuery(policyQuery(capabilities))
 
-  const invalidate = () => {
-    void qc.invalidateQueries({ queryKey: ['devices'] })
-    setAuthId('')
-  }
-
-  const approve = useMutation({
-    mutationFn: () => api.approveRegistration(authId.trim(), user || undefined),
-    onSuccess: (res) => {
-      const msg = registrationDoneMessage('approved', authId, res.device)
-      setDone(msg)
-      toast.ok(msg)
-      invalidate()
-    },
-  })
-
-  const reject = useMutation({
-    mutationFn: () => api.rejectRegistration(authId.trim()),
-    onSuccess: () => {
-      const msg = registrationDoneMessage('rejected', authId)
-      setDone(msg)
-      toast.ok(msg)
-      invalidate()
-    },
-  })
-
-  // Approve and Reject share one error slot. Each button clears the other's
-  // old error, so the slot shows what the last click returned.
-  const idHint = registrationIdHint(authId)
-  const ready = authId.trim().length > 13 && idHint === null
   const needsServerValue = serverKind === 'tagged' || serverKind === 'subnet'
   const commandValue = serverKind === 'tagged' ? selectedTags.join(',') : serverValue.trim()
   const command = registrationInfo.data?.headscalePublicUrl && (!needsServerValue || commandValue)
@@ -1378,125 +1394,160 @@ function ApproveRegistration({ users, capabilities }: { users: TailnetUser[]; ca
     : ''
 
   return (
-    <>
-    <Section
-      id="server"
+    <Modal
+      open={open}
+      onClose={onClose}
+      size="lg"
       title="Enrol a server"
-      tip={<Tip label="About server commands" content="A command for a tagged server, subnet router or exit node. Running it creates a pending request that joins only after you approve its hskey-authreq-… ID below." />}
+      description="Run the command on the server. It creates a pending request that joins only after you approve its hskey-authreq-… ID."
+      icon={Server}
+      footer={
+        <>
+          <Button onClick={onClose}>Close</Button>
+          <Button variant="primary" icon={ShieldCheck} onClick={onApprove}>Approve a registration</Button>
+        </>
+      }
     >
       {(registrationInfo.error || policy.error) && <ErrorNote error={registrationInfo.error ?? policy.error} />}
 
-      <div className="space-y-3 rounded-lg border border-border bg-surface-1 p-3">
-        <div className="flex flex-wrap items-end gap-2">
-          <label>
-            <span className="text-xs text-muted-foreground">Server type</span>
-            <select
-              value={serverKind}
-              onChange={(e) => {
-                setServerKind(e.target.value as ServerRegistrationKind)
-                setServerValue('')
-                setSelectedTags([])
-              }}
-              className="mt-1 block h-11 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
-            >
-              <option value="tagged">Tagged server</option>
-              <option value="subnet">Subnet router</option>
-              <option value="exit">Exit node</option>
-            </select>
-          </label>
-          {serverKind === 'tagged' && (
-            <label className="min-w-64 flex-1">
-              <span className="text-xs text-muted-foreground">Tags declared in tag owners</span>
-              {policy.isLoading
-                ? <p className="mt-1 text-xs text-muted-foreground">Loading saved tag owners…</p>
-                : <TagSelector tags={policy.data?.tokens.tags ?? []} value={selectedTags} onChange={setSelectedTags} />}
-            </label>
-          )}
-          {serverKind === 'subnet' && (
-            <label className="min-w-64 flex-1">
-              <span className="text-xs text-muted-foreground">Subnet routes</span>
-              <Input value={serverValue} onChange={setServerValue} placeholder="10.0.0.0/24,192.168.1.0/24" className="mt-1" />
-            </label>
-          )}
-        </div>
+      <FormField label="Server type">
+        <Select
+          value={serverKind}
+          onChange={(v) => {
+            setServerKind(v as ServerRegistrationKind)
+            setServerValue('')
+            setSelectedTags([])
+          }}
+          className="w-full sm:w-56"
+        >
+          <option value="tagged">Tagged server</option>
+          <option value="subnet">Subnet router</option>
+          <option value="exit">Exit node</option>
+        </Select>
+      </FormField>
+      {serverKind === 'tagged' && (
+        <FormField group label="Tags" hint="Only tags declared in tag owners can be used.">
+          {policy.isLoading
+            ? <p className="text-xs text-muted-foreground">Loading saved tag owners…</p>
+            : <TagSelector tags={policy.data?.tokens.tags ?? []} value={selectedTags} onChange={setSelectedTags} />}
+        </FormField>
+      )}
+      {serverKind === 'subnet' && (
+        <FormField label="Subnet routes" hint="Comma-separated CIDRs this server advertises.">
+          <Input value={serverValue} onChange={setServerValue} placeholder="10.0.0.0/24,192.168.1.0/24" className="w-full font-mono text-xs" />
+        </FormField>
+      )}
 
+      <div>
+        <p className="mb-1.5 text-sm font-medium">Command</p>
         {command ? (
-          <div className="flex items-center gap-2 rounded-md bg-surface-2 px-2 py-1.5">
-            <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-xs">{command}</code>
-            <Mono compact label="server registration command" value={command} className="shrink-0" />
-          </div>
+          <CommandLine command={command} label="server registration command" />
         ) : (
-          <p className="text-xs text-muted-foreground">
+          <p className="rounded-lg border border-dashed border-border px-3 py-2.5 text-xs text-muted-foreground">
             {needsServerValue
               ? serverKind === 'tagged' ? 'Select at least one saved tag to generate the command.' : 'Enter subnet routes to generate the command.'
               : 'Loading the Headscale address…'}
           </p>
         )}
       </div>
-    </Section>
+    </Modal>
+  )
+}
 
-    <Section id="approve" title="Approve a registration">
-      {(approve.error || reject.error) && <ErrorNote error={approve.error ?? reject.error} />}
+/**
+ * Approve or reject a registration by the id the device printed.
+ *
+ * A form rather than an inbox, because Headscale v0.29.3 offers approve, reject
+ * and register by auth id and nothing that enumerates what is pending. The id
+ * travels out of band: the Tailscale client prints it on the device, and the
+ * person enrolling passes it on. Headscale main's /api/v2 is expected to expose
+ * the queue, at which point this becomes a list.
+ *
+ * On success the dialog closes and a toast names the device; a refusal stays
+ * in the dialog with the id still in the field.
+ */
+function ApproveRegistrationDialog({ open, onClose, users }: { open: boolean; onClose: () => void; users: TailnetUser[] }) {
+  const qc = useQueryClient()
+  const [authId, setAuthId] = useState('')
+  const [user, setUser] = useState('')
+  const toast = useToast()
 
-      {done && (
-        <p role="status" className="rounded-md border border-ok/40 bg-ok/10 px-3 py-2 text-sm">
-          {done}
-        </p>
-      )}
+  const finish = (msg: string) => {
+    toast.ok(msg)
+    void qc.invalidateQueries({ queryKey: ['devices'] })
+    setAuthId('')
+    setUser('')
+    onClose()
+  }
 
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-72 flex-1">
-          <span className="text-xs text-muted-foreground">Registration id</span>
-          <Input
-            aria-label="Registration id"
-            aria-describedby={idHint ? 'registration-id-hint' : undefined}
-            invalid={idHint !== null}
-            value={authId}
-            onChange={(v) => {
-              setAuthId(v)
-              setDone(null)
-            }}
-            placeholder="hskey-authreq-…"
-            className="w-full"
-          />
-          {idHint && <p id="registration-id-hint" className="mt-1 text-xs text-danger">{idHint}</p>}
-        </div>
+  const approve = useMutation({
+    mutationFn: () => api.approveRegistration(authId.trim(), user || undefined),
+    onSuccess: (res) => finish(registrationDoneMessage('approved', authId, res.device)),
+  })
 
-        <div>
-          <span className="text-xs text-muted-foreground">Assign to</span>
-          <select
-            aria-label="Assign to user"
-            value={user}
-            onChange={(e) => setUser(e.target.value)}
-            className="block h-11 rounded-lg border border-border bg-surface-1 px-2 text-sm md:h-9"
-          >
-            <option value="">— as requested —</option>
-            {users.map((u) => (
-              <option key={u.id} value={u.name}>
-                {userOptionLabel(u, users)}
-              </option>
-            ))}
-          </select>
-        </div>
+  const reject = useMutation({
+    mutationFn: () => api.rejectRegistration(authId.trim()),
+    onSuccess: () => finish(registrationDoneMessage('rejected', authId)),
+  })
 
-        <div className="flex w-full gap-2 sm:w-auto">
-          <Button
-            variant="primary"
-            icon={ShieldCheck}
-            disabled={!ready || approve.isPending}
-            onClick={() => { reject.reset(); approve.mutate() }}
-            className="flex-1 justify-center sm:flex-none"
-          >
+  // Approve and Reject share one error slot. Each button clears the other's
+  // old error, so the slot shows what the last click returned.
+  const idHint = registrationIdHint(authId)
+  const ready = authId.trim().length > 13 && idHint === null
+  const busy = approve.isPending || reject.isPending
+  const close = () => {
+    approve.reset()
+    reject.reset()
+    onClose()
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={close}
+      title="Approve a registration"
+      description="Paste the ID the device printed after tailscale up. Nothing joins the tailnet until you approve it."
+      icon={ShieldCheck}
+      onSubmit={() => {
+        if (!ready || busy) return
+        reject.reset()
+        approve.mutate()
+      }}
+      footer={
+        <>
+          <Button variant="danger" icon={X} disabled={!ready || busy} onClick={() => { approve.reset(); reject.mutate() }} className="mr-auto">
+            {reject.isPending ? 'Rejecting…' : 'Reject'}
+          </Button>
+          <Button onClick={close}>Cancel</Button>
+          <Button type="submit" variant="primary" icon={ShieldCheck} disabled={!ready || busy}>
             {approve.isPending ? 'Approving…' : 'Approve'}
           </Button>
+        </>
+      }
+    >
+      {(approve.error || reject.error) && <ErrorNote error={approve.error ?? reject.error} />}
 
-          <Button variant="ghost" disabled={!ready || reject.isPending} onClick={() => { approve.reset(); reject.mutate() }} className="flex-1 justify-center sm:flex-none">
-            Reject
-          </Button>
-        </div>
-      </div>
-    </Section>
-    </>
+      <FormField label="Registration ID" error={idHint}>
+        <Input
+          invalid={idHint !== null}
+          value={authId}
+          onChange={setAuthId}
+          placeholder="hskey-authreq-…"
+          className="w-full font-mono text-xs"
+        />
+      </FormField>
+
+      <FormField label="Assign to" hint="Leave as requested to keep the user the device signed in as.">
+        <Select value={user} onChange={setUser} className="w-full">
+          <option value="">— as requested —</option>
+          {users.map((u) => (
+            <option key={u.id} value={u.name}>
+              {userOptionLabel(u, users)}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+    </Modal>
   )
 }
 

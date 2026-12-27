@@ -100,13 +100,17 @@ export function SudoPromptHost() {
   const [pin, setPin] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // What the PIN unlocks, from the request that was refused; null when unknown.
+  const [action, setAction] = useState<string | null>(null)
   const pending = useRef<{ promise: Promise<boolean>; resolve: (ok: boolean) => void } | null>(null)
   const dialog = useRef<HTMLFormElement>(null)
 
   useEffect(() => {
-    setSudoPrompt(() => {
-      // Two refused requests at once share one prompt.
+    setSudoPrompt((what) => {
+      // Two refused requests at once share one prompt, named after the first.
       if (pending.current) return pending.current.promise
+
+      setAction(what ?? null)
 
       let resolve!: (ok: boolean) => void
       const promise = new Promise<boolean>((r) => (resolve = r))
@@ -167,7 +171,9 @@ export function SudoPromptHost() {
       >
         <div>
           <h3 className="text-display font-semibold">Enter your PIN to continue</h3>
-          <p className="mt-1.5 text-sm text-muted-foreground">The change you just made needs your sudo PIN. It then stays on for 5 minutes.</p>
+          <p className="mt-1.5 text-sm text-muted-foreground">
+            <span className="font-medium text-foreground">{action ?? 'This change'}</span> needs your sudo PIN. It then stays on for 5 minutes.
+          </p>
         </div>
         <PinField label="Sudo PIN" value={pin} onChange={setPin} autoFocus center onComplete={(typed) => void submit(undefined, typed)} />
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}

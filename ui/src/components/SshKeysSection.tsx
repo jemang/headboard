@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, Trash2 } from 'lucide-react'
+import { KeyRound, Plus, Trash2 } from 'lucide-react'
 import { api, type SshKey } from '../lib/api'
 import { fieldProblem } from '../lib/fieldProblem'
-import { Badge, Button, Confirm, Empty, ErrorNote, Input, Section, IconButton } from './ui'
+import { Badge, Button, Confirm, Empty, ErrorNote, FormField, Input, Modal, Section, IconButton } from './ui'
 import { useToast } from './toastContext'
 import { Loading, SkeletonRows } from './Skeleton'
 
@@ -13,6 +13,7 @@ export function SshKeysSection({ userId, userName }: { userId: number; userName:
   const keys = useQuery({ queryKey: ['ssh-keys', userId], queryFn: () => api.sshKeys(userId) })
   const [publicKey, setPublicKey] = useState('')
   const [label, setLabel] = useState('')
+  const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<SshKey | null>(null)
 
   const refresh = () => {
@@ -25,6 +26,7 @@ export function SshKeysSection({ userId, userName }: { userId: number; userName:
     onSuccess: (k) => {
       setPublicKey('')
       setLabel('')
+      setAdding(false)
       refresh()
       toast.ok(`Added ${k.label || k.fingerprint} to ${userName}`)
     },
@@ -44,7 +46,7 @@ export function SshKeysSection({ userId, userName }: { userId: number; userName:
   })
 
   return (
-    <Section title="SSH keys">
+    <Section title="SSH keys" actions={<Button icon={Plus} onClick={() => setAdding(true)}>Add key</Button>}>
       <div className="space-y-3">
         {keys.isPending && (
           <Loading label={`Loading ${userName}'s SSH keys`}>
@@ -72,7 +74,27 @@ export function SshKeysSection({ userId, userName }: { userId: number; userName:
             ))}
           </ul>
         )}
-        <div className="space-y-2">
+      </div>
+      <Modal
+        open={adding}
+        onClose={() => { setAdding(false); add.reset() }}
+        title={`Add an SSH key for ${userName}`}
+        description="The key is written to every server where this person is assigned."
+        icon={KeyRound}
+        onSubmit={() => {
+          if (publicKey.trim() !== '' && !add.isPending) add.mutate()
+        }}
+        footer={
+          <>
+            <Button onClick={() => { setAdding(false); add.reset() }}>Cancel</Button>
+            <Button type="submit" variant="primary" icon={Plus} disabled={publicKey.trim() === '' || add.isPending}>
+              {add.isPending ? 'Adding…' : 'Add key'}
+            </Button>
+          </>
+        }
+      >
+        {add.error && !keyProblem && !labelProblem ? <ErrorNote error={add.error} /> : null}
+        <FormField label="Public key" error={keyProblem ? `Public key not accepted: ${keyProblem}.` : null}>
           <textarea
             value={publicKey}
             onChange={(e) => {
@@ -80,34 +102,23 @@ export function SshKeysSection({ userId, userName }: { userId: number; userName:
               if (add.error) add.reset()
             }}
             aria-invalid={keyProblem ? true : undefined}
-            aria-describedby={keyProblem ? 'ssh-key-problem' : undefined}
-            placeholder="Paste a public key (ssh-ed25519 AAAA…)"
-            aria-label="Paste a public key"
-            rows={3}
+            placeholder="ssh-ed25519 AAAA…"
+            rows={4}
             className="block w-full rounded-lg border border-border bg-surface-1 px-3 py-2 font-mono text-xs placeholder:text-muted-foreground focus:border-accent-500 focus:outline-none"
           />
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Input
-              aria-label="SSH key label"
-              aria-describedby={labelProblem ? 'ssh-label-problem' : undefined}
-              invalid={labelProblem !== null}
-              value={label}
-              onChange={(v) => {
-                setLabel(v)
-                if (add.error) add.reset()
-              }}
-              placeholder="Label, e.g. laptop"
-              className="sm:flex-1"
-            />
-            <Button variant="primary" icon={Plus} disabled={publicKey.trim() === '' || add.isPending} onClick={() => add.mutate()}>
-              Add key
-            </Button>
-          </div>
-          {keyProblem && <p id="ssh-key-problem" role="alert" className="text-xs text-danger">Public key not accepted: {keyProblem}.</p>}
-          {labelProblem && <p id="ssh-label-problem" role="alert" className="text-xs text-danger">Label not accepted: {labelProblem}.</p>}
-          {add.error && !keyProblem && !labelProblem && <ErrorNote error={add.error} />}
-        </div>
-      </div>
+        </FormField>
+        <FormField label="Label" hint="Optional. Names the key in this list, e.g. laptop." error={labelProblem ? `Label not accepted: ${labelProblem}.` : null}>
+          <Input
+            invalid={labelProblem !== null}
+            value={label}
+            onChange={(v) => {
+              setLabel(v)
+              if (add.error) add.reset()
+            }}
+            className="w-full"
+          />
+        </FormField>
+      </Modal>
       <Confirm
         open={removing !== null}
         title="Remove this key?"
