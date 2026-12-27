@@ -54,20 +54,9 @@ trap 'rm -f "$tmp" "$cfg"' EXIT
 printf 'url=%s\ntoken=%s\n' "$url" "$token" > "$cfg"
 install -m 0600 "$cfg" /etc/headboard-agent/config
 
-cat > /etc/systemd/system/headboard-agent.service <<'EOF'
-[Unit]
-Description=Headboard SSH key agent
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-ExecStart=/usr/local/bin/headboard-agent
-Restart=on-failure
-RestartSec=10
-
-[Install]
-WantedBy=multi-user.target
-EOF
+# The unit comes from the agent itself, so `headboard-agent update` can keep
+# it current later.
+/usr/local/bin/headboard-agent unit > /etc/systemd/system/headboard-agent.service
 
 systemctl daemon-reload
 systemctl enable headboard-agent

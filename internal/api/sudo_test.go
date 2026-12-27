@@ -138,6 +138,7 @@ func TestDangerousActionsNeedSudo(t *testing.T) {
 		{http.MethodDelete, "/api/ssh-keys/1", nil},
 		{http.MethodPost, "/api/ssh/agents", map[string]any{"name": "pve9"}},
 		{http.MethodPost, "/api/ssh/agents/1/rotate", nil},
+		{http.MethodPost, "/api/ssh/agents/1/update", nil},
 		{http.MethodDelete, "/api/ssh/agents/1", nil},
 		{http.MethodPost, "/api/me/password", map[string]any{"current": "correct horse battery", "new": "another long password"}},
 		{http.MethodPost, "/api/registrations/reject", map[string]any{"authId": "abcdefghijklmnop"}},

@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +14,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
@@ -31,24 +36,104 @@ type snapshotSource interface {
 	ConnectionStatus() tailnet.ConnectionStatus
 }
 
+const (
+	// maxAgentWait is how long a sync may be held open. It stays under the
+	// 30 s request timeout and the read timeouts of common reverse proxies.
+	maxAgentWait = 25 * time.Second
+	// agentSeenEvery spaces the last-seen writes of an idle agent, which asks
+	// several times a minute and has nothing else to say.
+	agentSeenEvery = 2 * time.Minute
+	// scanEvery is how often looking at SSH access may wake every agent to
+	// look at its host again.
+	scanEvery = time.Minute
+	// updateRequestLife is how long a request to update is passed on. An
+	// agent that has not acted by then is not going to: the request is
+	// dropped so a host that comes back days later is not updated by surprise.
+	updateRequestLife = 15 * time.Minute
+)
+
+// waitHeader tells an agent this Headboard holds a sync open until something
+// changes, so it may ask again at once instead of sleeping between polls.
+const waitHeader = "X-Headboard-Wait"
+
 type sshAgentAPI struct {
 	store     *store.Store
 	snapshots snapshotSource
 
-	// boot is random per process. The snapshot revision restarts at 1 with
-	// the process, so without it an agent could be told 304 for an ETag
-	// minted before a restart while the state underneath changed.
-	boot string
+	// tick is how often a held sync looks for a change. Zero means a second.
+	tick time.Duration
+	// version is the Headboard version, which is also the agent it serves.
+	version string
 }
+
+// updateWanted reports whether an agent should be told to update: someone
+// asked, not long ago, and it does not run this version yet. running is the
+// version the agent says it runs right now, when it said so.
+func updateWanted(a store.SSHAgent, running, version string, now time.Time) bool {
+	if running == "" {
+		running = a.Version
+	}
+
+	return a.UpdateRequestedAt != nil && now.Sub(*a.UpdateRequestedAt) < updateRequestLife && running != version
+}
+
+// agentVersion reads "headboard-agent/1.2.3" from a User-Agent. An agent
+// from before it sent one gives "".
+func agentVersion(userAgent string) string {
+	v, ok := strings.CutPrefix(userAgent, "headboard-agent/")
+	if !ok || len(v) > 64 {
+		return ""
+	}
+
+	return v
+}
+
+// scanEpoch is part of every agent's ETag. Moving it wakes the agents to
+// discover and report, which is how a new container shows up while someone
+// is looking; nobody looking, nobody scanning.
+type scanEpoch struct {
+	mu   sync.Mutex
+	n    uint64
+	last time.Time
+}
+
+func (e *scanEpoch) value() uint64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	return e.n
+}
+
+func (e *scanEpoch) request(now time.Time) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if now.Sub(e.last) >= scanEvery {
+		e.n++
+		e.last = now
+	}
+}
+
+// sshScans starts at a random value, so every agent looks at its host once
+// after Headboard restarts.
+var sshScans = func() *scanEpoch {
+	seed := make([]byte, 4)
+	_, _ = rand.Read(seed)
+
+	return &scanEpoch{n: uint64(binary.BigEndian.Uint32(seed))}
+}()
 
 type agentSyncInput struct {
 	Authorization string `header:"Authorization"`
 	IfNoneMatch   string `header:"If-None-Match"`
+	UserAgent     string `header:"User-Agent"`
+	Wait          int    `query:"wait" minimum:"0" maximum:"60" doc:"Seconds to hold the request while the ETag is still current. Capped by the server."`
 }
 
 type agentSyncOutput struct {
 	ETag         string `header:"ETag"`
 	CacheControl string `header:"Cache-Control"`
+	Wait         string `header:"X-Headboard-Wait"`
 	Body         sshsync.SyncResponse
 }
 
@@ -74,50 +159,147 @@ func (h sshAgentAPI) agent(ctx context.Context, header string) (store.SSHAgent, 
 	return a, nil
 }
 
-// sync serves what the calling agent must hold. A stale or unreadable
-// snapshot is a 503, never an empty answer, so an outage cannot read as
-// "revoke everything".
+// changeKey is cheap to read and moves whenever an agent's desired state can
+// have moved. It says when to recompute, never what the answer is.
+type changeKey struct {
+	rev      int64
+	snapshot uint64
+	scan     uint64
+}
+
+func (h sshAgentAPI) changeKey(ctx context.Context) (changeKey, error) {
+	snap, err := h.snapshots.Current()
+	if err != nil || snap == nil {
+		return changeKey{}, huma.Error503ServiceUnavailable("headscale state is not available yet")
+	}
+
+	rev, err := h.store.SSHRevision(ctx)
+	if err != nil {
+		return changeKey{}, huma.Error500InternalServerError("could not read the revision", err)
+	}
+
+	return changeKey{rev: rev, snapshot: snap.Revision, scan: sshScans.value()}, nil
+}
+
+// desired is what the agent must hold now, and the ETag that names it. The
+// ETag is a hash of that agent's own targets: a device going online, or a
+// change on another agent's servers, leaves it as it was. A stale or
+// unreadable snapshot is a 503, never an empty answer, so an outage cannot
+// read as "revoke everything".
+func (h sshAgentAPI) desired(ctx context.Context, agent store.SSHAgent, key changeKey, update bool) (string, []sshsync.Target, error) {
+	if h.snapshots.ConnectionStatus().State != "connected" {
+		return "", nil, huma.Error503ServiceUnavailable("headscale state is not current; try again")
+	}
+
+	snap, err := h.snapshots.Current()
+	if err != nil || snap == nil {
+		return "", nil, huma.Error503ServiceUnavailable("headscale state is not available yet")
+	}
+
+	s, err := loadSSHState(ctx, h.store, snap)
+	if err != nil {
+		return "", nil, huma.Error503ServiceUnavailable("could not read the policy hosts", err)
+	}
+	if err := s.implausible(); err != nil {
+		return "", nil, huma.Error503ServiceUnavailable("refusing to revoke every server: " + err.Error()) // fixed local text, safe to show
+	}
+
+	targets := s.desired(agent.ID)
+
+	raw, err := json.Marshal(targets)
+	if err != nil {
+		return "", nil, huma.Error500InternalServerError("could not encode the targets", err)
+	}
+
+	// A request to update is part of what the agent must act on, so it has
+	// to change the ETag like a key does.
+	if update {
+		raw = append(raw, "|update"...)
+	}
+
+	sum := sha256.Sum256(raw)
+
+	return fmt.Sprintf(`"%s.%d"`, hex.EncodeToString(sum[:12]), key.scan), targets, nil
+}
+
+// sync serves what the calling agent must hold. With wait, an agent whose
+// ETag is still current is held until its state changes or the wait ends, so
+// an idle agent sleeps in one request instead of polling.
 func (h sshAgentAPI) sync(ctx context.Context, in *agentSyncInput) (*agentSyncOutput, error) {
 	agent, err := h.agent(ctx, in.Authorization)
 	if err != nil {
 		return nil, err
 	}
 
-	if h.snapshots.ConnectionStatus().State != "connected" {
-		return nil, huma.Error503ServiceUnavailable("headscale state is not current; try again")
+	// The request itself shows the agent is alive: an idle one sends no report.
+	if agent.LastSeenAt == nil || time.Since(*agent.LastSeenAt) >= agentSeenEvery {
+		if err := h.store.TouchSSHAgent(ctx, agent.ID); err != nil {
+			return nil, huma.Error500InternalServerError("could not record the agent", err)
+		}
 	}
 
-	snap, err := h.snapshots.Current()
-	if err != nil || snap == nil {
-		return nil, huma.Error503ServiceUnavailable("headscale state is not available yet")
+	until := time.Now().Add(min(time.Duration(in.Wait)*time.Second, maxAgentWait))
+
+	for {
+		// Read before the state, so a change between the two is seen by the wait.
+		key, err := h.changeKey(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		update := updateWanted(agent, agentVersion(in.UserAgent), h.version, time.Now())
+
+		etag, targets, err := h.desired(ctx, agent, key, update)
+		if err != nil {
+			return nil, err
+		}
+
+		if in.IfNoneMatch != etag {
+			out := &agentSyncOutput{ETag: etag, CacheControl: "no-store", Wait: "1"}
+			out.Body = sshsync.SyncResponse{
+				Rev:      etag[1 : len(etag)-1],
+				Protocol: sshsync.Protocol,
+				Targets:  targets,
+				Update:   update,
+			}
+
+			return out, nil
+		}
+
+		if !h.waitForChange(ctx, key, until) {
+			return nil, huma.ErrorWithHeaders(huma.Status304NotModified(), http.Header{waitHeader: {"1"}})
+		}
+
+		// The agent's own row may be what changed: a request to update, or a
+		// token rotated while it slept.
+		if agent, err = h.agent(ctx, in.Authorization); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// waitForChange reports whether the change key moved before until. It gives
+// up early when the request ends.
+func (h sshAgentAPI) waitForChange(ctx context.Context, was changeKey, until time.Time) bool {
+	tick := h.tick
+	if tick <= 0 {
+		tick = time.Second
 	}
 
-	rev, err := h.store.SSHRevision(ctx)
-	if err != nil {
-		return nil, huma.Error500InternalServerError("could not read the revision", err)
+	for time.Now().Before(until) {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(min(tick, time.Until(until))):
+		}
+
+		now, err := h.changeKey(ctx)
+		if err != nil || now != was {
+			return true
+		}
 	}
 
-	etag := fmt.Sprintf(`"%d.%d.%s"`, rev, snap.Revision, h.boot)
-	if in.IfNoneMatch == etag {
-		return nil, huma.Status304NotModified()
-	}
-
-	s, err := loadSSHState(ctx, h.store, snap)
-	if err != nil {
-		return nil, huma.Error503ServiceUnavailable("could not read the policy hosts", err)
-	}
-	if err := s.implausible(); err != nil {
-		return nil, huma.Error503ServiceUnavailable("refusing to revoke every server: " + err.Error()) // fixed local text, safe to show
-	}
-
-	out := &agentSyncOutput{ETag: etag, CacheControl: "no-store"}
-	out.Body = sshsync.SyncResponse{
-		Rev:      etag[1 : len(etag)-1],
-		Protocol: sshsync.Protocol,
-		Targets:  s.desired(agent.ID),
-	}
-
-	return out, nil
+	return false
 }
 
 func pairs(ps []sshsync.Pair) []store.SSHManaged {
@@ -171,6 +353,15 @@ func (h sshAgentAPI) report(ctx context.Context, in *agentReportInput) (*struct{
 
 	if len(suspending) > 0 {
 		h.agentAudit(ctx, agent, "ssh_target.suspend", map[string]any{"servers": suspending, "refs": in.Body.Mismatched})
+	}
+
+	// The update that was asked for has landed.
+	if agent.UpdateRequestedAt != nil && in.Body.Version == h.version {
+		if err := h.store.SetSSHAgentUpdate(ctx, agent.ID, false); err != nil {
+			return nil, huma.Error500InternalServerError("could not record the update", err)
+		}
+
+		h.agentAudit(ctx, agent, "ssh_agent.updated", map[string]any{"from": agent.Version, "to": in.Body.Version})
 	}
 
 	return nil, nil
@@ -346,9 +537,6 @@ func init() {
 			return
 		}
 
-		boot := make([]byte, 6)
-		_, _ = rand.Read(boot)
-
-		sshAgentAPI{store: deps.Store, snapshots: deps.Tailnet, boot: hex.EncodeToString(boot)}.register(api)
+		sshAgentAPI{store: deps.Store, snapshots: deps.Tailnet, version: deps.Version}.register(api)
 	})
 }

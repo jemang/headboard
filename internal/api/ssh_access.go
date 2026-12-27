@@ -51,6 +51,9 @@ type SSHRowView struct {
 	UnixUser string       `json:"unixUser"`
 	Users    []SSHRowUser `json:"users"`
 	Warnings []string     `json:"warnings"`
+	// OtherKeys is how many keys the account holds on the server that
+	// Headboard did not write, as the agent last counted them.
+	OtherKeys int `json:"otherKeys"`
 }
 
 type SSHServerView struct {
@@ -160,8 +163,9 @@ func agentReport(a store.SSHAgent) sshsync.Report {
 	return r
 }
 
-// agentStaleAfter is how long an agent's last report still counts. Agents poll
-// every 30 s and back off to 5 min when Headboard is unreachable.
+// agentStaleAfter is how long an agent still counts as online after it was
+// last heard from. An idle agent is recorded every two minutes, and one that
+// cannot reach Headboard backs off to 5 min.
 const agentStaleAfter = 6 * time.Minute
 
 type sshState struct {
@@ -256,9 +260,12 @@ func buildAccess(s sshState) SSHAccessView {
 
 	agentName := map[int64]string{}
 	warnings := map[int64][]sshsync.Warning{}
+	unmanaged := map[int64][]sshsync.Unmanaged{}
 	for _, a := range s.agents {
+		report := agentReport(a)
 		agentName[a.ID] = a.Name
-		warnings[a.ID] = agentReport(a).Warnings
+		warnings[a.ID] = report.Warnings
+		unmanaged[a.ID] = report.Unmanaged
 	}
 
 	keyCount := map[uint64]int{}
@@ -336,6 +343,12 @@ func buildAccess(s sshState) SSHAccessView {
 					for _, w := range warnings[t.AgentID] {
 						if w.Ref == t.TargetRef && w.UnixUser == a.UnixUser {
 							r.Warnings = append(r.Warnings, w.Message)
+						}
+					}
+
+					for _, u := range unmanaged[t.AgentID] {
+						if u.Ref == t.TargetRef && u.UnixUser == a.UnixUser {
+							r.OtherKeys = u.Keys
 						}
 					}
 				}
@@ -466,6 +479,26 @@ func init() {
 			}
 
 			return &sshAccessOutput{Body: buildAccess(s)}, nil
+		})
+
+		// Its own call, not a side effect of reading SSH access: the shell
+		// reads that on every page for the needs list, and a scan is wanted
+		// only while someone is on the SSH access page itself.
+		huma.Register(api, huma.Operation{
+			OperationID:   "requestSSHScan",
+			Method:        http.MethodPost,
+			Path:          "/api/ssh/scan",
+			Summary:       "Ask idle agents to look at their hosts again (at most once a minute)",
+			Tags:          []string{"ssh"},
+			DefaultStatus: http.StatusNoContent,
+		}, func(ctx context.Context, _ *struct{}) (*struct{}, error) {
+			if _, err := require(ctx, auth.CapManageSSH); err != nil {
+				return nil, err
+			}
+
+			sshScans.request(time.Now())
+
+			return nil, nil
 		})
 
 		huma.Register(api, huma.Operation{

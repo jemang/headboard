@@ -195,3 +195,34 @@ func TestApplyRefusesUnsafeLinesFromTheServer(t *testing.T) {
 		}
 	}
 }
+
+// Keys Headboard did not write are the ones nobody can revoke from it. The
+// count rides on the read every rewrite does, so no extra command runs.
+func TestApplyCountsKeysItDoesNotManage(t *testing.T) {
+	h := &fakeHost{files: map[string]string{
+		"sysadmin": "ssh-rsa AAAA mine\nssh-rsa AAAB also-mine\n",
+		"deploy":   "",
+	}}
+
+	r := Apply(t.Context(), h, running, []sshsync.Target{{
+		Ref: "105", ExpectIP: "192.0.2.10",
+		Users: map[string][]string{
+			"sysadmin": {"ssh-ed25519 AAAA1 alice"},
+			"deploy":   {"ssh-ed25519 AAAA1 alice"},
+		},
+	}})
+
+	if len(r.Unmanaged) != 1 || r.Unmanaged[0] != (sshsync.Unmanaged{Ref: "105", UnixUser: "sysadmin", Keys: 2}) {
+		t.Fatalf("Unmanaged = %+v, want 2 keys for sysadmin and nothing for deploy", r.Unmanaged)
+	}
+
+	// A second pass changes no file, and still reports the count.
+	writes := h.writes
+	r = Apply(t.Context(), h, running, []sshsync.Target{{
+		Ref: "105", ExpectIP: "192.0.2.10",
+		Users: map[string][]string{"sysadmin": {"ssh-ed25519 AAAA1 alice"}},
+	}})
+	if h.writes != writes || len(r.Unmanaged) != 1 || r.Unmanaged[0].Keys != 2 {
+		t.Fatalf("second pass: %d new writes, Unmanaged = %+v", h.writes-writes, r.Unmanaged)
+	}
+}

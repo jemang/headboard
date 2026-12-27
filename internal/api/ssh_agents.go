@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,6 +60,10 @@ type SSHAgentView struct {
 	Warnings      []sshsync.Warning    `json:"warnings"`
 	Bindings      int                  `json:"bindings"`
 	PendingClears int                  `json:"pendingClears"`
+	// CanUpdate is set when the agent says it updates itself when asked.
+	CanUpdate bool `json:"canUpdate"`
+	// UpdateRequested is set while a request to update is still being passed on.
+	UpdateRequested bool `json:"updateRequested"`
 }
 
 func agentViews(s sshState, version string) []SSHAgentView {
@@ -70,6 +75,8 @@ func agentViews(s sshState, version string) []SSHAgentView {
 			ID: a.ID, Name: a.Name, Mode: a.Mode, Version: a.Version,
 			VersionMatch: a.Version == version, Online: s.online(a), LastSeenAt: a.LastSeenAt,
 			Discovered: r.Discovered, Warnings: r.Warnings,
+			CanUpdate:       slices.Contains(r.Features, sshsync.FeatureUpdate),
+			UpdateRequested: updateWanted(a, "", version, s.now),
 		}
 		if v.Discovered == nil {
 			v.Discovered = []sshsync.Discovered{}
@@ -260,6 +267,54 @@ func init() {
 			out.Body.Token = raw
 
 			return out, nil
+		})
+
+		huma.Register(api, huma.Operation{
+			OperationID:   "updateSSHAgent",
+			Method:        http.MethodPost,
+			Path:          "/api/ssh/agents/{id}/update",
+			Summary:       "Ask an agent to update itself to the version this Headboard serves",
+			Tags:          []string{"ssh"},
+			DefaultStatus: http.StatusNoContent,
+		}, func(ctx context.Context, in *sshAgentIDInput) (*struct{}, error) {
+			p, err := requireSudo(ctx, auth.CapManageSSH)
+			if err != nil {
+				return nil, err
+			}
+
+			s, err := state(ctx)
+			if err != nil {
+				return nil, err
+			}
+
+			var agent *SSHAgentView
+			for _, v := range agentViews(s, deps.Version) {
+				if v.ID == in.ID {
+					agent = &v
+				}
+			}
+
+			// Each refusal says what to do instead: the request would
+			// otherwise sit unanswered until it expires.
+			switch {
+			case agent == nil:
+				return nil, huma.Error404NotFound("no such agent")
+			case agent.VersionMatch:
+				return nil, huma.Error409Conflict("this agent already runs the version Headboard serves")
+			case !agent.Online:
+				return nil, huma.Error409Conflict("the agent is offline; it can update only while it is connected")
+			case !agent.CanUpdate:
+				return nil, huma.Error409Conflict("this agent is too old to update from here; run `headboard-agent update` as root on its host")
+			}
+
+			if err := deps.Store.SetSSHAgentUpdate(ctx, in.ID, true); err != nil {
+				return nil, statusFor(err, "could not ask the agent to update")
+			}
+
+			audit(ctx, deps, p, "ssh_agent.update_request", "ssh_agent", in.ID, agent.Name, nil,
+				map[string]any{"from": agent.Version, "to": deps.Version})
+
+			return nil, nil
 		})
 
 		huma.Register(api, huma.Operation{

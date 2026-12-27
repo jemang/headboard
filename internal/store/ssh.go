@@ -46,6 +46,8 @@ type SSHAgent struct {
 	LastSeenAt *time.Time
 	LastReport json.RawMessage
 	CreatedAt  time.Time
+	// UpdateRequestedAt is when someone asked the agent to update itself.
+	UpdateRequestedAt *time.Time
 }
 
 type SSHManaged struct {
@@ -349,11 +351,11 @@ func (s *Store) DeleteSSHTarget(ctx context.Context, host string) error {
 	})
 }
 
-const sshAgentColumns = ` id, name, mode, version, last_seen_at, last_report, created_at`
+const sshAgentColumns = ` id, name, mode, version, last_seen_at, last_report, created_at, update_requested_at`
 
 func scanSSHAgent(row scanner) (SSHAgent, error) {
 	var a SSHAgent
-	err := row.Scan(&a.ID, &a.Name, &a.Mode, &a.Version, intoNullTime(&a.LastSeenAt), intoJSON(&a.LastReport), intoTime(&a.CreatedAt))
+	err := row.Scan(&a.ID, &a.Name, &a.Mode, &a.Version, intoNullTime(&a.LastSeenAt), intoJSON(&a.LastReport), intoTime(&a.CreatedAt), intoNullTime(&a.UpdateRequestedAt))
 
 	return a, err
 }
@@ -500,9 +502,35 @@ func listSSHManaged(ctx context.Context, q querier) ([]SSHManaged, error) {
 	return out, rows.Err()
 }
 
+// SetSSHAgentUpdate records, or withdraws, a request for an agent to update
+// itself. It moves the revision so an agent asleep in a held sync hears it.
+func (s *Store) SetSSHAgentUpdate(ctx context.Context, agentID int64, requested bool) error {
+	return s.sshTx(ctx, func(tx *sql.Tx) (bool, error) {
+		var at any
+		if requested {
+			at = nowText()
+		}
+
+		n, err := affected(tx.ExecContext(ctx, `UPDATE ssh_agents SET update_requested_at = ? WHERE id = ?`, at, agentID))
+		if err == nil && n == 0 {
+			err = ErrNotFound
+		}
+
+		return err == nil, err
+	})
+}
+
+// TouchSSHAgent records that an agent was heard from. It leaves the revision
+// alone: being alive changes nothing an agent must hold.
+func (s *Store) TouchSSHAgent(ctx context.Context, agentID int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE ssh_agents SET last_seen_at = ? WHERE id = ?`, nowText(), agentID)
+
+	return err
+}
+
 // RecordSSHReport stores an agent's report. It bumps the revision only when
-// the report changed managed rows or suspended a binding: agents report every
-// 30 seconds, and bumping on each would turn every 304 into a full re-apply.
+// the report changed managed rows or suspended a binding: a report
+// that changed nothing must not wake every agent into a full re-apply.
 func (s *Store) RecordSSHReport(ctx context.Context, agentID int64, r SSHReport) error {
 	return s.sshTx(ctx, func(tx *sql.Tx) (bool, error) {
 		if _, err := tx.ExecContext(ctx, `

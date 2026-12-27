@@ -203,3 +203,45 @@ func TestBuildAccessListsPeopleWithKeyCounts(t *testing.T) {
 		}
 	}
 }
+
+// The count belongs to one account on one server: another agent's report, or
+// another account on the same container, must not land on this row.
+func TestBuildAccessShowsKeysTheAgentDoesNotManage(t *testing.T) {
+	s := fixtureState(t)
+	s.agents[0].LastReport = reportJSON(t, sshsync.Report{
+		Unmanaged: []sshsync.Unmanaged{
+			{Ref: "105", UnixUser: "sysadmin", Keys: 3},
+			{Ref: "105", UnixUser: "deploy", Keys: 9},
+			{Ref: "120", UnixUser: "sysadmin", Keys: 7},
+		},
+	})
+
+	if got := buildAccess(s).Servers[0].Rows[0]; got.UnixUser != "sysadmin" || got.OtherKeys != 3 {
+		t.Fatalf("row = %+v, want 3 other keys for sysadmin on 105", got)
+	}
+
+	if got := buildAccess(fixtureState(t)).Servers[0].Rows[0]; got.OtherKeys != 0 {
+		t.Fatalf("row = %+v, want none when the agent reported none", got)
+	}
+}
+
+func TestAgentViewsSayWhoCanUpdateAndWhoWasAsked(t *testing.T) {
+	s := fixtureState(t)
+	asked := s.now.Add(-time.Minute)
+
+	s.agents[0].Version = "1.0.0"
+	s.agents[0].UpdateRequestedAt = &asked
+	s.agents[0].LastReport = reportJSON(t, sshsync.Report{Features: []string{sshsync.FeatureUpdate}})
+
+	if v := agentViews(s, "2.0.0")[0]; !v.CanUpdate || !v.UpdateRequested || v.VersionMatch {
+		t.Fatalf("view = %+v", v)
+	}
+
+	// An agent from before self-update reports no feature.
+	s.agents[0].LastReport = reportJSON(t, sshsync.Report{})
+	s.agents[0].UpdateRequestedAt = nil
+
+	if v := agentViews(s, "2.0.0")[0]; v.CanUpdate || v.UpdateRequested {
+		t.Fatalf("view = %+v", v)
+	}
+}

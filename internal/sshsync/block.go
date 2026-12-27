@@ -82,3 +82,27 @@ func findBlock(s string) (begin, end int, err error) {
 
 	return begin, end, nil
 }
+
+// OtherKeys counts the key lines outside the managed block: the ones
+// Headboard did not write and will never remove. Blank lines and comments
+// are not keys.
+func OtherKeys(existing string) (int, error) {
+	begin, end, err := findBlock(existing)
+	if err != nil {
+		return 0, err
+	}
+
+	rest := existing
+	if begin >= 0 {
+		rest = existing[:begin] + existing[end:]
+	}
+
+	n := 0
+	for _, line := range strings.Split(rest, "\n") {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			n++
+		}
+	}
+
+	return n, nil
+}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -9,12 +10,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/go-chi/chi/v5"
 	"github.com/juanfont/headscale/hscontrol/types"
 
+	"github.com/jemang/headboard/internal/auth"
 	"github.com/jemang/headboard/internal/hs"
 	"github.com/jemang/headboard/internal/sshsync"
 	"github.com/jemang/headboard/internal/store"
@@ -183,20 +186,219 @@ func TestReportDropsUnsafeRefs(t *testing.T) {
 	}
 }
 
-// snap.Revision restarts at 1 with the process, so an ETag built only from
-// revisions can repeat across a restart and hide a change behind a 304.
-func TestSyncETagDiffersAcrossRestarts(t *testing.T) {
-	h, raw, _ := agentFixture(t)
+// addKey gives alice a second key, which changes what the fixture's agent
+// must hold.
+func addKey(t *testing.T, st *store.Store) {
+	t.Helper()
+
+	// Error, not Fatal: some tests call this from a second goroutine.
+	owner, err := st.UpsertLogin(t.Context(), store.User{OIDCIssuer: "i", OIDCSubject: "s", Email: "o@x"})
+	if err != nil {
+		t.Error(err)
+
+		return
+	}
+	if _, err := st.AddSSHKey(t.Context(), store.SSHKey{HeadscaleUserID: 1, PublicKey: "ssh-ed25519 AAAA2", Fingerprint: "SHA256:2"}, owner.ID); err != nil {
+		t.Error(err)
+	}
+}
+
+// The ETag names what the agent must hold, so it is still good after a
+// restart when nothing changed, and never good once something did.
+func TestSyncETagFollowsTheStateAcrossRestarts(t *testing.T) {
+	h, raw, st := agentFixture(t)
+
 	before, err := h.sync(t.Context(), &agentSyncInput{Authorization: "Bearer " + raw})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	restarted := h
-	restarted.boot = "other-boot"
-	_, err = restarted.sync(t.Context(), &agentSyncInput{Authorization: "Bearer " + raw, IfNoneMatch: before.ETag})
-	if status(err) == http.StatusNotModified {
-		t.Fatal("a restarted Headboard answered 304 to an ETag from before the restart")
+	restarted := sshAgentAPI{store: st, snapshots: h.snapshots}
+	if _, err := restarted.sync(t.Context(), &agentSyncInput{Authorization: "Bearer " + raw, IfNoneMatch: before.ETag}); status(err) != http.StatusNotModified {
+		t.Fatalf("status %d after a restart with nothing changed, want 304", status(err))
+	}
+
+	addKey(t, st)
+
+	after, err := restarted.sync(t.Context(), &agentSyncInput{Authorization: "Bearer " + raw, IfNoneMatch: before.ETag})
+	if err != nil || after.ETag == before.ETag {
+		t.Fatalf("a changed key kept the ETag: %v", err)
+	}
+}
+
+// A device going online moves the tailnet revision. That is no reason for an
+// agent to read every authorized_keys on its host again.
+func TestSyncIgnoresTailnetChangesThatDoNotTouchItsKeys(t *testing.T) {
+	h, raw, _ := agentFixture(t)
+
+	before, err := h.sync(t.Context(), &agentSyncInput{Authorization: "Bearer " + raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	moved := *h.snapshots.(fakeSnapshots).snap
+	moved.Revision += 7
+	h.snapshots = fakeSnapshots{snap: &moved, state: "connected"}
+
+	if _, err := h.sync(t.Context(), &agentSyncInput{Authorization: "Bearer " + raw, IfNoneMatch: before.ETag}); status(err) != http.StatusNotModified {
+		t.Fatalf("status %d after an unrelated tailnet change, want 304", status(err))
+	}
+}
+
+func TestHeldSyncAnswersAsSoonAsTheAgentsKeysChange(t *testing.T) {
+	h, raw, st := agentFixture(t)
+	h.tick = 10 * time.Millisecond
+
+	before, err := h.sync(t.Context(), &agentSyncInput{Authorization: "Bearer " + raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	go func() {
+		time.Sleep(60 * time.Millisecond)
+		addKey(t, st)
+	}()
+
+	started := time.Now()
+	after, err := h.sync(t.Context(), &agentSyncInput{Authorization: "Bearer " + raw, IfNoneMatch: before.ETag, Wait: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(started); took > 5*time.Second {
+		t.Fatalf("the held sync took %s to notice a new key", took)
+	}
+	if after.ETag == before.ETag || len(after.Body.Targets[0].Users["sysadmin"]) != 2 || after.Wait == "" {
+		t.Fatalf("after = %+v", after)
+	}
+}
+
+func TestHeldSyncEndsWithA304ThatSaysHeadboardWaits(t *testing.T) {
+	h, raw, _ := agentFixture(t)
+	h.tick = 10 * time.Millisecond
+
+	before, err := h.sync(t.Context(), &agentSyncInput{Authorization: "Bearer " + raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	started := time.Now()
+	_, err = h.sync(t.Context(), &agentSyncInput{Authorization: "Bearer " + raw, IfNoneMatch: before.ETag, Wait: 1})
+	if status(err) != http.StatusNotModified {
+		t.Fatalf("status %d, want 304", status(err))
+	}
+	if took := time.Since(started); took < 900*time.Millisecond {
+		t.Fatalf("answered after %s; the sync was not held for the second it was given", took)
+	}
+
+	var withHeaders huma.HeadersError
+	if !errors.As(err, &withHeaders) || withHeaders.GetHeaders().Get(waitHeader) == "" {
+		t.Fatal("the 304 does not tell the agent that Headboard holds syncs")
+	}
+}
+
+// A held sync ends with the request: an agent that went away must not keep
+// a goroutine ticking.
+func TestHeldSyncStopsWhenTheRequestEnds(t *testing.T) {
+	h, raw, _ := agentFixture(t)
+	h.tick = 10 * time.Millisecond
+
+	before, err := h.sync(t.Context(), &agentSyncInput{Authorization: "Bearer " + raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
+	defer cancel()
+
+	started := time.Now()
+	_, _ = h.sync(ctx, &agentSyncInput{Authorization: "Bearer " + raw, IfNoneMatch: before.ETag, Wait: 20})
+	if took := time.Since(started); took > 2*time.Second {
+		t.Fatalf("the sync ran %s past a cancelled request", took)
+	}
+}
+
+// An idle agent sends no report, so the sync itself is what keeps it online.
+func TestSyncRecordsThatTheAgentWasHeardFrom(t *testing.T) {
+	h, raw, st := agentFixture(t)
+
+	if _, err := h.sync(t.Context(), &agentSyncInput{Authorization: "Bearer " + raw}); err != nil {
+		t.Fatal(err)
+	}
+
+	agents, err := st.ListSSHAgents(t.Context())
+	if err != nil || len(agents) != 1 || agents[0].LastSeenAt == nil {
+		t.Fatalf("agents = %+v, %v; want a last-seen time from the sync alone", agents, err)
+	}
+}
+
+func TestScanIsAskedForAtMostOnceAMinute(t *testing.T) {
+	var e scanEpoch
+	now := time.Now()
+
+	e.request(now)
+	first := e.value()
+	e.request(now.Add(scanEvery - time.Second))
+	if e.value() != first {
+		t.Fatal("a second look within the minute asked for another scan")
+	}
+
+	e.request(now.Add(scanEvery))
+	if e.value() == first {
+		t.Fatal("a look a minute later asked for no scan")
+	}
+}
+
+// The shell reads SSH access on every page. If that asked for a scan, agents
+// would look at their hosts every minute whenever Headboard is open anywhere.
+func TestReadingSSHAccessAsksForNoScan(t *testing.T) {
+	_, _, st := agentFixture(t)
+
+	_, api := humatest.New(t)
+	for _, fn := range registrations {
+		fn(api, Deps{Store: st})
+	}
+
+	owner := auth.WithPrincipal(t.Context(), auth.Principal{User: store.User{ID: 1, Role: store.RoleOwner, Admission: store.AdmissionActive, PinHash: "set"}})
+	before := sshScans.value()
+
+	// This fixture has no tailnet watcher, so the read gets past the role
+	// check and then has nothing to read from. What matters is that getting
+	// that far moved nothing.
+	func() {
+		defer func() { _ = recover() }()
+		api.DoCtx(owner, http.MethodGet, "/api/ssh/access")
+	}()
+	if sshScans.value() != before {
+		t.Fatal("reading SSH access asked the agents for a scan")
+	}
+
+	// Far enough from any earlier request in this test binary to count.
+	sshScans.mu.Lock()
+	sshScans.last = time.Time{}
+	sshScans.mu.Unlock()
+
+	if resp := api.DoCtx(owner, http.MethodPost, "/api/ssh/scan"); resp.Code != http.StatusNoContent {
+		t.Fatalf("POST /api/ssh/scan = %d: %s", resp.Code, resp.Body.String())
+	}
+	if sshScans.value() == before {
+		t.Fatal("the scan request did not move the epoch")
+	}
+}
+
+// Asking for a scan wakes the agents: it has to show in the ETag.
+func TestAScanRequestChangesTheETag(t *testing.T) {
+	h, raw, _ := agentFixture(t)
+
+	before, err := h.sync(t.Context(), &agentSyncInput{Authorization: "Bearer " + raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sshScans.request(time.Now().Add(2 * scanEvery))
+
+	after, err := h.sync(t.Context(), &agentSyncInput{Authorization: "Bearer " + raw, IfNoneMatch: before.ETag})
+	if err != nil || after.ETag == before.ETag {
+		t.Fatalf("the ETag did not move with the scan request: %v", err)
 	}
 }
 
@@ -220,6 +422,18 @@ func TestInstallScriptTakesTokenFromEnvironment(t *testing.T) {
 
 // Re-running the installer is how an agent is upgraded or re-tokened, so it
 // must restart a unit that is already running, not only start a stopped one.
+// The installer must not carry its own copy of the unit: the agent's copy is
+// the one `headboard-agent update` keeps current.
+func TestInstallScriptTakesTheUnitFromTheAgent(t *testing.T) {
+	script := string(installScript)
+	if !strings.Contains(script, "/usr/local/bin/headboard-agent unit > /etc/systemd/system/headboard-agent.service") {
+		t.Fatal("install.sh does not write the unit the agent carries")
+	}
+	if strings.Contains(script, "[Service]") {
+		t.Fatal("install.sh still has a unit of its own")
+	}
+}
+
 func TestInstallScriptRestartsTheAgent(t *testing.T) {
 	if !strings.Contains(string(installScript), "systemctl restart headboard-agent") {
 		t.Fatal("installer does not restart an already running agent")
@@ -340,6 +554,7 @@ func TestReportSchemaBoundsGuestReportedFields(t *testing.T) {
 	ok := api.Post("/api/ssh/agent/report", "Authorization: Bearer "+raw, report(map[string]any{
 		"discovered": []any{map[string]any{"ref": "105", "hostname": "app-1", "ips": []string{"192.0.2.10"}}},
 		"warnings":   []any{map[string]any{"ref": "105", "message": "fine"}},
+		"unmanaged":  []any{map[string]any{"ref": "105", "unix_user": "sysadmin", "keys": 2}},
 	}))
 	if ok.Code != http.StatusNoContent {
 		t.Fatalf("a well-formed report got %d: %s", ok.Code, ok.Body.String())
@@ -353,6 +568,8 @@ func TestReportSchemaBoundsGuestReportedFields(t *testing.T) {
 		"hostname": {"discovered": []any{map[string]any{"ref": "105", "hostname": strings.Repeat("h", 300)}}},
 		"ips":      {"discovered": []any{map[string]any{"ref": "105", "hostname": "a", "ips": ips}}},
 		"message":  {"warnings": []any{map[string]any{"ref": "105", "message": strings.Repeat("m", 3000)}}},
+		"keys":     {"unmanaged": []any{map[string]any{"ref": "105", "unix_user": "sysadmin", "keys": 1 << 30}}},
+		"user":     {"unmanaged": []any{map[string]any{"ref": "105", "unix_user": strings.Repeat("u", 40), "keys": 1}}},
 	} {
 		resp := api.Post("/api/ssh/agent/report", "Authorization: Bearer "+raw, report(extra))
 		if resp.Code != http.StatusUnprocessableEntity {
@@ -379,5 +596,110 @@ func TestReportedMismatchIsAudited(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no suspension audit entry in %+v", entries)
+	}
+}
+
+// A request to update reaches the agent through its sync, wakes it like a key
+// change does, and stops being passed on once the agent runs the version.
+func TestSyncPassesOnARequestToUpdate(t *testing.T) {
+	h, raw, st := agentFixture(t)
+	h.version = "2.0.0"
+	auth := "Bearer " + raw
+
+	before, err := h.sync(t.Context(), &agentSyncInput{Authorization: auth, UserAgent: "headboard-agent/1.0.0"})
+	if err != nil || before.Body.Update {
+		t.Fatalf("before any request: update %v, err %v", before.Body.Update, err)
+	}
+
+	agent, _ := st.SSHAgentByTokenHash(t.Context(), hashAgentToken(raw))
+	if err := st.SetSSHAgentUpdate(t.Context(), agent.ID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	asked, err := h.sync(t.Context(), &agentSyncInput{Authorization: auth, UserAgent: "headboard-agent/1.0.0", IfNoneMatch: before.ETag})
+	if err != nil || !asked.Body.Update || asked.ETag == before.ETag {
+		t.Fatalf("after the request: %+v, %v; want update and a new ETag", asked, err)
+	}
+
+	// The restarted agent says what it runs before it has reported anything.
+	current, err := h.sync(t.Context(), &agentSyncInput{Authorization: auth, UserAgent: "headboard-agent/2.0.0"})
+	if err != nil || current.Body.Update {
+		t.Fatalf("an agent already on 2.0.0 was told to update again: %v", err)
+	}
+}
+
+func TestARequestToUpdateIsDroppedAfterAWhile(t *testing.T) {
+	now := time.Now()
+	fresh, stale := now.Add(-time.Minute), now.Add(-updateRequestLife-time.Second)
+
+	if !updateWanted(store.SSHAgent{Version: "1.0.0", UpdateRequestedAt: &fresh}, "", "2.0.0", now) {
+		t.Fatal("a request from a minute ago is not passed on")
+	}
+	if updateWanted(store.SSHAgent{Version: "1.0.0", UpdateRequestedAt: &stale}, "", "2.0.0", now) {
+		t.Fatal("a stale request is still passed on: a host that comes back later would update by surprise")
+	}
+	if updateWanted(store.SSHAgent{Version: "2.0.0", UpdateRequestedAt: &fresh}, "", "2.0.0", now) {
+		t.Fatal("an agent on the served version is told to update")
+	}
+	if updateWanted(store.SSHAgent{Version: "1.0.0"}, "", "2.0.0", now) {
+		t.Fatal("an agent nobody asked is told to update")
+	}
+}
+
+func TestAgentVersionComesFromItsUserAgent(t *testing.T) {
+	for ua, want := range map[string]string{
+		"headboard-agent/1.2.3": "1.2.3",
+		"headboard-agent/dev":   "dev",
+		"Go-http-client/2.0":    "",
+		"":                      "",
+		"headboard-agent/" + strings.Repeat("9", 80): "",
+	} {
+		if got := agentVersion(ua); got != want {
+			t.Errorf("agentVersion(%q) = %q, want %q", ua, got, want)
+		}
+	}
+}
+
+// The report that carries the new version is what ends the request.
+func TestAReportOfTheNewVersionEndsTheRequestToUpdate(t *testing.T) {
+	h, raw, st := agentFixture(t)
+	h.version = "2.0.0"
+
+	agent, _ := st.SSHAgentByTokenHash(t.Context(), hashAgentToken(raw))
+	if err := st.SetSSHAgentUpdate(t.Context(), agent.ID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	report := func(version string) {
+		t.Helper()
+
+		in := &agentReportInput{Authorization: "Bearer " + raw}
+		in.Body = sshsync.Report{Mode: "proxmox", Version: version}
+		if _, err := h.report(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	report("1.0.0")
+	if a, _ := st.SSHAgentByTokenHash(t.Context(), hashAgentToken(raw)); a.UpdateRequestedAt == nil {
+		t.Fatal("a report of the old version ended the request")
+	}
+
+	report("2.0.0")
+	if a, _ := st.SSHAgentByTokenHash(t.Context(), hashAgentToken(raw)); a.UpdateRequestedAt != nil {
+		t.Fatal("the request is still open after the agent reported 2.0.0")
+	}
+
+	entries, err := st.ListAudit(t.Context(), store.AuditFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	found := false
+	for _, e := range entries {
+		found = found || e.Action == "ssh_agent.updated"
+	}
+	if !found {
+		t.Fatal("the finished update is not in the audit log")
 	}
 }

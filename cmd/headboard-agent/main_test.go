@@ -27,3 +27,22 @@ func TestUpdateTargetsTheInstalledBinary(t *testing.T) {
 		t.Fatalf("target = %q, %v; want %q", got, err, agent.Installed.Exe)
 	}
 }
+
+// An update can swap the binary and then fail to restart. The next request
+// downloads nothing new, so the only sign is that the installed binary says
+// another version than this process.
+func TestInstalledDiffersTellsASwappedBinaryFromTheRunningOne(t *testing.T) {
+	saved := version
+	version = "1.2.3"
+	t.Cleanup(func() { version = saved })
+
+	for got, want := range map[string]bool{
+		"headboard-agent 1.2.3": false,
+		"headboard-agent 1.3.0": true,
+		"":                      false,
+	} {
+		if installedDiffers(got) != want {
+			t.Errorf("installedDiffers(%q) = %v, want %v", got, !want, want)
+		}
+	}
+}

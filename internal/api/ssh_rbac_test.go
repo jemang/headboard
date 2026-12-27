@@ -32,6 +32,7 @@ func TestSSHEndpointsRefuseRolesWithoutManageSSH(t *testing.T) {
 		body         any
 	}{
 		{http.MethodGet, "/api/ssh/access", nil},
+		{http.MethodPost, "/api/ssh/scan", nil},
 		{http.MethodPut, "/api/ssh/access/app/deploy", map[string]any{"userIds": []int{1}}},
 		{http.MethodPost, "/api/ssh/targets/app", map[string]any{"agentId": 1, "targetRef": "105"}},
 		{http.MethodDelete, "/api/ssh/targets/app", nil},
@@ -39,6 +40,7 @@ func TestSSHEndpointsRefuseRolesWithoutManageSSH(t *testing.T) {
 		{http.MethodGet, "/api/ssh/agents", nil},
 		{http.MethodPost, "/api/ssh/agents", map[string]any{"name": "pve9"}},
 		{http.MethodPost, "/api/ssh/agents/1/rotate", nil},
+		{http.MethodPost, "/api/ssh/agents/1/update", nil},
 		{http.MethodDelete, "/api/ssh/agents/1", nil},
 		{http.MethodGet, "/api/users/1/ssh-keys", nil},
 		{http.MethodPost, "/api/users/1/ssh-keys", map[string]any{"publicKey": "ssh-ed25519 AAAA", "label": "x"}},

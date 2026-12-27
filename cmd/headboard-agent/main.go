@@ -27,7 +27,7 @@ func main() {
 	configPath := flag.String("config", "/etc/headboard-agent/config", "agent config written by the installer")
 	once := flag.Bool("once", false, "run one full sync and exit")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: headboard-agent [flags] [update | uninstall [--force] | version]\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: headboard-agent [flags] [status | update | uninstall [--force] | unit | version]\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -36,6 +36,14 @@ func main() {
 	case "":
 	case "version":
 		fmt.Println("headboard-agent", version)
+
+		return
+	case "unit":
+		fmt.Print(agent.Unit)
+
+		return
+	case "status":
+		exitOn(status())
 
 		return
 	case "update":
@@ -66,20 +74,35 @@ func main() {
 	}
 
 	host := agent.DetectHost(agent.ExecRunner{})
+	client := agent.NewClient(cfg.URL, cfg.Token, nil)
+	client.Version = version
+
 	loop := &agent.Loop{
-		Client:    agent.NewClient(cfg.URL, cfg.Token, nil),
+		Client:    client,
 		Host:      host,
-		Apply:     agent.Apply,
+		Apply:     agent.Restrict(cfg.AllowUsers, agent.Apply),
 		Version:   version,
 		Log:       log,
 		Interval:  30 * time.Second,
+		Wait:      25 * time.Second,
 		FullEvery: time.Hour,
+		// Best effort: outside its unit the agent has no runtime directory.
+		Record: func(st agent.Status) { _ = agent.WriteStatus(agent.StatePath, st) },
+	}
+
+	// Only the installed service can replace itself: a copy run by hand from
+	// elsewhere, or without root, says nothing about being able to.
+	if _, err := updateTarget(); err == nil && os.Geteuid() == 0 {
+		loop.SelfUpdate = selfUpdate(cfg, log)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	log.Info("headboard-agent starting", "version", version, "mode", host.Mode(), "headboard", cfg.URL)
+	if len(cfg.AllowUsers) > 0 {
+		log.Info("keys are written only for the unix users this host allows", "allow_users", strings.Join(cfg.AllowUsers, ","))
+	}
 
 	if *once {
 		if _, err := loop.Once(ctx, "", true); err != nil {
@@ -111,27 +134,19 @@ func run(argv ...string) error {
 	return nil
 }
 
-// update fetches the agent from the Headboard in the config, so no token or
-// URL has to be typed again, then restarts the service onto it.
-func update(configPath string) error {
-	if os.Geteuid() != 0 {
-		return errors.New("run as root")
-	}
-
-	cfg, err := agent.LoadConfig(configPath)
-	if err == nil {
-		err = cfg.Validate()
-	}
-	if err != nil {
-		return fmt.Errorf("reading %s: %w", configPath, err)
-	}
-
+// fetchUpdate brings the installed binary and its service unit to what the
+// Headboard in cfg serves. It restarts nothing. got is what the installed
+// binary says it is afterwards.
+//
+// A unit that could not be refreshed comes back as unitErr, apart from err:
+// by then the binary may already be swapped, and a swapped binary has to be
+// started whatever happened to the unit.
+func fetchUpdate(ctx context.Context, cfg agent.Config) (changed, unitChanged bool, got string, unitErr, err error) {
 	exe, err := updateTarget()
 	if err != nil {
-		return err
+		return false, false, "", nil, err
 	}
 
-	var got string
 	check := func(path string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -152,12 +167,59 @@ func update(configPath string) error {
 	}
 
 	client := agent.NewClient(cfg.URL, cfg.Token, &http.Client{Timeout: 5 * time.Minute})
+	client.Version = version
 
-	changed, err := agent.Update(context.Background(), client, runtime.GOARCH, exe, check)
+	changed, err = agent.Update(ctx, client, runtime.GOARCH, exe, check)
+	if err != nil {
+		return false, false, got, nil, err
+	}
+
+	// Nothing was downloaded, so nothing was checked: ask the installed
+	// binary what it is. It can be newer than this process when an earlier
+	// update swapped it and the restart never happened.
+	if !changed {
+		vctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		out, _ := exec.CommandContext(vctx, exe, "version").Output()
+		cancel()
+
+		got = strings.TrimSpace(string(out))
+	}
+
+	unitChanged, unitErr = refreshUnit(exe)
+
+	return changed, unitChanged, got, unitErr, nil
+}
+
+// installedDiffers reports whether the installed binary is another version
+// than this process.
+func installedDiffers(got string) bool {
+	return got != "" && got != "headboard-agent "+version
+}
+
+// update fetches the agent from the Headboard in the config, so no token or
+// URL has to be typed again, then restarts the service onto it.
+func update(configPath string) error {
+	if os.Geteuid() != 0 {
+		return errors.New("run as root")
+	}
+
+	cfg, err := agent.LoadConfig(configPath)
+	if err == nil {
+		err = cfg.Validate()
+	}
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", configPath, err)
+	}
+
+	changed, unitChanged, got, unitErr, err := fetchUpdate(context.Background(), cfg)
 	if err != nil {
 		return err
 	}
-	if !changed {
+	if unitErr != nil {
+		fmt.Fprintln(os.Stderr, "headboard-agent: the service unit was not refreshed:", unitErr)
+	}
+
+	if !changed && !unitChanged {
 		fmt.Println("headboard-agent", version, "is already the version Headboard serves.")
 
 		return nil
@@ -166,7 +228,111 @@ func update(configPath string) error {
 	if err := run("systemctl", "restart", "headboard-agent"); err != nil {
 		return fmt.Errorf("installed %s but could not restart the service: %w", got, err)
 	}
-	fmt.Printf("Updated %s -> %s and restarted the service.\n", version, got)
+
+	switch {
+	case changed && unitChanged:
+		fmt.Printf("Updated %s -> %s, refreshed the service unit and restarted the service.\n", version, got)
+	case changed:
+		fmt.Printf("Updated %s -> %s and restarted the service.\n", version, got)
+	default:
+		fmt.Println("Refreshed the service unit and restarted the service.")
+	}
+
+	return nil
+}
+
+// selfUpdate is what the running service does when Headboard asks it to
+// update: the same checked fetch as `headboard-agent update`, then a restart
+// of itself.
+func selfUpdate(cfg agent.Config, log *slog.Logger) func(context.Context) error {
+	return func(ctx context.Context) error {
+		changed, unitChanged, got, unitErr, err := fetchUpdate(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		if unitErr != nil {
+			log.Warn("the service unit was not refreshed", "err", unitErr)
+		}
+		if !changed && !unitChanged && !installedDiffers(got) {
+			log.Info("already the version Headboard serves")
+
+			return nil
+		}
+
+		log.Info("updated; restarting", "from", version, "to", strings.TrimPrefix(got, "headboard-agent "))
+
+		// Under systemd the service is restarted by systemd, which also
+		// applies a changed unit. --no-block: the restart stops this very
+		// process, so waiting for it would wait for itself.
+		if os.Getenv("INVOCATION_ID") != "" {
+			if err := run("systemctl", "--no-block", "restart", "headboard-agent"); err == nil {
+				return nil
+			}
+		}
+
+		// Started by hand, or systemctl is not there: become the new binary.
+		return syscall.Exec(agent.Installed.Exe, os.Args, os.Environ())
+	}
+}
+
+// refreshUnit brings the service unit to the one the installed binary
+// carries, so limits added in a later version reach hosts installed before
+// it. The text comes from the installed binary, not this process: during an
+// upgrade this process is still the old version.
+func refreshUnit(exe string) (bool, error) {
+	// Not a systemd host: there is no unit to keep, and nothing to reload.
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		return false, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	out, err := exec.CommandContext(ctx, exe, "unit").Output()
+	if err != nil || !strings.HasPrefix(string(out), "[Unit]") {
+		// A binary from before the unit moved into the agent: nothing to refresh.
+		return false, nil
+	}
+
+	changed, err := agent.RefreshUnit(agent.Installed.Unit, string(out))
+	if err != nil {
+		return false, fmt.Errorf("refreshing %s: %w", agent.Installed.Unit, err)
+	}
+	if !changed {
+		return false, nil
+	}
+
+	if err := run("systemctl", "daemon-reload"); err != nil {
+		return false, err
+	}
+
+	return true, nil
+}
+
+// status prints what the running service last did. It reads only the state
+// file the service leaves in /run, so it never talks to Headboard itself.
+func status() error {
+	st, ok, err := agent.ReadStatus(agent.StatePath)
+	if errors.Is(err, os.ErrPermission) {
+		return errors.New("run as root")
+	}
+	if err != nil {
+		return err
+	}
+
+	service := "not running under systemd"
+	if out, err := exec.Command("systemctl", "is-active", "headboard-agent").Output(); err == nil || len(out) > 0 {
+		service = strings.TrimSpace(string(out))
+	}
+
+	if !ok {
+		fmt.Println("headboard-agent", version)
+		fmt.Printf("Service: %s. It has left no state yet: it has not finished a first sync, or it runs a version from before `status`.\n", service)
+
+		return nil
+	}
+
+	agent.RenderStatus(os.Stdout, st, service, time.Now())
 
 	return nil
 }

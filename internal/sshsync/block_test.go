@@ -70,3 +70,22 @@ func TestReplaceBlockIgnoresMarkerInsideALine(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestOtherKeysCountsOnlyWhatHeadboardDidNotWrite(t *testing.T) {
+	file := "ssh-rsa AAAA mine\n# a note\n\n" +
+		BeginMarker + "\nssh-ed25519 AAAA1 alice\nssh-ed25519 AAAA2 alice\n" + EndMarker + "\n" +
+		"  ssh-ed25519 AAAA3 after\n"
+
+	if n, err := OtherKeys(file); err != nil || n != 2 {
+		t.Fatalf("OtherKeys = %d, %v; want the 2 lines outside the block", n, err)
+	}
+	if n, err := OtherKeys(""); err != nil || n != 0 {
+		t.Fatalf("empty file: %d, %v", n, err)
+	}
+	if n, err := OtherKeys("ssh-rsa AAAA mine\n"); err != nil || n != 1 {
+		t.Fatalf("no block: %d, %v", n, err)
+	}
+	if _, err := OtherKeys(BeginMarker + "\nssh-ed25519 AAAA1 alice\n"); err == nil {
+		t.Fatal("a block with no end was counted")
+	}
+}

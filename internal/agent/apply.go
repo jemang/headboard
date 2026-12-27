@@ -106,34 +106,39 @@ func passwd(ctx context.Context, h Host, ref, user string) (sshsync.Passwd, erro
 	return sshsync.ParsePasswd(out, user)
 }
 
-func rewrite(ctx context.Context, h Host, ref, user string, pw sshsync.Passwd, lines []string, onlyIfManaged bool) error {
+// rewrite sets the managed block of one account. others is how many keys the
+// file holds outside that block; it comes from the read the rewrite needs
+// anyway, so counting them costs the host nothing.
+func rewrite(ctx context.Context, h Host, ref, user string, pw sshsync.Passwd, lines []string, onlyIfManaged bool) (others int, err error) {
 	existing, err := h.Exec(ctx, ref, "", asUser(user, pw, readScript, pw.Home)...)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	if onlyIfManaged && !strings.Contains(existing, sshsync.BeginMarker) {
-		return nil
+		return 0, nil
 	}
 
 	next, err := sshsync.ReplaceBlock(existing, lines)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if next == existing {
-		return nil
+
+	others, err = sshsync.OtherKeys(existing)
+	if err != nil || next == existing {
+		return others, err
 	}
 
 	_, err = h.Exec(ctx, ref, next, asUser(user, pw, writeScript, pw.Home)...)
 
-	return err
+	return others, err
 }
 
 // Apply makes each target match what Headboard sent. A target that is not
 // running is skipped with its clears left pending; a target whose IP no longer
 // matches is reported as mismatched and left untouched.
 func Apply(ctx context.Context, h Host, discovered []sshsync.Discovered, targets []sshsync.Target) Result {
-	r := Result{Applied: []sshsync.Pair{}, Cleared: []sshsync.Pair{}, Mismatched: []string{}, Warnings: []sshsync.Warning{}}
+	r := Result{Applied: []sshsync.Pair{}, Cleared: []sshsync.Pair{}, Mismatched: []string{}, Warnings: []sshsync.Warning{}, Unmanaged: []sshsync.Unmanaged{}}
 
 	ips := map[string][]string{}
 	hostnames := map[string]string{}
@@ -191,17 +196,24 @@ func Apply(ctx context.Context, h Host, discovered []sshsync.Discovered, targets
 		for _, u := range users {
 			err := unsafeLine(t.Users[u])
 
-			var pw sshsync.Passwd
+			var (
+				pw     sshsync.Passwd
+				others int
+			)
 			if err == nil {
 				pw, err = passwd(ctx, h, t.Ref, u)
 			}
 			if err == nil {
-				err = rewrite(ctx, h, t.Ref, u, pw, t.Users[u], false)
+				others, err = rewrite(ctx, h, t.Ref, u, pw, t.Users[u], false)
 			}
 			if err != nil {
 				warn(t.Ref, u, err)
 
 				continue
+			}
+
+			if others > 0 {
+				r.Unmanaged = append(r.Unmanaged, sshsync.Unmanaged{Ref: t.Ref, UnixUser: u, Keys: others})
 			}
 
 			r.Applied = append(r.Applied, sshsync.Pair{Ref: t.Ref, UnixUser: u})
@@ -216,7 +228,7 @@ func Apply(ctx context.Context, h Host, discovered []sshsync.Discovered, targets
 					err = fmt.Errorf("unix user is gone but /home/%s/.ssh/authorized_keys remains; clear kept pending", u)
 				}
 			case err == nil:
-				err = rewrite(ctx, h, t.Ref, u, pw, nil, true)
+				_, err = rewrite(ctx, h, t.Ref, u, pw, nil, true)
 			}
 			if err != nil {
 				warn(t.Ref, u, err)

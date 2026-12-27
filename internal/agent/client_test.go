@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jemang/headboard/internal/sshsync"
 )
@@ -19,8 +20,14 @@ func TestClientSyncHandlesETagAndAuth(t *testing.T) {
 			return
 		}
 		if r.Header.Get("If-None-Match") == `"1.1"` {
+			if r.URL.Query().Get("wait") == "25" {
+				w.Header().Set("X-Headboard-Wait", "1")
+			}
 			w.WriteHeader(http.StatusNotModified)
 			return
+		}
+		if r.URL.RawQuery != "" {
+			t.Errorf("a sync without an ETag asked to wait: %q", r.URL.RawQuery)
 		}
 		w.Header().Set("ETag", `"1.1"`)
 		json.NewEncoder(w).Encode(sshsync.SyncResponse{Rev: "1.1", Protocol: sshsync.Protocol, Targets: []sshsync.Target{{Ref: "105"}}})
@@ -29,18 +36,24 @@ func TestClientSyncHandlesETagAndAuth(t *testing.T) {
 
 	c := NewClient(srv.URL, "hbk_ok", srv.Client())
 
-	resp, tag, changed, err := c.Sync(t.Context(), "")
-	if err != nil || !changed || tag != `"1.1"` || len(resp.Targets) != 1 {
-		t.Fatalf("Sync = %+v %q %v %v", resp, tag, changed, err)
+	// Nothing to compare against yet, so there is nothing to wait for.
+	first, err := c.Sync(t.Context(), "", 25*time.Second)
+	if err != nil || !first.Changed || first.ETag != `"1.1"` || len(first.Response.Targets) != 1 {
+		t.Fatalf("Sync = %+v %v", first, err)
 	}
 
-	_, tag2, changed, err := c.Sync(t.Context(), tag)
-	if err != nil || changed || tag2 != tag {
-		t.Fatalf("304 Sync = %q %v %v", tag2, changed, err)
+	same, err := c.Sync(t.Context(), first.ETag, 0)
+	if err != nil || same.Changed || same.ETag != first.ETag || same.Waits {
+		t.Fatalf("304 Sync = %+v %v", same, err)
+	}
+
+	held, err := c.Sync(t.Context(), first.ETag, 25*time.Second)
+	if err != nil || held.Changed || !held.Waits {
+		t.Fatalf("held Sync = %+v %v, want a 304 from a Headboard that waits", held, err)
 	}
 
 	bad := NewClient(srv.URL, "hbk_bad", srv.Client())
-	if _, _, _, err := bad.Sync(t.Context(), ""); !errors.Is(err, ErrUnauthorized) {
+	if _, err := bad.Sync(t.Context(), "", 0); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("bad token err = %v", err)
 	}
 }
@@ -51,7 +64,7 @@ func TestClientRefusesProtocolMismatch(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, _, _, err := NewClient(srv.URL, "hbk_ok", srv.Client()).Sync(t.Context(), ""); err == nil {
+	if _, err := NewClient(srv.URL, "hbk_ok", srv.Client()).Sync(t.Context(), "", 0); err == nil {
 		t.Fatal("accepted a newer protocol")
 	}
 }
@@ -67,7 +80,7 @@ func TestClientRefusesRedirectToHTTP(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, _, _, err := NewClient(srv.URL, "hbk_ok", srv.Client()).Sync(t.Context(), ""); err == nil {
+	if _, err := NewClient(srv.URL, "hbk_ok", srv.Client()).Sync(t.Context(), "", 0); err == nil {
 		t.Fatal("followed a redirect to http")
 	}
 }
@@ -82,7 +95,7 @@ func TestClientRefusesAnOversizedSyncBody(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, _, _, err := NewClient(srv.URL, "hbk_x", srv.Client()).Sync(t.Context(), ""); err == nil {
+	if _, err := NewClient(srv.URL, "hbk_x", srv.Client()).Sync(t.Context(), "", 0); err == nil {
 		t.Fatal("an oversized sync body was accepted")
 	}
 }

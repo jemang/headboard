@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,11 +23,15 @@ type Client struct {
 	base  string
 	token string
 	http  *http.Client
+	// Version, when set, is sent as the User-Agent, so Headboard knows what
+	// the agent runs before its first report.
+	Version string
 }
 
 func NewClient(base, token string, hc *http.Client) *Client {
 	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
+		// Longer than the longest wait a sync may ask for.
+		hc = &http.Client{Timeout: 60 * time.Second}
 	}
 
 	c := *hc
@@ -47,16 +52,40 @@ func NewClient(base, token string, hc *http.Client) *Client {
 func (c *Client) do(req *http.Request) (*http.Response, error) {
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
+	if c.Version != "" {
+		req.Header.Set("User-Agent", "headboard-agent/"+c.Version)
+	}
 
 	return c.http.Do(req)
 }
 
-// Sync asks for the desired state. changed is false on 304, in which case
-// resp is empty and newETag equals etag.
-func (c *Client) Sync(ctx context.Context, etag string) (resp sshsync.SyncResponse, newETag string, changed bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/api/ssh/agent/sync", nil)
+// waitHeader is set by a Headboard that holds a sync open until something
+// changes. An older one answers at once and must not be asked in a tight loop.
+const waitHeader = "X-Headboard-Wait"
+
+// SyncResult is one answer to a sync. Changed is false on 304, in which case
+// Response is empty and ETag is the one that was sent.
+type SyncResult struct {
+	Response sshsync.SyncResponse
+	ETag     string
+	Changed  bool
+	Waits    bool
+}
+
+// Sync asks for the desired state. With an ETag and a wait, Headboard holds
+// the request for up to that long while nothing changed: the agent sleeps in
+// the request instead of polling.
+func (c *Client) Sync(ctx context.Context, etag string, wait time.Duration) (SyncResult, error) {
+	same := SyncResult{ETag: etag}
+
+	target := c.base + "/api/ssh/agent/sync"
+	if etag != "" && wait >= time.Second {
+		target += "?wait=" + strconv.Itoa(int(wait/time.Second))
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return resp, etag, false, err
+		return same, err
 	}
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
@@ -64,30 +93,31 @@ func (c *Client) Sync(ctx context.Context, etag string) (resp sshsync.SyncRespon
 
 	res, err := c.do(req)
 	if err != nil {
-		return resp, etag, false, err
+		return same, err
 	}
 	defer res.Body.Close()
 
+	same.Waits = res.Header.Get(waitHeader) != ""
+
 	switch res.StatusCode {
 	case http.StatusNotModified:
-		return resp, etag, false, nil
+		return same, nil
 	case http.StatusUnauthorized:
-		return resp, etag, false, ErrUnauthorized
+		return same, ErrUnauthorized
 	case http.StatusOK:
 	default:
-		return resp, etag, false, fmt.Errorf("sync: %s", res.Status)
+		return same, fmt.Errorf("sync: %s", res.Status)
 	}
 
+	var resp sshsync.SyncResponse
 	if err := decodeLimited(res.Body, &resp); err != nil {
-		return resp, etag, false, fmt.Errorf("sync: %w", err)
+		return same, fmt.Errorf("sync: %w", err)
 	}
-
 	if resp.Protocol != sshsync.Protocol {
-		return sshsync.SyncResponse{}, etag, false,
-			fmt.Errorf("Headboard speaks protocol %d, this agent %d; reinstall the agent", resp.Protocol, sshsync.Protocol)
+		return same, fmt.Errorf("Headboard speaks protocol %d, this agent %d; reinstall the agent", resp.Protocol, sshsync.Protocol)
 	}
 
-	return resp, res.Header.Get("ETag"), true, nil
+	return SyncResult{Response: resp, ETag: res.Header.Get("ETag"), Changed: true, Waits: same.Waits}, nil
 }
 
 func (c *Client) Report(ctx context.Context, r sshsync.Report) error {

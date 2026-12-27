@@ -29,3 +29,21 @@ func TestLoadConfigAndValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadConfigReadsTheAllowList(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config")
+	os.WriteFile(p, []byte("url=https://hb.example\ntoken=hbk_abc\nallow_users= deploy, sysadmin ,\n"), 0o600)
+
+	c, err := LoadConfig(p)
+	if err != nil || len(c.AllowUsers) != 2 || c.AllowUsers[0] != "deploy" || c.AllowUsers[1] != "sysadmin" {
+		t.Fatalf("LoadConfig = %+v, %v", c, err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+
+	c.AllowUsers = []string{"deploy", "Not A User"}
+	if c.Validate() == nil {
+		t.Fatal("accepted a name that is not a unix user")
+	}
+}

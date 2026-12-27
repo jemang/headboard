@@ -5,14 +5,22 @@ package agent
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/jemang/headboard/internal/sshsync"
 )
 
 type Config struct {
 	URL   string
 	Token string
+	// AllowUsers, when set, are the only unix users this agent writes keys
+	// for. It is the host admin's own limit on what Headboard can reach here:
+	// with it, a Headboard that has been taken over still cannot add a key to
+	// an account outside the list. Empty means no limit.
+	AllowUsers []string
 }
 
 // LoadConfig reads the key=value file the installer writes.
@@ -36,6 +44,12 @@ func LoadConfig(path string) (Config, error) {
 			c.URL = strings.TrimRight(v, "/")
 		case "token":
 			c.Token = v
+		case "allow_users":
+			for _, u := range strings.Split(v, ",") {
+				if u = strings.TrimSpace(u); u != "" {
+					c.AllowUsers = append(c.AllowUsers, u)
+				}
+			}
 		}
 	}
 
@@ -52,6 +66,14 @@ func (c Config) Validate() error {
 
 	if !strings.HasPrefix(c.Token, "hbk_") {
 		return errors.New("token must be an hbk_ agent token")
+	}
+
+	// A misspelt name must stop the agent, not quietly allow nothing or
+	// everything.
+	for _, u := range c.AllowUsers {
+		if !sshsync.ValidUnixUser(u) {
+			return fmt.Errorf("allow_users has %q, which is not a unix user name", u)
+		}
 	}
 
 	return nil
