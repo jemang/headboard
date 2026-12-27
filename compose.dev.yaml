@@ -72,6 +72,9 @@ services:
       # Override with an https address (a reverse proxy in front of :3000) to
       # test the SSH key agent, which refuses plain http.
       HEADBOARD_PUBLIC_URL: ${HEADBOARD_PUBLIC_URL:-http://${HOST_IP:-127.0.0.1}:3000}
+      # The reverse proxy or tunnel in front of Headboard, so Activity and the
+      # sign-in limiter see the visitor's address and not the proxy's.
+      HEADBOARD_TRUSTED_PROXIES: ${HEADBOARD_TRUSTED_PROXIES:-}
       OIDC_ISSUER: http://${HOST_IP:-127.0.0.1}:9998/oidc
       OIDC_CLIENT_ID: headboard-dev
       OIDC_CLIENT_SECRET: headboard-dev-secret

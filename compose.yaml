@@ -34,6 +34,9 @@ services:
       # derived from it and must match what the provider has registered:
       # <HEADBOARD_PUBLIC_URL>/auth/callback
       HEADBOARD_PUBLIC_URL: ${HEADBOARD_PUBLIC_URL:?set HEADBOARD_PUBLIC_URL to your https URL in .env}
+      # The reverse proxy or tunnel in front of Headboard, so Activity and the
+      # sign-in limiter see the visitor's address and not the proxy's.
+      HEADBOARD_TRUSTED_PROXIES: ${HEADBOARD_TRUSTED_PROXIES:-}
       HEADBOARD_ADMIN_EMAIL: ${HEADBOARD_ADMIN_EMAIL:-admin@headboard.local}
       HEADBOARD_ADMIN_RESET: ${HEADBOARD_ADMIN_RESET:-false}
       OIDC_ISSUER: ${OIDC_ISSUER:-}

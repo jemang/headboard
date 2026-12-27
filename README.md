@@ -345,7 +345,7 @@ Each row below has its own e-mail switch on the *Account* page.
 | `headscale.recovered` | info | Headscale reachable again after a `headscale.down` | 10 min | 5 |
 | `headscale.version` | important | Headscale's version differs from the one Headboard was built for (startup check) | until resolved | 5 |
 | `node.expiring` | important | A device's node key expires within 7 days | until resolved | 20 |
-| `node.offline` | important (or info) | A tagged (server) device offline for 30 min (configurable); each episode is listed, but one device is e-mailed at most once per 6 h | until resolved | 20 |
+| `node.offline` | important (or info) | A device **marked important** offline for 30 min (configurable); each episode is listed, but one device is e-mailed at most once per 6 h. Nothing is raised for a device nobody marked, tagged or not | until resolved | 20 |
 | `preauthkey.expiring` | info | Pre-auth key expires within 3 days, or expired in the last day (used single-use keys skipped; checked hourly) | until resolved | 20 |
 | `database.size` | info | Headboard's database and its WAL above 512 MB (checked hourly) | until resolved | 2 |
 | `apikey.expiry` | important / critical | Headscale API key expiry schedule, above | until resolved | 20 |
@@ -364,12 +364,13 @@ Devices waiting to register are not visible to Headboard, so only pending accoun
 | `HEADBOARD_SMTP_FROM` | — | Required with a host, e.g. `Headboard <headboard@example.com>` |
 | `HEADBOARD_KEY_REMINDER_ALL_KEYS` | `false` | Also watch API keys other than Headboard's own. Also on the Settings page |
 | `HEADBOARD_KEY_REMINDER_INTERVAL` | `1h` | How often the keys are checked (1m–24h). Also on the Settings page |
-| `HEADBOARD_SERVER_OFFLINE_AFTER` | `30m` | How long a tagged device is offline before *Server is offline* is raised; at least `5m` |
+| `HEADBOARD_SERVER_OFFLINE_AFTER` | `30m` | How long a device marked important is offline before *Device is offline* is raised; at least `5m` |
 | `HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN` | `6h` | A device that goes offline again within this long of its last e-mail is listed in-app only; `0` e-mails every episode. Survives a restart |
 | `HEADBOARD_SERVER_OFFLINE_SEVERITY` | `important` | `important` or `info`. Info is not e-mailed unless an admin turned on info e-mail, so a real outage is then in-app only too. Also on the Settings page |
 
-Tagged laptops and desktops that sleep go offline many times a day; raise the threshold, keep the
-cooldown, or set the severity to info. A bad value in these three logs a warning and uses the default;
+Mark a device important on its page (**More → Mark as important**); only marked devices are watched,
+and they carry a star in the device list. A marked laptop that sleeps goes offline many times a day:
+raise the threshold, keep the cooldown, or set the severity to info. A bad value in these three logs a warning and uses the default;
 it never stops Headboard.
 
 ### Adding an identity provider
@@ -540,8 +541,10 @@ For an existing deployment, complete this cutover deliberately:
 ## What it does
 
 - **Dashboard.** Owners, admins, network admins and auditors land on one page with what is
-  waiting on them, device and people counts, offline servers, keys expiring within 7 days, and
-  recent activity; each card shows only what the role may see. Members land on their devices.
+  waiting on them, device and people counts, important devices that are offline, keys expiring
+  within 7 days, and recent activity, plus four charts: devices by state, activity per day for the
+  last 14 days, devices per Tailscale version and how long ago each device was seen. Each card
+  shows only what the role may see. Members land on their devices.
 - **ACL builder.** Rules, groups, tags, hosts, SSH, auto-approvers and tests as forms, plus the raw
   HuJSON. Edits are applied as RFC-6902 patches to the document's syntax tree, so **comments and
   layout outside the field you changed stay byte-identical**. Nothing saves without showing the
