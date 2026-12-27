@@ -22,8 +22,7 @@ import (
 	"github.com/jemang/headboard/internal/usermerge"
 )
 
-// Thresholds. Constants rather than settings: they are the defaults the
-// README documents, and nobody has asked to tune them.
+// Thresholds. Constants rather than settings: nobody has asked to tune them.
 const (
 	FailedLoginThreshold = 5
 	FailedLoginWindow    = 10 * time.Minute
