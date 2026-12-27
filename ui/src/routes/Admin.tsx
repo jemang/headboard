@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { registrationDoneMessage, registrationIdHint } from '../lib/formHints'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, ensureSudo, sudoActive, type Account, type Device, type Me, type Role, type TailnetUser } from '../lib/api'
@@ -61,6 +61,15 @@ export function People({ me }: { me: Me }) {
   const [newUser, setNewUser] = useState<string | null>(null)
   usePageAction({ 'new-user': () => setNewUser('') })
   const [selectedUserID, setSelectedUserID] = useState<number | null>(null)
+  // /people?user=<id> opens that user (a device's owner links here); the
+  // parameter is then dropped so closing the sheet does not reopen it.
+  const userParam = search.get('user')
+  useEffect(() => {
+    if (!userParam) return
+    const id = Number(userParam)
+    if (Number.isInteger(id) && id > 0) setSelectedUserID(id)
+    navigate('/people', { replace: true })
+  }, [userParam, navigate])
   const [userQuery, setUserQuery] = useState('')
   const [userFilter, setUserFilter] = useState<UserFilter>('all')
   const [deleteTarget, setDeleteTarget] = useState<TailnetUser | null>(null)

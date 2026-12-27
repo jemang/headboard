@@ -22,7 +22,7 @@ import { useHashScroll } from '../lib/useHashScroll'
 import { FlipStatus } from '../components/FlipStatus'
 import { Tip } from '../components/Tip'
 import { Tabs } from '../components/Tabs'
-import { Laptop, Search, Trash2, Pencil, TimerReset, Check, X, Tag, ArrowRightLeft, TriangleAlert, Star, StarOff } from 'lucide-react'
+import { Laptop, Search, Trash2, Pencil, TimerReset, Check, X, Tag, ArrowRightLeft, TriangleAlert, Star, StarOff, UserRound, ChevronRight } from 'lucide-react'
 import { cn } from '../lib/cn'
 import { expiresIn } from '../lib/dashboard'
 import { clientVersionIssue, shortVersion, type ClientVersionIssue } from '../lib/clientVersion'
@@ -759,6 +759,8 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
 
   const d = device.data
   const canManage = me.capabilities.includes('manage:devices')
+  // People is where a user is opened; only roles that have that page get the link.
+  const canOpenPeople = me.capabilities.includes('manage:users')
 
   // Arrived from "advertises a route" in the needs list: show the routing section.
   useEffect(() => {
@@ -805,34 +807,60 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
       {device.error && <ErrorNote error={device.error} />}
       {d && (
         <div className="space-y-6">
-          <dl className="grid grid-cols-2 gap-3 text-sm">
-            <Field label="Owner">{d.owner ?? 'tagged device'}</Field>
-            <Field label="Hostname" wide><code className="break-all font-mono text-xs">{d.hostname}</code></Field>
-            <Field label="Node ID"><code className="font-mono text-xs">{d.id}</code></Field>
-            <Field label="Status">
-              <Status ok={d.online} label={d.online ? 'online' : 'offline'} />
-            </Field>
-            <Field label="Addresses" wide>
-              <span className="flex flex-wrap gap-1">
+          {/* One row per fact, label left and value right, so the eye runs down
+              one column. The owner opens their page on People. */}
+          <dl className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-1 text-sm shadow-card">
+            <DetailRow term="Owner">
+              {!d.owner ? (
+                <span className="text-muted-foreground">none: a tagged device</span>
+              ) : canOpenPeople && d.ownerId != null ? (
+                <Link
+                  to={`/people?user=${d.ownerId}`}
+                  aria-label={`Open ${d.owner} on People`}
+                  className="group inline-flex min-h-11 max-w-full items-center gap-1.5 font-medium text-accent-700 underline-offset-4 hover:underline md:min-h-0 dark:text-accent-400"
+                >
+                  <UserRound aria-hidden className="size-4 shrink-0" strokeWidth={1.5} />
+                  <span className="truncate">{d.owner}</span>
+                  <ChevronRight aria-hidden className="size-4 shrink-0 opacity-60 transition-opacity group-hover:opacity-100" strokeWidth={1.5} />
+                </Link>
+              ) : (
+                <span className="break-all">{d.owner}</span>
+              )}
+            </DetailRow>
+            <DetailRow term="Status">
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <Status ok={d.online} label={d.online ? 'online' : d.expired ? 'offline, key expired' : 'offline'} />
+                {!d.online && (
+                  <span className="text-xs text-muted-foreground">
+                    {d.lastSeen ? <span title={new Date(d.lastSeen).toLocaleString()}>last seen {lastSeen(d)}</span> : 'never seen'}
+                  </span>
+                )}
+              </span>
+            </DetailRow>
+            <DetailRow term="Addresses">
+              <span className="-mx-1 flex flex-wrap gap-x-1">
                 {d.ips.map((ip) => <Mono key={ip} value={ip} />)}
               </span>
-            </Field>
-            <Field label="Tags">
+            </DetailRow>
+            <DetailRow term="Hostname"><code className="break-all font-mono text-xs">{d.hostname}</code></DetailRow>
+            <DetailRow term="Tags">
               {(d.tags ?? []).length > 0 ? (
                 <span className="flex flex-wrap gap-1">
                   {d.tags?.map((tag) => <Badge key={tag} tone="accent">{tag}</Badge>)}
                 </span>
-              ) : '—'}
-            </Field>
-            <Field label="Last seen">
-              {d.online ? 'now' : d.lastSeen ? <span title={new Date(d.lastSeen).toLocaleString()}>{lastSeen(d)}</span> : '—'}
-            </Field>
+              ) : <span className="text-muted-foreground">none</span>}
+            </DetailRow>
             {d.clientVersion && (
-              <Field label="Tailscale" wide={clientVersionIssue(d.clientVersion, health.data?.headscaleServerVersion) !== null}>
+              <DetailRow term="Tailscale">
                 <ClientVersion d={d} server={health.data?.headscaleServerVersion} explain />
-              </Field>
+              </DetailRow>
             )}
-            <Field label="Offline alert">
+            <DetailRow term="Key expiry">
+              {d.expiry ? (
+                <span title={new Date(d.expiry).toLocaleString()}>{d.expired ? 'expired' : expiresIn(d.expiry, Date.now())}</span>
+              ) : 'never expires'}
+            </DetailRow>
+            <DetailRow term="Offline alert">
               {d.important ? (
                 <span className="inline-flex items-center gap-1.5">
                   <Star aria-hidden className="size-3.5 text-warn" strokeWidth={1.75} />
@@ -841,12 +869,8 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
               ) : (
                 <span className="text-muted-foreground">off</span>
               )}
-            </Field>
-            <Field label="Key expiry">
-              {d.expiry ? (
-                <span title={new Date(d.expiry).toLocaleString()}>{d.expired ? 'expired' : expiresIn(d.expiry, Date.now())}</span>
-              ) : 'never expires'}
-            </Field>
+            </DetailRow>
+            <DetailRow term="Node ID"><code className="font-mono text-xs">{d.id}</code></DetailRow>
           </dl>
 
           {routing && canManage && (routing.exit.state !== 'none' || routing.subnets.length > 0) && (
@@ -1364,11 +1388,11 @@ function RuleList({ rules, empty }: { rules: EffectiveRule[]; empty: string }) {
   )
 }
 
-function Field({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
+function DetailRow({ term, children }: { term: string; children: React.ReactNode }) {
   return (
-    <div className={cn('min-w-0', wide && 'col-span-2')}>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5">{children}</dd>
+    <div className="grid grid-cols-[6.5rem_1fr] items-center gap-3 px-3 py-2.5">
+      <dt className="text-xs text-muted-foreground">{term}</dt>
+      <dd className="min-w-0">{children}</dd>
     </div>
   )
 }
