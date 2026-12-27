@@ -605,12 +605,33 @@ Things to know:
 - To retire an agent, unbind its servers and wait for *Clearing* to finish, then
   revoke it. A forced revoke leaves keys behind and shows the commands to remove
   them by hand.
-- `headboard-agent update` (as root) fetches the agent from the Headboard it is
-  configured for and restarts the service. `headboard-agent uninstall` first
-  removes every key block it wrote and has Headboard delete the agent, then
-  removes the binary, its token and the service. If a block cannot be removed
-  (a stopped container, say) it stops and changes nothing; `--force` removes
-  the agent anyway and leaves the keys for Headboard's revoke cleanup.
+- The agent sleeps while nothing changes. It holds one request open to
+  Headboard and is answered the moment a key, person or host of its own
+  changes, so a removal reaches the server in about a second. While idle it
+  runs nothing on the host: no `pct` calls and no reports. It looks at
+  everything again once an hour, and while someone has *SSH access* open, so a
+  new container still turns up for approval.
+- The service runs with resource limits (`Nice`, `CPUQuota=50%`,
+  `MemoryMax=512M`, low-priority I/O), so it cannot compete with the host's own
+  work.
+- `headboard-agent status` (as root) prints the version, the Headboard it talks
+  to, when it last got an answer, when it last checked keys and the last error.
+- To limit what Headboard can reach on one host, add
+  `allow_users=deploy,sysadmin` to `/etc/headboard-agent/config` and restart the
+  service. The agent then writes keys only for those unix users and refuses
+  every other, whatever Headboard asks. Keys already written for a user you
+  leave out stay until that row is removed in Headboard.
+- A row shows how many keys an account holds that Headboard did not write.
+  Headboard never removes those.
+- An agent that is behind is marked on *SSH access* › *Agents*; *Update agent*
+  in its menu has it fetch the new agent and restart. `headboard-agent update`
+  (as root) does the same on the host: it fetches the agent from the Headboard
+  it is configured for, refreshes the service unit and restarts the service.
+- `headboard-agent uninstall` first removes every key block it wrote and has
+  Headboard delete the agent, then removes the binary, its token and the
+  service. If a block cannot be removed (a stopped container, say) it stops and
+  changes nothing; `--force` removes the agent anyway and leaves the keys for
+  Headboard's revoke cleanup.
 - IPv4 servers and LXC containers only for now. VMs, which would need the guest
   agent, are not supported.
 
