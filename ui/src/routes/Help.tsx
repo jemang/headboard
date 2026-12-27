@@ -8,6 +8,7 @@ import { operatorCommand } from '../lib/operatorCommand'
 import { serverRegistrationCommand } from '../lib/serverRegistrationCommand'
 import { TagSelector } from '../components/TagSelector'
 import { policyQuery } from '../lib/policyQuery'
+import { headboardUrl, insecureInstallUrl, sshAgentInstallCommand } from '../lib/sshAccess'
 
 /** Headboard's own ideas, one line each: what the rest of the app assumes you know. */
 const HOW: [string, string][] = [
@@ -153,7 +154,55 @@ export function Help({ capabilities }: { capabilities: string[] }) {
           </CommandCard>
         </div>
       </Section>
+
+      {capabilities.includes('manage:ssh') && <SshKeyAgent />}
     </div>
+  )
+}
+
+const LINK = 'text-accent-700 underline underline-offset-2 dark:text-accent-400'
+
+/** The agent that writes SSH keys runs on other machines: how it gets there and stays current. */
+function SshKeyAgent() {
+  const health = useQuery({ queryKey: ['health'], queryFn: api.health })
+  const running = health.data?.version.replace(/^v/, '')
+  const url = headboardUrl()
+  const sshAccess = <Link to="/ssh" className={LINK}>SSH access</Link>
+
+  return (
+    <Section title="SSH key agent" actions={<span className="text-xs text-muted-foreground">runs on your servers</span>}>
+      <div className="grid gap-3 xl:grid-cols-2">
+        <StepsCard
+          title="Install the agent"
+          description="One agent per Proxmox host or plain server. It writes the SSH keys you assign."
+          note="On a Proxmox host the agent reaches every container through pct; on a plain server it manages only that machine. It never creates unix accounts, and Headboard must be reached over https."
+          steps={[
+            { text: <>On {sshAccess}, under Agents, choose Add agent and name it. Its token is shown once.</> },
+            {
+              text: 'Run this as root on the host. It installs the agent as a service and asks for the token.',
+              command: insecureInstallUrl(url) ? '' : sshAgentInstallCommand(url),
+              label: 'agent install command',
+              hint: 'Headboard is not reached over https here, and the installer refuses plain http.',
+            },
+            { text: <>Back on {sshAccess}, approve the server the agent reports, then add unix users and people.</> },
+          ]}
+        />
+        <StepsCard
+          title="Update the agent"
+          description={running ? `This Headboard runs v${running}. Agents should match it.` : 'Agents should run the same version as Headboard.'}
+          note="The agent is downloaded from this Headboard, so update Headboard first: an agent always updates to the version Headboard runs."
+          steps={[
+            { text: <>On {sshAccess}, an agent that is behind is marked “agent … ≠ Headboard”.</> },
+            {
+              text: 'Run this as root on that host. It fetches the agent from this Headboard and restarts the service.',
+              command: 'headboard-agent update',
+              label: 'agent update command',
+            },
+            { text: 'Check the version it runs now.', command: 'headboard-agent version', label: 'agent version command' },
+          ]}
+        />
+      </div>
+    </Section>
   )
 }
 
@@ -188,12 +237,66 @@ export function CommandCard({
         <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>
       </div>
       {children}
-      {command ? (
-        <div className="flex items-center gap-2 rounded-md bg-surface-2 px-2 py-1.5">
-          <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-xs">{command}</code>
-          <Mono compact label={/command$/i.test(title) ? title.toLowerCase() : `${title.toLowerCase()} command`} value={command} className="shrink-0" />
-        </div>
-      ) : <p className="text-xs text-muted-foreground">{pending ? 'Loading the Headscale address…' : emptyHint}</p>}
+      {command
+        ? <CommandRow command={command} label={/command$/i.test(title) ? title.toLowerCase() : `${title.toLowerCase()} command`} />
+        : <p className="text-xs text-muted-foreground">{pending ? 'Loading the Headscale address…' : emptyHint}</p>}
+    </article>
+  )
+}
+
+function CommandRow({ command, label }: { command: string; label: string }) {
+  return (
+    <div className="flex items-center gap-2 rounded-md bg-surface-2 px-2 py-1.5">
+      <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-xs">{command}</code>
+      <Mono compact label={label} value={command} className="shrink-0" />
+    </div>
+  )
+}
+
+interface Step {
+  text: ReactNode
+  /** Absent for a step done in Headboard; empty when the command cannot be given. */
+  command?: string
+  /** Names the copy button. */
+  label?: string
+  /** Shown in place of an empty command. */
+  hint?: string
+}
+
+/** Commands that only make sense in order, so they are numbered in one card. */
+function StepsCard({
+  title,
+  description,
+  note,
+  steps,
+}: {
+  title: string
+  description: string
+  note: ReactNode
+  steps: Step[]
+}) {
+  return (
+    <article className="min-w-0 space-y-3 rounded-lg border border-border bg-surface-0 p-3">
+      <div>
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold">
+          {title}
+          <Tip label={`About ${title.toLowerCase()}`} content={note} />
+        </h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>
+      </div>
+      <ol role="list" className="space-y-3">
+        {steps.map((step, i) => (
+          <li key={i} className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-2">
+            <span aria-hidden className="font-mono text-xs leading-5 text-muted-foreground tabular-nums">{i + 1}.</span>
+            <div className="min-w-0 space-y-1.5">
+              <p className="text-sm">{step.text}</p>
+              {step.command
+                ? <CommandRow command={step.command} label={step.label ?? `step ${i + 1} command`} />
+                : step.command === '' && step.hint && <p className="text-xs text-muted-foreground">{step.hint}</p>}
+            </div>
+          </li>
+        ))}
+      </ol>
     </article>
   )
 }
