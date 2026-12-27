@@ -426,7 +426,14 @@ func TestNodeExpiryRoutesAndOfflineServers(t *testing.T) {
 	userLaptop := node(6, "desk")
 	userLaptop.IsOnline, userLaptop.LastSeen = &offline, &seen
 
-	r.tn.snap = &tailnet.Snapshot{PolicySHA256: "a", Nodes: []types.Node{expiring, fine, router, server, blip, userLaptop}}
+	// db and web are marked important, and so is the laptop "desk"; the
+	// tagged-but-unmarked "quiet" must stay silent however long it is off.
+	quiet := node(8, "quiet")
+	quiet.Tags = []string{"tag:server"}
+	quiet.IsOnline, quiet.LastSeen = &offline, &seen
+	r.src.Important = func(context.Context) (map[uint64]bool, error) { return map[uint64]bool{4: true, 5: true}, nil }
+
+	r.tn.snap = &tailnet.Snapshot{PolicySHA256: "a", Nodes: []types.Node{expiring, fine, router, server, blip, userLaptop, quiet}}
 	r.src.Check(t.Context())
 	r.src.Check(t.Context())
 
@@ -443,7 +450,7 @@ func TestNodeExpiryRoutesAndOfflineServers(t *testing.T) {
 	if e := got[KindRoutesPending]; !strings.Contains(e.Body, "It asks to be an exit node.") || e.Severity != notify.Important {
 		t.Errorf("routes = %+v", e)
 	}
-	if e := got[KindServerOffline]; e.Title != "Server db is offline" {
+	if e := got[KindServerOffline]; e.Title != "Device db is offline" {
 		t.Errorf("offline = %+v", e)
 	}
 
@@ -758,6 +765,7 @@ func TestServerOfflineThresholdAndMailCooldownAreSettings(t *testing.T) {
 	laptop.Tags = []string{"tag:server"}
 	laptop.IsOnline, laptop.LastSeen = &offline, &seen
 	r.tn.snap = &tailnet.Snapshot{PolicySHA256: "a", Nodes: []types.Node{laptop}}
+	r.src.Important = func(context.Context) (map[uint64]bool, error) { return map[uint64]bool{7: true}, nil }
 
 	// 45 minutes offline is past the 30m default
 	r.src.Check(t.Context())
@@ -792,6 +800,7 @@ func TestServerOfflineCanBeInfo(t *testing.T) {
 		r := newRig(t)
 		setting := tt.setting
 		r.src.ServerOfflineSeverity = func() string { return setting }
+		r.src.Important = func(context.Context) (map[uint64]bool, error) { return map[uint64]bool{8: true}, nil }
 		seen := r.clock.Add(-2 * time.Hour)
 		offline := false
 		n := node(8, "desk-pc")
@@ -849,5 +858,51 @@ func TestServerOfflineIsListedUnderItsConfiguredSeverity(t *testing.T) {
 	SetServerOfflineSeverity(notify.Info)
 	if k, _ := LookupKind(KindServerOffline); k.Severity != notify.Info {
 		t.Errorf("info %s", k.Severity)
+	}
+}
+
+// An alert raised by an earlier run of the process is still open in the
+// database. If its cause went away while the process was down, or the rule
+// that raised it changed, the first pass must close it: nothing else will.
+func TestAlertsOpenBeforeARestartAreSettled(t *testing.T) {
+	r := newRig(t)
+	seen := r.clock.Add(-2 * time.Hour)
+	offline := false
+	still := node(4, "db")
+	still.IsOnline, still.LastSeen = &offline, &seen
+	back := node(5, "web")
+	on := true
+	back.IsOnline = &on
+
+	r.src.Important = func(context.Context) (map[uint64]bool, error) { return map[uint64]bool{4: true, 5: true}, nil }
+	reads := 0
+	r.src.OpenKeys = func(context.Context) ([]string, error) {
+		reads++
+
+		return []string{KindServerOffline + ":4", KindServerOffline + ":5", KindServerOffline + ":9"}, nil
+	}
+	r.tn.snap = &tailnet.Snapshot{PolicySHA256: "a", Nodes: []types.Node{still, back}}
+	r.src.Check(t.Context())
+	r.src.Check(t.Context())
+
+	// db is still offline: its open alert stands and is not raised a second time.
+	for _, e := range r.notes.got {
+		if e.Kind == KindServerOffline {
+			t.Errorf("raised again: %+v", e)
+		}
+	}
+	// web came back, and device 9 no longer exists: both are closed, once.
+	want := map[string]bool{KindServerOffline + ":5": true, KindServerOffline + ":9": true}
+	for _, k := range r.notes.resolved {
+		if !want[k] {
+			t.Errorf("resolved %q, which should stay open or was resolved twice", k)
+		}
+		delete(want, k)
+	}
+	if len(want) != 0 {
+		t.Errorf("left open: %v", want)
+	}
+	if reads != 1 {
+		t.Errorf("open keys read %d times, want once", reads)
 	}
 }

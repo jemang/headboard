@@ -203,6 +203,19 @@ func setAccountAdmission(ctx context.Context, deps Deps, id int64, admission sto
 		return store.User{}, huma.Error404NotFound("no such account")
 	}
 
+	// Rejecting an account signs it out of everything, so an owner's
+	// admission is an owner's decision, like their role and their passkeys.
+	// Without this an admin could shut out every owner above them.
+	if before.Role == store.RoleOwner && !p.Can(auth.CapManageOwners) {
+		return store.User{}, huma.Error403Forbidden("only an owner can change owners")
+	}
+
+	// Nobody shuts themselves out: with the check above, this also means the
+	// owner who rejects another owner is still there afterwards.
+	if before.ID == p.User.ID && admission == store.AdmissionRejected {
+		return store.User{}, huma.Error409Conflict("you cannot reject your own account")
+	}
+
 	updated, err := deps.Store.SetAdmission(ctx, id, admission)
 	if err != nil {
 		return store.User{}, statusFor(err, "could not change account admission")
@@ -227,6 +240,7 @@ func audit(ctx context.Context, deps Deps, p auth.Principal, action, targetType 
 		Before:      mustJSON(before),
 		After:       mustJSON(after),
 		IP:          p.IP,
+		UserAgent:   p.UserAgent,
 	}
 
 	if err := deps.Store.Audit(ctx, entry); err != nil {

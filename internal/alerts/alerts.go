@@ -154,8 +154,16 @@ type Sources struct {
 	Versions VersionSource
 	// DatabaseSize reports the database's size on disk; nil skips the check.
 	DatabaseSize func() (int64, error)
-	// ServerOfflineAfter is how long a tagged device must be offline before
-	// it is reported; zero is the ServerOfflineAfter default.
+	// OpenKeys lists the dedupe keys of notifications still open. It is read
+	// once, on the first pass, so that a condition that went away while the
+	// process was down (or under an older rule) is settled, not left open for
+	// good. Nil keeps the old behaviour: only what this process raised.
+	OpenKeys func(ctx context.Context) ([]string, error)
+	// Important lists the devices an admin marked important; only those are
+	// reported when they stay offline. Nil means none are.
+	Important func(ctx context.Context) (map[uint64]bool, error)
+	// ServerOfflineAfter is how long an important device must be offline
+	// before it is reported; zero is the ServerOfflineAfter default.
 	ServerOfflineAfter time.Duration
 	// ServerOfflineSeverity is asked each pass (the server-offline severity
 	// setting): notify.Important (also when nil or empty) or notify.Info,
@@ -177,8 +185,10 @@ type Sources struct {
 	failures map[string][]time.Time
 	// skipLogged is the reason last logged per duplicate name, so a skipped
 	// automatic merge is logged once, not on every pass.
-	skipLogged   map[string]string
-	raised       map[string]bool
+	skipLogged map[string]string
+	raised     map[string]bool
+	// seeded is set once raised holds what was open before this process started.
+	seeded       bool
 	downSince    time.Time
 	downNotified time.Time
 	testedSHA    string
@@ -274,6 +284,31 @@ func (s *Sources) raise(ctx context.Context, e notify.Event) {
 	if !seen {
 		s.notify(ctx, e)
 	}
+}
+
+// seedOpen loads what was open before this process started into raised, once.
+// A failed read is tried again on the next pass.
+func (s *Sources) seedOpen(ctx context.Context) {
+	s.mu.Lock()
+	done := s.seeded || s.OpenKeys == nil
+	s.mu.Unlock()
+	if done {
+		return
+	}
+
+	keys, err := s.OpenKeys(ctx)
+	if err != nil {
+		s.Log.Warn("alerts: could not read the open notifications; older ones stay open this pass", "err", err)
+
+		return
+	}
+
+	s.mu.Lock()
+	for _, k := range keys {
+		s.raised[k] = true
+	}
+	s.seeded = true
+	s.mu.Unlock()
 }
 
 // settle resolves every raised condition under prefix that is not in still.

@@ -30,7 +30,7 @@ var kinds = []KindInfo{
 	{KindPolicyTests, "Policy tests failing", "The policy's tests or sshTests fail against the live tailnet.", notify.Critical},
 	{KindPasskeyClone, "Possible copied passkey", "A passkey sign-in was refused because its signature counter went backwards.", notify.Critical},
 
-	{KindServerOffline, "Server offline", "A tagged device has been offline longer than the threshold (30 minutes by default).", notify.Important},
+	{KindServerOffline, "Important device offline", "A device marked important has been offline longer than the threshold (30 minutes by default).", notify.Important},
 	{KindRoutesPending, "Routes waiting for approval", "A device advertises subnet routes or an exit node that are not approved.", notify.Important},
 	{KindNodeExpiring, "Device key expiring", "A device's node key expires within 7 days.", notify.Important},
 	{KindVersionMismatch, "Headscale version differs", "Headscale runs a version other than the one Headboard was built for.", notify.Important},

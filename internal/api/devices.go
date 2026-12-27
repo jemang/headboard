@@ -46,6 +46,30 @@ type Device struct {
 	// Mine is true when the caller owns this device, so the UI can show the
 	// self-service actions without a second request.
 	Mine bool `json:"mine"`
+
+	// Important is set by an admin on the device's page: only an important
+	// device is reported when it stays offline.
+	Important bool `json:"important,omitempty"`
+}
+
+// importantDevices is the set of marked devices, empty when it cannot be
+// read: a device list that fails over a flag would be worse than a list
+// without the flag.
+func importantDevices(ctx context.Context, deps Deps) map[uint64]bool {
+	if deps.Store == nil {
+		return nil
+	}
+
+	set, err := deps.Store.ImportantDevices(ctx)
+	if err != nil {
+		if deps.Log != nil {
+			deps.Log.Warn("could not read the important devices", "err", err)
+		}
+
+		return nil
+	}
+
+	return set
 }
 
 type devicesOutput struct {
@@ -101,12 +125,16 @@ func init() {
 			out.Body.ClientVersions = snap.ClientVersions
 			out.Body.Devices = []Device{}
 
+			important := importantDevices(ctx, deps)
+
 			for _, n := range snap.Nodes {
 				if !visible(p, n, snap) {
 					continue
 				}
 
-				out.Body.Devices = append(out.Body.Devices, toDevice(n, p))
+				d := toDevice(n, p)
+				d.Important = important[d.ID]
+				out.Body.Devices = append(out.Body.Devices, d)
 			}
 
 			return out, nil
@@ -124,7 +152,10 @@ func init() {
 				return nil, err
 			}
 
-			return &deviceOutput{Body: toDevice(node, p)}, nil
+			d := toDevice(node, p)
+			d.Important = importantDevices(ctx, deps)[d.ID]
+
+			return &deviceOutput{Body: d}, nil
 		})
 	})
 }

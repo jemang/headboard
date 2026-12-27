@@ -238,6 +238,30 @@ func nullIf(ok bool, v string) any {
 	return v
 }
 
+// OpenNotificationKeys lists the dedupe keys of notifications that are still
+// open, so a restarted process knows what it had raised.
+func (s *Store) OpenNotificationKeys(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT DISTINCT dedupe_key FROM notifications WHERE resolved_at IS NULL AND dedupe_key <> ''`)
+	if err != nil {
+		return nil, fmt.Errorf("listing open notifications: %w", err)
+	}
+	defer rows.Close()
+
+	var out []string
+
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, fmt.Errorf("scanning an open notification: %w", err)
+		}
+
+		out = append(out, key)
+	}
+
+	return out, rows.Err()
+}
+
 // ResolveNotifications closes every open notification with this dedupe key.
 // It reports how many were open.
 func (s *Store) ResolveNotifications(ctx context.Context, dedupeKey string, now time.Time) (int64, error) {

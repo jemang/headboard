@@ -19,6 +19,7 @@ import (
 // Check runs one pass over the maintenance sources.
 func (s *Sources) Check(ctx context.Context) {
 	s.init()
+	s.seedOpen(ctx)
 	now := s.now()
 
 	s.connection(ctx, now)
@@ -243,6 +244,20 @@ func nodeName(n types.Node) string {
 func (s *Sources) nodes(ctx context.Context, nodes []types.Node, now time.Time) {
 	still := map[string]bool{}
 
+	// Which devices to watch. If the list cannot be read, the offline check
+	// is skipped whole this pass: nothing is raised, and nothing open is
+	// settled as "back online" on the strength of an empty list.
+	important, watching := map[uint64]bool{}, true
+	if s.Important != nil {
+		list, err := s.Important(ctx)
+		if err != nil {
+			s.Log.Warn("could not read the important devices; skipping the offline check", "err", err)
+			watching = false
+		} else {
+			important = list
+		}
+	}
+
 	for _, n := range nodes {
 		id := strconv.FormatUint(uint64(n.ID), 10)
 		link := "/devices?device=" + id
@@ -276,19 +291,23 @@ func (s *Sources) nodes(ctx context.Context, nodes []types.Node, now time.Time) 
 		}
 
 		online := n.IsOnline != nil && *n.IsOnline
-		if n.IsTagged() && !online && n.LastSeen != nil && now.Sub(*n.LastSeen) >= s.serverOfflineAfter() {
+		if watching && important[uint64(n.ID)] && !online && n.LastSeen != nil && now.Sub(*n.LastSeen) >= s.serverOfflineAfter() {
 			key := KindServerOffline + ":" + id
 			still[key] = true
 			s.raise(ctx, notify.Event{
 				Kind: KindServerOffline, Severity: s.serverOfflineSeverity(),
-				Title: "Server " + nodeName(n) + " is offline",
-				Body:  "Last seen " + n.LastSeen.UTC().Format("2006-01-02 15:04 MST") + ". Tagged devices are servers, which are expected to stay online.",
+				Title: "Device " + nodeName(n) + " is offline",
+				Body:  "Last seen " + n.LastSeen.UTC().Format("2006-01-02 15:04 MST") + ". It is marked important on its device page, so you are told when it stays offline.",
 				Link:  link, DedupeKey: key,
 			})
 		}
 	}
 
-	for _, prefix := range []string{KindNodeExpiring + ":", KindRoutesPending + ":", KindServerOffline + ":"} {
+	prefixes := []string{KindNodeExpiring + ":", KindRoutesPending + ":"}
+	if watching {
+		prefixes = append(prefixes, KindServerOffline+":")
+	}
+	for _, prefix := range prefixes {
 		s.settle(ctx, prefix, still)
 	}
 }

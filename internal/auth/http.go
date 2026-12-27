@@ -192,7 +192,7 @@ func (a *Auth) record(r *http.Request, userID *int64, label, action string, deta
 
 	if err := a.store.Audit(r.Context(), store.AuditEntry{
 		ActorUserID: userID, ActorLabel: label, Action: action,
-		TargetType: "session", After: after, IP: clientKey(r),
+		TargetType: "session", After: after, IP: clientKey(r), UserAgent: ClientAgent(r),
 	}); err != nil {
 		log.Error("audit write failed", "action", action, "err", err)
 	}
@@ -220,6 +220,24 @@ func clientKey(r *http.Request) string {
 	}
 
 	return host
+}
+
+// ClientAgent is the request's User-Agent for the audit log: printable
+// characters only and at most 300 of them. The header is whatever the client
+// chose to send, so it is kept as a description, never trusted or parsed here.
+func ClientAgent(r *http.Request) string {
+	var b strings.Builder
+
+	for _, c := range r.UserAgent() {
+		if b.Len() >= 300 {
+			break
+		}
+		if c >= ' ' && c != 0x7f {
+			b.WriteRune(c)
+		}
+	}
+
+	return strings.TrimSpace(b.String())
 }
 
 // sentence turns an error's text into what the sign-in form shows: Go error
@@ -266,7 +284,7 @@ func (a *Auth) appPath(p string) string {
 func (a *Auth) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if u, ok := a.CurrentUser(r.Context()); ok {
-			p := Principal{User: u, IP: clientKey(r)}
+			p := Principal{User: u, IP: clientKey(r), UserAgent: ClientAgent(r)}
 			// Only a live grant reaches handlers; an expired one reads as none.
 			p.SudoUntil = a.sudoUntil(r.Context(), u.ID)
 			p.ReauthAt = a.sessionTime(r.Context(), sessionKeyReauthAt)

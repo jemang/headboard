@@ -107,8 +107,8 @@ type Config struct {
 	ServerOffline ServerOffline
 }
 
-// ServerOffline tunes the notification for a tagged device that went
-// offline. Tagged laptops sleep, so both values can be raised.
+// ServerOffline tunes the notification for a device marked important that
+// went offline. A marked laptop sleeps, so both values can be raised.
 type ServerOffline struct {
 	// After is how long the device must be offline before it is reported
 	// (HEADBOARD_SERVER_OFFLINE_AFTER, default 30m, at least 5m).

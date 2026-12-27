@@ -313,6 +313,8 @@ func run() error {
 		DatabaseSize: func() (int64, error) {
 			return databaseSize(store.Path(cfg.DatabaseURL))
 		},
+		Important:             st.ImportantDevices,
+		OpenKeys:              st.OpenNotificationKeys,
 		ServerOfflineAfter:    cfg.ServerOffline.After,
 		ServerOfflineSeverity: func() string { return sets.String(settings.ServerOfflineSeverity) },
 		AutoMergeEnabled:      func() bool { return sets.Bool(settings.AutoMergeUsers) },

@@ -115,6 +115,9 @@ type Principal struct {
 	User store.User
 	// IP is the client address, recorded with every change the caller makes.
 	IP string
+	// UserAgent is the caller's browser and system as the request reported
+	// them, recorded beside the address.
+	UserAgent string
 	// SudoUntil is when this session's sudo ends; zero when it is not on.
 	SudoUntil time.Time
 	// ReauthAt is when the caller last re-authenticated at the identity

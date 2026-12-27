@@ -21,17 +21,20 @@ type AuditEntry struct {
 	Before      json.RawMessage `json:"before,omitempty"`
 	After       json.RawMessage `json:"after,omitempty"`
 	IP          string          `json:"ip,omitempty"`
-	CreatedAt   time.Time       `json:"createdAt"`
+	// UserAgent is the caller's User-Agent header, as sent; empty for the
+	// CLI, agents and rows older than the column.
+	UserAgent string    `json:"userAgent,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // Audit records a mutation.
 func (s *Store) Audit(ctx context.Context, e AuditEntry) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO audit_log (actor_user_id, actor_label, action, target_type,
-		                       target_id, target_label, before, after, ip)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                       target_id, target_label, before, after, ip, user_agent)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.ActorUserID, e.ActorLabel, e.Action, e.TargetType, e.TargetID, e.TargetLabel,
-		nullJSON(e.Before), nullJSON(e.After), e.IP,
+		nullJSON(e.Before), nullJSON(e.After), e.IP, e.UserAgent,
 	)
 	if err != nil {
 		return fmt.Errorf("writing audit entry: %w", err)
@@ -69,9 +72,21 @@ type AuditFilter struct {
 	// category can span several action families.
 	Prefixes []string
 	// Actor matches actor_label exactly: an email, "cli" or "agent:<name>".
-	Actor  string
-	Limit  int
-	Before int64
+	Actor string
+	// Search keeps rows whose actor, action, target label, address or
+	// browser contains this text. Case-insensitive for ASCII and literal: % and _ match themselves.
+	Search string
+	// MaskFailedSignIns is for a caller who sees the address of a failed
+	// sign-in masked: Actor and Search then never match that address, or a
+	// hit would confirm what the mask hides.
+	MaskFailedSignIns bool
+	Limit             int
+	Before            int64
+}
+
+// likeContains is s as a LIKE pattern for "contains s", for use with ESCAPE '\'.
+func likeContains(s string) string {
+	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s) + "%"
 }
 
 // ListAudit returns entries newest first, keyset-paginated on id.
@@ -82,9 +97,16 @@ func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, err
 
 	// The prefixes come from a fixed server-side list, but they are still
 	// bound, never spliced; only the count of placeholders is built here.
+	masked := 0
+	if f.MaskFailedSignIns {
+		masked = 1
+	}
+	like := likeContains(f.Search)
 	prefixes, args := "", []any{
 		f.Action, f.Action, f.TargetType, f.TargetType,
-		f.TargetID, f.TargetID, f.Actor, f.Actor, f.Before, f.Before,
+		f.TargetID, f.TargetID, f.Actor, f.Actor, masked,
+		f.Search, like, like, like, like, like, masked,
+		f.Before, f.Before,
 	}
 	if len(f.Prefixes) > 0 {
 		parts := make([]string, len(f.Prefixes))
@@ -98,12 +120,17 @@ func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, err
 
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, actor_user_id, actor_label, action, target_type, target_id,
-		       target_label, before, after, ip, created_at
+		       target_label, before, after, ip, user_agent, created_at
 		FROM audit_log
 		WHERE (? = '' OR action = ?)
 		  AND (? = '' OR target_type = ?)
 		  AND (? = '' OR target_id = ?)
-		  AND (? = '' OR actor_label = ?)
+		  AND (? = '' OR (actor_label = ? AND (? = 0 OR action <> 'auth.login_failed')))
+		  AND (? = '' OR action LIKE ? ESCAPE '\'
+		       OR target_label LIKE ? ESCAPE '\'
+		       OR ip LIKE ? ESCAPE '\'
+		       OR user_agent LIKE ? ESCAPE '\'
+		       OR (actor_label LIKE ? ESCAPE '\' AND (? = 0 OR action <> 'auth.login_failed')))
 		  AND (? = 0 OR id < ?)`+prefixes+`
 		ORDER BY id DESC
 		LIMIT ?`, args...)
@@ -119,11 +146,57 @@ func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, err
 
 		if err := rows.Scan(&e.ID, &e.ActorUserID, &e.ActorLabel, &e.Action,
 			&e.TargetType, &e.TargetID, &e.TargetLabel, intoJSON(&e.Before), intoJSON(&e.After),
-			&e.IP, intoTime(&e.CreatedAt)); err != nil {
+			&e.IP, &e.UserAgent, intoTime(&e.CreatedAt)); err != nil {
 			return nil, fmt.Errorf("scanning audit entry: %w", err)
 		}
 
 		out = append(out, e)
+	}
+
+	return out, rows.Err()
+}
+
+// AuditDay is one local day of the log, counted three ways for the
+// dashboard's activity chart.
+type AuditDay struct {
+	// Day is the local date, YYYY-MM-DD.
+	Day string `json:"day"`
+	// Changes are records outside the sign-in families: devices, policy,
+	// people, keys, SSH access and settings.
+	Changes int `json:"changes"`
+	SignIns int `json:"signIns"`
+	// FailedSignIns are refused sign-in attempts.
+	FailedSignIns int `json:"failedSignIns"`
+}
+
+// AuditDaily counts the log per local day from since on. offsetMinutes is the
+// reader's distance from UTC (480 for UTC+8), so a day is their day and not
+// the server's. Days with nothing recorded are left out.
+func (s *Store) AuditDaily(ctx context.Context, since time.Time, offsetMinutes int) ([]AuditDay, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT date(created_at, ?) AS day,
+		       SUM(CASE WHEN action NOT LIKE 'auth.%' AND action NOT LIKE 'sudo.%' AND action NOT LIKE 'passkey.%' THEN 1 ELSE 0 END),
+		       SUM(CASE WHEN action = 'auth.login' THEN 1 ELSE 0 END),
+		       SUM(CASE WHEN action = 'auth.login_failed' THEN 1 ELSE 0 END)
+		FROM audit_log
+		WHERE created_at >= ?
+		GROUP BY day
+		ORDER BY day`,
+		fmt.Sprintf("%+d minutes", offsetMinutes), since.UTC().Format(time.RFC3339))
+	if err != nil {
+		return nil, fmt.Errorf("counting the audit log per day: %w", err)
+	}
+	defer rows.Close()
+
+	out := []AuditDay{}
+
+	for rows.Next() {
+		var d AuditDay
+		if err := rows.Scan(&d.Day, &d.Changes, &d.SignIns, &d.FailedSignIns); err != nil {
+			return nil, fmt.Errorf("scanning an audit day: %w", err)
+		}
+
+		out = append(out, d)
 	}
 
 	return out, rows.Err()

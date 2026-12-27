@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/juanfont/headscale/hscontrol/types"
@@ -188,11 +189,59 @@ func init() {
 				return nil, upstream(err, "could not delete the device")
 			}
 
+			// The mark belongs to the node that is gone. Best effort: a row
+			// left behind names no device and raises nothing.
+			if deps.Store != nil {
+				_ = deps.Store.SetDeviceImportant(ctx, uint64(node.ID), false, time.Now())
+			}
+
 			finish(ctx, deps, p, "device.delete", "device", int64(node.ID), node.GivenName, before, nil)
 
 			return nil, nil
 		})
+
+		huma.Register(api, huma.Operation{
+			OperationID: "setDeviceImportant",
+			Method:      http.MethodPut,
+			Path:        "/api/devices/{id}/important",
+			Summary:     "Mark a device important, or clear the mark",
+			Description: "Only an important device is reported when it stays offline. " +
+				"The mark is Headboard's own and changes nothing in Headscale.",
+			Tags: []string{"devices"},
+		}, func(ctx context.Context, in *importantInput) (*deviceOutput, error) {
+			p, err := require(ctx, auth.CapManageDevices)
+			if err != nil {
+				return nil, err
+			}
+
+			node, err := nodeByID(deps, in.ID)
+			if err != nil {
+				return nil, err
+			}
+
+			was := importantDevices(ctx, deps)[uint64(node.ID)]
+			if err := deps.Store.SetDeviceImportant(ctx, uint64(node.ID), in.Body.Important, time.Now()); err != nil {
+				return nil, statusFor(err, "could not save the mark")
+			}
+
+			if was != in.Body.Important {
+				audit(ctx, deps, p, "device.important", "device", int64(node.ID), node.GivenName,
+					map[string]bool{"important": was}, map[string]bool{"important": in.Body.Important})
+			}
+
+			d := toDevice(node, p)
+			d.Important = in.Body.Important
+
+			return &deviceOutput{Body: d}, nil
+		})
 	})
+}
+
+type importantInput struct {
+	ID   uint64 `path:"id"`
+	Body struct {
+		Important bool `json:"important"`
+	}
 }
 
 // deviceForWrite allows a member to act on their own device and an admin to act
