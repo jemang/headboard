@@ -4,7 +4,8 @@ import { Link2, Mail, Pencil, UserPlus } from 'lucide-react'
 import { api, isCancelledSudo, type Account, type SetupLink, type TailnetUser } from '../lib/api'
 import { linkableUsers, memberEmailProblem, memberUsernameProblem, profileReady, suggestUsername } from '../lib/members'
 import { USER_NAME_MAX } from '../lib/userName'
-import { Button, ErrorNote, FormField, Input, Modal, Mono, Select } from './ui'
+import { Button, ErrorNote, FormField, Input, Modal, Mono } from './ui'
+import { Combobox } from './Combobox'
 
 const USERNAME_HINT = "Their name in the tailnet and in the policy, like alice. 2 to 63 characters, starts with a letter; letters, digits, '-', '.' and '_'."
 
@@ -97,14 +98,16 @@ export function AddMemberDialog({
 
       {candidates.length > 0 && (
         <FormField label="Existing Headscale user" hint="Choose one when this person already has devices, so they keep them.">
-          <Select value={existing} onChange={onExisting} className="w-full">
-            <option value="">None: created at their first sign-in</option>
-            {candidates.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name} ({u.devices} device{u.devices === 1 ? '' : 's'})
-              </option>
-            ))}
-          </Select>
+          <Combobox
+            aria-label="Existing Headscale user"
+            value={existing}
+            onChange={onExisting}
+            className="w-full"
+            options={[
+              { value: '', label: 'None: created at their first sign-in' },
+              ...candidates.map((u) => ({ value: String(u.id), label: `${u.name} (${u.devices} device${u.devices === 1 ? '' : 's'})` })),
+            ]}
+          />
         </FormField>
       )}
 

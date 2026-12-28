@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Device } from './api'
-import { boardGroups, boardRows, groupOrderNote, initialSort, rememberSort, sortFromParam, filterFromParam as fromParam, tagSuggestions } from './board'
+import { boardGroups, boardRows, groupOrderNote, initialSort, rememberSort, routeChips, sortFromParam, filterFromParam as fromParam, tagSuggestions } from './board'
 
 const d = (over: Partial<Device>): Device => ({
   id: 1, name: 'a', hostname: 'a', ips: ['100.64.0.1'], online: false, expired: false, ephemeral: false, exitNode: false, mine: false, ...over,
@@ -195,5 +195,24 @@ describe('every sort changes the board', () => {
     expect(groupOrderNote('owner', true, 3)).toBe('by owner')
     expect(groupOrderNote('version', true, 3)).toBe('oldest Tailscale first')
     expect(groupOrderNote('name', false, 0)).toBeUndefined()
+  })
+})
+
+describe('routeChips', () => {
+  it('shows every route while they are few', () => {
+    expect(routeChips([])).toEqual({ shown: [], more: [] })
+    expect(routeChips(['198.51.100.0/24', '203.0.113.0/24'])).toEqual({ shown: ['198.51.100.0/24', '203.0.113.0/24'], more: [] })
+  })
+
+  it('does not hide a single route behind a count', () => {
+    const three = ['198.51.100.0/24', '203.0.113.0/24', '192.0.2.5/32']
+    expect(routeChips(three)).toEqual({ shown: three, more: [] })
+  })
+
+  it('keeps a long list to two routes and the rest as a count', () => {
+    const many = ['198.51.100.0/24', '192.0.2.1/32', '192.0.2.2/32', '192.0.2.3/32', '192.0.2.4/32']
+    const got = routeChips(many)
+    expect(got.shown).toEqual(['198.51.100.0/24', '192.0.2.1/32'])
+    expect(got.more).toEqual(['192.0.2.2/32', '192.0.2.3/32', '192.0.2.4/32'])
   })
 })

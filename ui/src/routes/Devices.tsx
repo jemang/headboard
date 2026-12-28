@@ -3,6 +3,7 @@ import { ChipRadios } from '../components/ChipRadios'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type Device, type DeviceRules, type EffectiveRule, type Me } from '../lib/api'
 import { Badge, Button, Confirm, DetailRow, Drawer, Empty, ErrorNote, FormField, Input, Menu, Modal, Mono, Section, Select, Status } from '../components/ui'
+import { Combobox } from '../components/Combobox'
 import { Cell, GroupBody, Row, SpanRow, Table } from '../components/Table'
 import { CardList, ListRow } from '../components/ListRow'
 import { HealthBand } from '../components/HealthBand'
@@ -12,7 +13,7 @@ import { useToast } from '../components/toastContext'
 import { devicePulse } from '../lib/devicePulse'
 import { accessibleDevices, ownedDevices, type AccessibleDevice } from '../lib/deviceAccess'
 import { approveRoutes, revokeRoutes, routeSummary } from '../lib/deviceRouting'
-import { boardGroups, boardRows, filterFromParam, FILTERS, groupOrderNote, initialSort, rememberSort, sortFromParam, SORTS, tagSuggestions, type DeviceFilter, type DeviceSort } from '../lib/board'
+import { boardGroups, boardRows, filterFromParam, FILTERS, groupOrderNote, initialSort, rememberSort, routeChips, sortFromParam, SORTS, tagSuggestions, type DeviceFilter, type DeviceSort } from '../lib/board'
 import type { NeedItem } from '../lib/needs'
 import { Link } from '../lib/router'
 import { useRouter } from '../lib/routerContext'
@@ -267,11 +268,20 @@ function lastSeen(d: Device) {
 const awaitingRoutes = (d: Device) => (d.advertisedRoutes ?? []).some((r) => !(d.approvedRoutes ?? []).includes(r))
 const hasRoutes = (d: Device) => d.exitNode || (d.subnetRoutes ?? []).length > 0 || awaitingRoutes(d)
 
+/** Route state in a row: at most a few routes, the rest as a count. The device's page lists them all. */
 function RouteBadges({ d }: { d: Device }) {
+  const { shown, more } = routeChips(d.subnetRoutes ?? [])
+
   return (
     <>
       {d.exitNode && <Badge tone="accent">exit node</Badge>}
-      {(d.subnetRoutes ?? []).map((r) => <Badge key={r}>{r}</Badge>)}
+      {shown.map((r) => <Badge key={r}>{r}</Badge>)}
+      {more.length > 0 && (
+        <span title={more.join(', ')}>
+          <Badge>+{more.length} more</Badge>
+          <span className="sr-only">: {more.join(', ')}</span>
+        </span>
+      )}
       {awaitingRoutes(d) && <Badge tone="warn">awaiting approval</Badge>}
     </>
   )
@@ -421,7 +431,8 @@ function DeviceBoard({
               <Cell muted><div className="max-w-40 truncate xl:max-w-48 2xl:max-w-56" title={d.owner}>{d.owner ?? <span className="text-xs">tagged</span>}</div></Cell>
               {versions && <Cell><ClientVersion d={d} server={server} /></Cell>}
               {full && <Cell>
-                <div className="flex flex-wrap gap-1">
+                {/* The table is as wide as its content, so the chips need a width of their own to wrap in. */}
+                <div className="flex max-w-52 flex-wrap gap-1">
                   <RouteBadges d={d} />
                 </div>
               </Cell>}
@@ -1283,18 +1294,18 @@ function ReassignDialog({
         )}
 
         <FormField label="1. New owner">
-          <Select
+          <Combobox
+            aria-label="New owner"
             value={userId}
             onChange={setUserId}
             aria-describedby={blocked ? 'reassign-blocked' : undefined}
             invalid={Boolean(blocked)}
             className="w-full sm:w-72"
-          >
-            <option value="">— choose a user —</option>
-            {others.map((u) => (
-              <option key={u.id} value={u.id}>{userOptionLabel(u, allUsers)}</option>
-            ))}
-          </Select>
+            options={[
+              { value: '', label: '— choose a user —' },
+              ...others.map((u) => ({ value: String(u.id), label: userOptionLabel(u, allUsers) })),
+            ]}
+          />
         </FormField>
         {blocked && (
           <p id="reassign-blocked" role="alert" className="rounded-lg border border-danger/40 bg-danger/5 p-3 text-sm">

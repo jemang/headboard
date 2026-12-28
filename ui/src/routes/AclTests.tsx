@@ -10,6 +10,7 @@ import {
   type Simulation,
 } from '../lib/api'
 import { Badge, Button, Empty, ErrorNote, Input, Menu, Section, Select, Status } from '../components/ui'
+import { Combobox } from '../components/Combobox'
 import { Tip } from '../components/Tip'
 import { ArrowRight, FlaskConical, Play, Plus, Radar, Trash2 } from 'lucide-react'
 import { TokenPicker } from '../components/TokenPicker'
@@ -400,15 +401,19 @@ function DevicePicker({
     <div className="min-w-0 basis-full sm:basis-auto">
       <span className="text-xs text-muted-foreground">{label}</span>
       {/* A select is as wide as its longest option; a long device name widened the page. */}
-      <Select aria-label={label} value={value} onChange={(v) => onChange(Number(v))} className="flex w-full sm:w-64">
-        <option value={0}>— choose a device —</option>
-        {devices.map((d) => (
-          <option key={d.id} value={d.id}>
-            {d.name}
-            {d.owner ? ` (${d.owner})` : d.tags?.length ? ` (${d.tags.join(', ')})` : ''}
-          </option>
-        ))}
-      </Select>
+      <Combobox
+        aria-label={label}
+        value={value}
+        onChange={(v) => onChange(Number(v))}
+        className="flex w-full sm:w-64"
+        options={[
+          { value: '0', label: '— choose a device —' },
+          ...devices.map((d) => ({
+            value: String(d.id),
+            label: `${d.name}${d.owner ? ` (${d.owner})` : d.tags?.length ? ` (${d.tags.join(', ')})` : ''}`,
+          })),
+        ]}
+      />
     </div>
   )
 }

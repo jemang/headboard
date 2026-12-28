@@ -188,3 +188,16 @@ export function tagSuggestions(known: string[], draft: string, chosen: string[])
 
   return known.filter((t) => t.toLowerCase().includes(q) && !chosen.includes(t)).slice(0, 8)
 }
+
+/**
+ * The routes a table row has room for. A router can advertise dozens; all of
+ * them in one row push the table past the screen. Two are shown and the rest
+ * are a count, except that a single leftover is shown as itself: a count would
+ * take as much room and say less.
+ */
+export function routeChips(routes: string[], max = 2): { shown: string[]; more: string[] } {
+  if (routes.length <= max + 1) return { shown: routes, more: [] }
+
+  return { shown: routes.slice(0, max), more: routes.slice(max) }
+}
+

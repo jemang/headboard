@@ -813,12 +813,14 @@ export const api = {
   preAuthKeys: () => request<{ keys: PreAuthKey[] }>('/api/preauth-keys'),
   revokeActivePreAuthKeys: () => send<{ expired: string[]; failed: string[] }>('POST', '/api/preauth-keys/revoke-active'),
   expirePreAuthKey: (id: string) => send<void>('POST', '/api/preauth-keys/expire', { id }),
+  deletePreAuthKey: (id: string) => send<void>('DELETE', `/api/preauth-keys/${encodeURIComponent(id)}`),
 
   apiKeys: () => request<{ keys: ApiKey[] }>('/api/headscale-keys'),
   createApiKey: (expiresIn?: string) =>
     send<{ key: string; warning: string }>('POST', '/api/headscale-keys', { expiresIn }),
   expireApiKey: (prefix: string) =>
     send<void>('POST', `/api/headscale-keys/${encodeURIComponent(prefix)}/expire`),
+  deleteApiKey: (prefix: string) => send<void>('DELETE', `/api/headscale-keys/${encodeURIComponent(prefix)}`),
   keyReminder: () => request<{ enabled: boolean; recipients: number }>('/api/key-reminders'),
   notifications: (q: NotificationQuery = {}) => {
     const params = new URLSearchParams()

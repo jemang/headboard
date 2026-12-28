@@ -33,6 +33,7 @@ import { devicesForOwner, ownerBoardHref } from '../lib/ownerDevices'
 import { duplicateAdvice, duplicateUserNames, mergePairs, userOptionLabel, type MergePair } from '../lib/duplicateUserNames'
 import { MergeUserDialog } from '../components/MergeUserDialog'
 import { AddMemberDialog, ProfileDialog, SetupLinkDialog, UsernameDialog, type NewMember } from '../components/MemberDialogs'
+import { Combobox } from '../components/Combobox'
 import { TagSelector } from '../components/TagSelector'
 import { USER_NAME_MAX, USER_NAME_RULE, userNameProblem } from '../lib/userName'
 import { preAuthRevokeMessage, testEmailMessage } from '../lib/keyMessages'
@@ -689,19 +690,16 @@ function RoleSelect({ account, me, onChange }: { account: Account; me: Me; onCha
 
 function LinkSelect({ account, users, onChange }: { account: Account; users: TailnetUser[]; onChange: (hsID: number | null) => void }) {
   return (
-    <Select
+    <Combobox
       aria-label={`Headscale user for ${account.email}`}
       value={account.headscaleUserId ?? ''}
       onChange={(v) => onChange(v === '' ? null : Number(v))}
       className="w-full"
-    >
-      <option value="">— not linked —</option>
-      {users.map((u) => (
-        <option key={u.id} value={u.id}>
-          {userOptionLabel(u, users)}
-        </option>
-      ))}
-    </Select>
+      options={[
+        { value: '', label: '— not linked —' },
+        ...users.map((u) => ({ value: String(u.id), label: userOptionLabel(u, users) })),
+      ]}
+    />
   )
 }
 
@@ -973,7 +971,7 @@ function UserDrawer({
               )}
             </Field>
             <Field label="Linked Headboard account" wide>
-              <Select
+              <Combobox
                 aria-label="Linked Headboard account"
                 value={linkedAccount?.id ?? ''}
                 onChange={(v) => {
@@ -986,14 +984,15 @@ function UserDrawer({
                   }
                 }}
                 className="w-full"
-              >
-                <option value="">— not linked —</option>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.email} ({a.role})
-                  </option>
-                ))}
-              </Select>
+                options={[
+                  { value: '', label: '— not linked —' },
+                  ...accounts.map((a) => ({
+                    value: String(a.id),
+                    label: `${a.email} (${a.role})`,
+                    hint: a.displayName && a.displayName !== a.email ? a.displayName : undefined,
+                  })),
+                ]}
+              />
             </Field>
           </dl>
 
@@ -1174,6 +1173,8 @@ export function Keys({ me }: { me: Me }) {
   const [confirmRevokeKeys, setConfirmRevokeKeys] = useState(false)
   const [revokingApiKey, setRevokingApiKey] = useState<string | null>(null)
   const [revokingPreAuth, setRevokingPreAuth] = useState<string | null>(null)
+  const [deletingPreAuth, setDeletingPreAuth] = useState<string | null>(null)
+  const [deletingApiKey, setDeletingApiKey] = useState<string | null>(null)
   const [approving, setApproving] = useState(false)
   const [serverCommand, setServerCommand] = useState(false)
   usePageAction({
@@ -1226,6 +1227,24 @@ export function Keys({ me }: { me: Me }) {
     },
     onError: toast.error,
     onSettled: () => setRevokingPreAuth(null),
+  })
+  const deletePreAuth = useMutation({
+    mutationFn: (id: string) => api.deletePreAuthKey(id),
+    onSuccess: (_, id) => {
+      void qc.invalidateQueries({ queryKey: ['preauth-keys'] })
+      toast.ok(`Pre-auth key ${id} deleted`)
+    },
+    onError: toast.error,
+    onSettled: () => setDeletingPreAuth(null),
+  })
+  const deleteApi = useMutation({
+    mutationFn: (prefix: string) => api.deleteApiKey(prefix),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['api-keys'] })
+      toast.ok('API key deleted')
+    },
+    onError: toast.error,
+    onSettled: () => setDeletingApiKey(null),
   })
   const revokePreAuth = useMutation({
     mutationFn: api.revokeActivePreAuthKeys,
@@ -1311,8 +1330,10 @@ export function Keys({ me }: { me: Me }) {
                       {k.reusable ? ' · reusable' : ''}{k.used ? ' · used' : ''}{(k.tags ?? []).length ? ` · ${(k.tags ?? []).join(', ')}` : ''}
                     </span>
                   </span>
-                  {state === 'active' && (
+                  {state === 'active' ? (
                     <Button variant="danger" icon={Ban} ariaLabel={`Revoke pre-auth key ${k.id}`} onClick={() => setRevokingPreAuth(k.id)}>Revoke</Button>
+                  ) : (
+                    <Menu label={`Actions for pre-auth key ${k.id}`} items={[{ label: 'Delete', icon: Trash2, danger: true, onSelect: () => setDeletingPreAuth(k.id) }]} />
                   )}
                 </li>
               )
@@ -1357,10 +1378,13 @@ export function Keys({ me }: { me: Me }) {
                   {k.expiry ? <span title={new Date(k.expiry).toLocaleString()}>{state === 'expired' ? 'expired' : expiresIn(k.expiry, Date.now())}</span> : '—'}
                 </Cell>
                 <Cell align="right">
-                  {state === 'active' && (
+                  {/* A key that still works is revoked, with its own button. One that cannot enrol anything is only tidied away. */}
+                  {state === 'active' ? (
                     <Button variant="danger" icon={Ban} ariaLabel={`Revoke pre-auth key ${k.id}`} onClick={() => setRevokingPreAuth(k.id)}>
                       Revoke
                     </Button>
+                  ) : (
+                    <Menu label={`Actions for pre-auth key ${k.id}`} items={[{ label: 'Delete', icon: Trash2, danger: true, onSelect: () => setDeletingPreAuth(k.id) }]} />
                   )}
                 </Cell>
               </Row>
@@ -1444,6 +1468,9 @@ export function Keys({ me }: { me: Me }) {
                         Revoke
                       </Button>
                     )}
+                    {expired && !k.protected && (
+                      <Menu label={`Actions for API key ${k.prefix}`} items={[{ label: 'Delete', icon: Trash2, danger: true, onSelect: () => setDeletingApiKey(k.prefix) }]} />
+                    )}
                   </div>
                 </li>
               )
@@ -1517,6 +1544,24 @@ export function Keys({ me }: { me: Me }) {
         onConfirm={() => revokingApiKey && revokeApi.mutate(revokingApiKey)}
         onCancel={() => setRevokingApiKey(null)}
         busy={revokeApi.isPending}
+      />
+      <Confirm
+        open={deletingApiKey !== null}
+        title={`Delete API key ${deletingApiKey ?? ''}…?`}
+        body="It has expired and can no longer be used. Deleting removes it from this list for good."
+        confirmLabel="Delete key"
+        onConfirm={() => deletingApiKey && deleteApi.mutate(deletingApiKey)}
+        onCancel={() => setDeletingApiKey(null)}
+        busy={deleteApi.isPending}
+      />
+      <Confirm
+        open={deletingPreAuth !== null}
+        title={`Delete pre-auth key ${deletingPreAuth ?? ''}?`}
+        body="It can no longer enrol a device. Deleting removes it from this list for good; devices that joined with it stay on the tailnet."
+        confirmLabel="Delete key"
+        onConfirm={() => deletingPreAuth && deletePreAuth.mutate(deletingPreAuth)}
+        onCancel={() => setDeletingPreAuth(null)}
+        busy={deletePreAuth.isPending}
       />
       <Confirm
         open={revokingPreAuth !== null}
@@ -1738,14 +1783,16 @@ function ApproveRegistrationDialog({ open, onClose, users }: { open: boolean; on
       </FormField>
 
       <FormField label="Assign to" hint="Leave as requested to keep the user the device signed in as.">
-        <Select value={user} onChange={setUser} className="w-full">
-          <option value="">— as requested —</option>
-          {users.map((u) => (
-            <option key={u.id} value={u.name}>
-              {userOptionLabel(u, users)}
-            </option>
-          ))}
-        </Select>
+        <Combobox
+          aria-label="Assign to"
+          value={user}
+          onChange={setUser}
+          className="w-full"
+          options={[
+            { value: '', label: '— as requested —' },
+            ...users.map((u) => ({ value: u.name, label: userOptionLabel(u, users) })),
+          ]}
+        />
       </FormField>
     </Modal>
   )
