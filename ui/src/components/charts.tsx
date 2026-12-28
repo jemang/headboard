@@ -206,23 +206,26 @@ export function StackedColumns({ series, columns, max, label }: { series: Series
         </div>
       </div>
 
-      <table className="sr-only">
-        <caption>{label}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Day</th>
-            {series.map((s) => <th key={s.id} scope="col">{s.label}</th>)}
-          </tr>
-        </thead>
-        <tbody>
-          {columns.map((col) => (
-            <tr key={col.title}>
-              <th scope="row">{col.title}</th>
-              {col.values.map((v, k) => <td key={series[k].id}>{v}</td>)}
+      {/* The wrapper is hidden, not the table: a table ignores the 1px size and would widen the page. */}
+      <div className="sr-only">
+        <table>
+          <caption>{label}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Day</th>
+              {series.map((s) => <th key={s.id} scope="col">{s.label}</th>)}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {columns.map((col) => (
+              <tr key={col.title}>
+                <th scope="row">{col.title}</th>
+                {col.values.map((v, k) => <td key={series[k].id}>{v}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </figure>
   )
 }
