@@ -27,6 +27,11 @@
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-danger: var(--danger);
+  /* Role badges only: owner and admin each have a hue of their own, away from
+     the status colours, so a role is never read as a state. Network admin uses
+     the accent. */
+  --color-role-owner: var(--role-owner);
+  --color-role-admin: var(--role-admin);
 
   /* Mapped to the runtime variables below so one set of utilities works in
      both themes. Custom properties resolve at use time, so the light and dark
@@ -152,6 +157,8 @@
     --ok: oklch(0.5 0.13 166);
     --warn: oklch(0.5 0.13 77);
     --danger: oklch(0.54 0.18 27);
+    --role-owner: oklch(0.47 0.17 300);
+    --role-admin: oklch(0.48 0.14 255);
 
     /* Chart series, in this fixed order. Teal leads because it is the brand's;
        blue and orange follow from the validated categorical order. Checked
@@ -200,6 +207,8 @@
     --ok: oklch(0.8 0.12 166);
     --warn: oklch(0.84 0.13 77);
     --danger: oklch(0.7 0.17 27);
+    --role-owner: oklch(0.8 0.15 300);
+    --role-admin: oklch(0.8 0.13 250);
 
     /* The dark steps of the same three hues, validated on the dark card. */
     --chart-1: #0aa797;

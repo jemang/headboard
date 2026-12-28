@@ -23,7 +23,7 @@ export function userLink(user: TailnetUser, accounts: Account[]): UserLink {
   if (account) return { account, label: account.email, ok: true }
   if (user.providerId) return { label: 'on first sign-in', hint: 'Links by itself the first time its OIDC identity signs in to Headboard.', ok: true }
 
-  return { label: 'not linked', hint: 'Link a Headboard account to this user in Accounts above.', ok: false }
+  return { label: 'not linked', hint: 'Open it to link a Headboard account to this user.', ok: false }
 }
 
 /**

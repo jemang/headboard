@@ -25,7 +25,7 @@ import { Link } from '../lib/router'
 import { useRouter } from '../lib/routerContext'
 import { useHashScroll } from '../lib/useHashScroll'
 import { usePageAction } from '../lib/pageAction'
-import { listUsers, USER_FILTERS, type UserFilter } from '../lib/peopleUsers'
+import { listPeople, PEOPLE_FILTERS, usersWithoutAccount, type PeopleFilter } from '../lib/peopleUsers'
 import { ChipRadios } from '../components/ChipRadios'
 import { MD, useMediaQuery } from '../lib/useMediaQuery'
 import { CardList, ListRow } from '../components/ListRow'
@@ -34,6 +34,7 @@ import { duplicateAdvice, duplicateUserNames, mergePairs, userOptionLabel, type 
 import { MergeUserDialog } from '../components/MergeUserDialog'
 import { AddMemberDialog, ProfileDialog, SetupLinkDialog, UsernameDialog, type NewMember } from '../components/MemberDialogs'
 import { Combobox } from '../components/Combobox'
+import { RoleBadge } from '../components/RoleBadge'
 import { TagSelector } from '../components/TagSelector'
 import { USER_NAME_MAX, USER_NAME_RULE, userNameProblem } from '../lib/userName'
 import { preAuthRevokeMessage, testEmailMessage } from '../lib/keyMessages'
@@ -50,8 +51,8 @@ const ROLE_POWER: Record<Role, string> = {
   member: 'Members see only their own devices and what those devices can reach.',
 }
 
-/** Headscale users and Headboard accounts, side by side — because linking them
- *  is the one thing that has to happen for a member to see anything. */
+/** One row per person: an account with the Headscale user it is linked to.
+ *  Users in Headscale that no account is linked to are listed apart, below. */
 export function People({ me }: { me: Me }) {
   const qc = useQueryClient()
   const toast = useToast()
@@ -67,14 +68,25 @@ export function People({ me }: { me: Me }) {
   // /people?user=<id> opens that user (a device's owner links here); the
   // parameter is then dropped so closing the sheet does not reopen it.
   const userParam = search.get('user')
+  const accountList = accounts.data?.accounts
   useEffect(() => {
-    if (!userParam) return
+    // Wait for the accounts: the user may belong to a person, and then the
+    // person is what opens.
+    if (!userParam || !accountList) return
     const id = Number(userParam)
+    const owner = accountList.find((a) => a.headscaleUserId === id)
+
+    if (owner) {
+      navigate(`/people?account=${owner.id}`, { replace: true })
+
+      return
+    }
+
     if (Number.isInteger(id) && id > 0) setSelectedUserID(id)
     navigate('/people', { replace: true })
-  }, [userParam, navigate])
-  const [userQuery, setUserQuery] = useState('')
-  const [userFilter, setUserFilter] = useState<UserFilter>('all')
+  }, [userParam, accountList, navigate])
+  const [peopleQuery, setPeopleQuery] = useState('')
+  const [peopleFilter, setPeopleFilter] = useState<PeopleFilter>('all')
   const [deleteTarget, setDeleteTarget] = useState<TailnetUser | null>(null)
   const [mergeTarget, setMergeTarget] = useState<MergePair | null>(null)
 
@@ -258,10 +270,11 @@ export function People({ me }: { me: Me }) {
   const duplicateEmails = duplicateAccountEmails(accounts.data?.accounts ?? [])
 
   const allAccounts = accounts.data?.accounts ?? []
-  // Searched, filtered, and the users owning the most devices first.
-  const shownUsers = listUsers(users.data?.users ?? [], allAccounts, userQuery, userFilter)
   const pending = allAccounts.filter((a) => a.admission === 'pending' && a.id !== me.user.id)
   const settled = allAccounts.filter((a) => !pending.includes(a))
+  // Searched, filtered, and the people owning the most devices first.
+  const people = listPeople(settled, users.data?.users ?? [], peopleQuery, peopleFilter)
+  const leftoverUsers = usersWithoutAccount(allAccounts, users.data?.users ?? [])
   const accountParam = search.get('account')
   const openAccount = (id: number) => navigate(`/people?account=${id}`)
   const decide = (id: number, state: 'active' | 'rejected') => admission.mutate({ id, state })
@@ -273,7 +286,7 @@ export function People({ me }: { me: Me }) {
           People
           <Tip
             label="About accounts and users"
-            content="An account signs in to Headboard and has a role. A Headscale user owns devices. Link each account to its user so policy and SSH access apply to the right person. Sign-ins through the identity provider link themselves; users made with the headscale CLI are linked by hand."
+            content="A person is an account, which signs in to Headboard and has a role, with the Headscale user that owns their devices. The two are linked by themselves at the first device sign-in; a user made with the headscale CLI is linked by hand."
           />
         </h1>
       </header>
@@ -306,25 +319,46 @@ export function People({ me }: { me: Me }) {
         </Section>
       )}
 
-      <Section
-        title="Headboard accounts"
-        actions={
-          <span className="flex items-center gap-3">
-            <span className="text-xs text-muted-foreground">who can sign in</span>
+      {duplicateNames.size > 0 && (
+        <DuplicateNamesNotice
+          users={users.data?.users ?? []}
+          names={duplicateNames}
+          pairs={pairs}
+          canMerge={canMerge}
+          onMerge={setMergeTarget}
+        />
+      )}
+
+      {/* One row per person: the account and the Headscale user it is linked to. */}
+      <section aria-label="People" className="space-y-3">
+        <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center">
+          <div className="relative md:w-64">
+            <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
+            <Input aria-label="Find a person" value={peopleQuery} onChange={setPeopleQuery} placeholder="Find a name or e-mail" className="w-full pl-9" />
+          </div>
+          <ChipRadios items={PEOPLE_FILTERS} value={peopleFilter} onChange={setPeopleFilter} label="Show people" />
+          <span className="flex items-center gap-3 md:ml-auto">
+            {accounts.data && (
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {people.length === settled.length ? `${people.length} ${people.length === 1 ? 'person' : 'people'}` : `${people.length} of ${settled.length} people`}
+              </span>
+            )}
             <Button variant="primary" icon={UserPlus} onClick={() => { add.reset(); setAddMember((n) => (n ?? 0) + 1) }}>Add member</Button>
           </span>
-        }
-      >
-        {!wide ? (
+        </div>
+
+        {accounts.isSuccess && settled.length > 0 && people.length === 0 ? (
+          <Empty icon={Users} title="Nobody matches" hint="Try another name, or show everyone." />
+        ) : !wide ? (
           accounts.isPending ? (
-            <Loading label="Loading accounts"><SkeletonRows rows={2} cols={1} /></Loading>
+            <Loading label="Loading people"><SkeletonRows rows={3} cols={1} /></Loading>
           ) : (
-            <CardList label="Headboard accounts">
-              {settled.map((a) => (
+            <CardList label="People">
+              {people.map(({ account: a, user: u }) => (
                 <ListRow
                   key={a.id}
                   title={a.displayName || a.email}
-                  meta={`${a.email} · ${a.role}`}
+                  meta={`${a.email} · ${a.role}${u ? ` · ${u.devices} device${u.devices === 1 ? '' : 's'}` : ''}`}
                   trailing={<span className="flex items-center gap-2">{duplicateEmails.has(a.email.toLowerCase()) && <DuplicateEmail />}<AdmissionStatus admission={a.admission} /></span>}
                   onOpen={() => openAccount(a.id)}
                   openLabel={`Open ${a.email}`}
@@ -333,36 +367,42 @@ export function People({ me }: { me: Me }) {
             </CardList>
           )
         ) : (
-        <Table columns={['Identity', 'Admission', 'Role', 'Linked Headscale user']}>
+        <Table columns={['Person', 'Admission', 'Role', 'Headscale user', { label: 'Devices', align: 'right' }]}>
           {accounts.isPending ? (
-            <SpanRow columns={4}>
-              <Loading label="Loading accounts">
-                <SkeletonRows rows={2} cols={3} />
+            <SpanRow columns={5}>
+              <Loading label="Loading people">
+                <SkeletonRows rows={3} cols={4} />
               </Loading>
             </SpanRow>
-          ) : settled.length ? (
-            settled.map((a) => (
-                  <Row key={a.id} onClick={() => openAccount(a.id)} label={`Open ${a.email}`}>
-                    <Cell>
-                      <button type="button" data-row-open aria-label={`Open ${a.email}`} className="text-left font-medium">
-                        {a.displayName || a.email}
-                      </button>
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        {a.email}
-                        {duplicateEmails.has(a.email.toLowerCase()) && <DuplicateEmail />}
-                      </div>
-                    </Cell>
-                    <Cell>
-                      <AdmissionStatus admission={a.admission} />
-                    </Cell>
-                    <Cell>{a.role}</Cell>
-                    <Cell>
-                      <LinkedUser account={a} users={users.data?.users ?? []} />
-                    </Cell>
-                  </Row>
+          ) : people.length ? (
+            people.map(({ account: a, user: u }) => (
+              <Row key={a.id} onClick={() => openAccount(a.id)} label={`Open ${a.email}`}>
+                <Cell>
+                  <button type="button" data-row-open aria-label={`Open ${a.email}`} className="text-left font-medium">
+                    {a.displayName || a.email}
+                  </button>
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    {a.email}
+                    {duplicateEmails.has(a.email.toLowerCase()) && <DuplicateEmail />}
+                  </div>
+                </Cell>
+                <Cell>
+                  <AdmissionStatus admission={a.admission} />
+                </Cell>
+                <Cell><RoleBadge role={a.role} /></Cell>
+                <Cell>
+                  <span className="flex flex-wrap items-center gap-2">
+                    <LinkedUser account={a} users={users.data?.users ?? []} />
+                    {u && duplicateNames.has(u.name.toLowerCase()) && <Badge tone="danger">duplicate name</Badge>}
+                  </span>
+                </Cell>
+                <Cell align="right" muted={!u || u.devices === 0}>
+                  <DeviceCount user={u} />
+                </Cell>
+              </Row>
             ))
           ) : (
-            <SpanRow columns={4}>
+            <SpanRow columns={5}>
               <Empty
                 icon={Users}
                 title="No accounts yet"
@@ -372,103 +412,56 @@ export function People({ me }: { me: Me }) {
           )}
         </Table>
         )}
-      </Section>
+      </section>
 
+      {/* What is left over: users in Headscale that nobody signs in as here. */}
       <Section
-        title="Headscale users"
-        actions={
-          <span className="flex items-center gap-3">
-            <span className="text-xs text-muted-foreground">who own devices</span>
-            <Button variant="ghost" icon={Plus} onClick={() => { create.reset(); setNewUser('') }}>New Headscale user</Button>
-          </span>
-        }
+        title="Headscale users without an account"
+        tip={<Tip label="About users without an account" content="A service user, a user made with the Headscale command line, or someone who left. Open one to link it to an account, rename it or delete it." />}
+        actions={<Button variant="ghost" icon={Plus} onClick={() => { create.reset(); setNewUser('') }}>New Headscale user</Button>}
       >
-        {duplicateNames.size > 0 && (
-          <DuplicateNamesNotice
-            users={users.data?.users ?? []}
-            names={duplicateNames}
-            pairs={pairs}
-            canMerge={canMerge}
-            onMerge={setMergeTarget}
-          />
-        )}
-        <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center">
-          <div className="relative md:w-64">
-            <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
-            <Input aria-label="Find a Headscale user" value={userQuery} onChange={setUserQuery} placeholder="Find a user or e-mail" className="w-full pl-9" />
-          </div>
-          <ChipRadios items={USER_FILTERS} value={userFilter} onChange={setUserFilter} label="Show users" />
-          {users.data && (
-            <span className="text-xs tabular-nums text-muted-foreground md:ml-auto">
-              {shownUsers.length === users.data.users.length ? `${shownUsers.length} users` : `${shownUsers.length} of ${users.data.users.length} users`}, most devices first
-            </span>
-          )}
-        </div>
-        {users.isSuccess && shownUsers.length === 0 ? (
-          <Empty icon={Users} title="No user matches" hint="Try another name, or show all users." />
+        {users.isPending ? (
+          <Loading label="Loading users"><SkeletonRows rows={2} cols={wide ? 3 : 1} /></Loading>
+        ) : leftoverUsers.length === 0 ? (
+          <p className="text-sm text-muted-foreground">None. Every Headscale user belongs to a person above.</p>
         ) : !wide ? (
-          users.isPending ? (
-            <Loading label="Loading users"><SkeletonRows rows={3} cols={1} /></Loading>
-          ) : (
-            <CardList label="Headscale users">
-              {shownUsers.map((u) => (
-                <ListRow
-                  key={u.id}
-                  title={<>{u.name}{duplicateNames.has(u.name.toLowerCase()) && <> <Badge tone="danger">duplicate name</Badge></>}</>}
-                  meta={`${u.email ? `${u.email} · ` : ''}${u.devices} device${u.devices === 1 ? '' : 's'}`}
-                  trailing={<UserLinkStatus user={u} accounts={allAccounts} short />}
-                  onOpen={() => setSelectedUserID(u.id)}
-                  openLabel={`Open ${u.name}`}
-                />
-              ))}
-            </CardList>
-          )
+          <CardList label="Headscale users without an account">
+            {leftoverUsers.map((u) => (
+              <ListRow
+                key={u.id}
+                title={<>{u.name}{duplicateNames.has(u.name.toLowerCase()) && <> <Badge tone="danger">duplicate name</Badge></>}</>}
+                meta={`${u.email ? `${u.email} · ` : ''}${u.devices} device${u.devices === 1 ? '' : 's'}`}
+                trailing={<UserLinkStatus user={u} accounts={allAccounts} short />}
+                onOpen={() => setSelectedUserID(u.id)}
+                openLabel={`Open ${u.name}`}
+              />
+            ))}
+          </CardList>
         ) : (
-        <Table columns={['User', { label: 'Devices', align: 'right' }, 'Headboard account']}>
-          {users.isPending ? (
-            <SpanRow columns={3}>
-              <Loading label="Loading users">
-                <SkeletonRows rows={3} cols={3} />
-              </Loading>
-            </SpanRow>
-          ) : (
-            shownUsers.map((u) => (
-              <Row key={u.id} onClick={() => setSelectedUserID(u.id)} label={`Open ${u.name}`}>
-                <Cell>
-                  <div className="flex items-center gap-2">
-                    <button type="button" data-row-open aria-label={`Open ${u.name}`} className="text-left font-medium">{u.name}</button>
-                    {duplicateNames.has(u.name.toLowerCase()) && (
-                      <Badge tone="danger">duplicate name</Badge>
-                    )}
-                    {u.providerId && duplicateNames.has(u.name.toLowerCase()) && <Badge>OIDC</Badge>}
-                  </div>
-                  {u.email && <div className="text-xs text-muted-foreground">{u.email}</div>}
+        <Table columns={['User', 'Sign-in', { label: 'Devices', align: 'right' }]}>
+          {leftoverUsers.map((u) => (
+            <Row key={u.id} onClick={() => setSelectedUserID(u.id)} label={`Open ${u.name}`}>
+              <Cell>
+                <div className="flex items-center gap-2">
+                  <button type="button" data-row-open aria-label={`Open ${u.name}`} className="text-left font-medium">{u.name}</button>
                   {duplicateNames.has(u.name.toLowerCase()) && (
-                    <div className="mt-1 max-w-prose text-xs text-danger">{duplicateAdvice(u, users.data?.users ?? [])}</div>
+                    <Badge tone="danger">duplicate name</Badge>
                   )}
-                </Cell>
-                <Cell align="right" muted={u.devices === 0}>
-                  {u.devices > 0 ? (
-                    // The row opens the user; the count opens their devices instead.
-                    <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                      <Link
-                        to={ownerBoardHref(u)}
-                        aria-label={`Show ${u.name}'s ${u.devices} device${u.devices === 1 ? '' : 's'} on the Devices board`}
-                        className="inline-flex min-w-6 justify-end font-medium text-accent-700 underline underline-offset-2 dark:text-accent-400"
-                      >
-                        {u.devices}
-                      </Link>
-                    </span>
-                  ) : (
-                    u.devices
-                  )}
-                </Cell>
-                <Cell>
-                  <UserLinkStatus user={u} accounts={allAccounts} />
-                </Cell>
-              </Row>
-            ))
-          )}
+                  {u.providerId && duplicateNames.has(u.name.toLowerCase()) && <Badge>OIDC</Badge>}
+                </div>
+                {u.email && <div className="text-xs text-muted-foreground">{u.email}</div>}
+                {duplicateNames.has(u.name.toLowerCase()) && (
+                  <div className="mt-1 max-w-prose text-xs text-danger">{duplicateAdvice(u, users.data?.users ?? [])}</div>
+                )}
+              </Cell>
+              <Cell>
+                <UserLinkStatus user={u} accounts={allAccounts} />
+              </Cell>
+              <Cell align="right" muted={u.devices === 0}>
+                <DeviceCount user={u} />
+              </Cell>
+            </Row>
+          ))}
         </Table>
         )}
       </Section>
@@ -509,6 +502,14 @@ export function People({ me }: { me: Me }) {
         onDelete={setDeleting}
         onConvert={setConverting}
         onClose={() => navigate('/people', { replace: true })}
+        devices={devices.data?.devices ?? []}
+        devicesPending={devices.isPending}
+        devicesError={devices.error}
+        canManageSsh={me.capabilities.includes('manage:ssh')}
+        onOpenUser={(userID) => {
+          navigate('/people', { replace: true })
+          setSelectedUserID(userID)
+        }}
       />
 
       <AddMemberDialog
@@ -562,7 +563,7 @@ export function People({ me }: { me: Me }) {
         title={`Delete the account ${deleting?.email ?? ''}?`}
         body={
           deleting?.local
-            ? 'They can no longer sign in to Headboard or connect new devices through it. Their Headscale user and its devices stay; remove those under Headscale users. This cannot be undone.'
+            ? 'They can no longer sign in to Headboard or connect new devices through it. Their Headscale user and its devices stay, listed under Headscale users without an account. This cannot be undone.'
             : 'They are signed out and the account is removed. Their Headscale user and its devices stay. If they sign in through the identity provider again, a new account is made and waits for approval.'
         }
         confirmLabel="Delete account"
@@ -645,6 +646,25 @@ function DuplicateEmail() {
   )
 }
 
+/** How many devices a Headscale user owns; the count opens them on the Devices board. */
+function DeviceCount({ user }: { user: TailnetUser | null }) {
+  if (!user) return <span aria-label="no Headscale user, so no devices">—</span>
+  if (user.devices === 0) return <>0</>
+
+  return (
+    // The row opens the person; the count opens their devices instead.
+    <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      <Link
+        to={ownerBoardHref(user)}
+        aria-label={`Show ${user.name}'s ${user.devices} device${user.devices === 1 ? '' : 's'} on the Devices board`}
+        className="inline-flex min-w-6 justify-end font-medium text-accent-700 underline underline-offset-2 dark:text-accent-400"
+      >
+        {user.devices}
+      </Link>
+    </span>
+  )
+}
+
 /** A one-click link to the Headscale user this unlinked account most likely is. */
 function LinkHint({ account, users, busy, onLink }: { account: Account; users: TailnetUser[]; busy: boolean; onLink: (hsID: number) => void }) {
   // A rejected account signs in to nothing, so linking it would only mislead.
@@ -722,6 +742,11 @@ function AccountDrawer({
   onDelete,
   onConvert,
   onClose,
+  devices,
+  devicesPending,
+  devicesError,
+  canManageSsh,
+  onOpenUser,
 }: {
   id: number | null
   accounts: Account[]
@@ -741,8 +766,16 @@ function AccountDrawer({
   onDelete: (a: Account) => void
   onConvert: (a: Account) => void
   onClose: () => void
+  /** Every device; the person's own are picked out by their Headscale user. */
+  devices: Device[]
+  devicesPending: boolean
+  devicesError: unknown
+  canManageSsh: boolean
+  /** Opens the Headscale user itself, for the rare things done to it: rename, merge, delete. */
+  onOpenUser: (id: number) => void
 }) {
   const a = id === null ? undefined : accounts.find((x) => x.id === id)
+  const user = a?.headscaleUserId === undefined ? undefined : users.find((u) => u.id === a.headscaleUserId)
   // An owner's sign-in is an owner's business; the server refuses anyone else.
   const mayChange = a !== undefined && (a.role !== 'owner' || me.capabilities.includes('manage:owners'))
   const gone = id !== null && loaded && !a
@@ -831,6 +864,26 @@ function AccountDrawer({
               )}
             </dl>
           </Section>
+
+          {/* What belongs to their Headscale user sits here too, so a person is one place. */}
+          {user && canManageSsh && <SshKeysSection userId={user.id} userName={user.name} />}
+
+          {user && (
+            <Section
+              title="Devices"
+              actions={
+                <button
+                  type="button"
+                  onClick={() => onOpenUser(user.id)}
+                  className="inline-flex min-h-11 items-center text-sm font-medium text-accent-700 underline-offset-4 hover:underline md:min-h-0 dark:text-accent-400"
+                >
+                  Headscale user {user.name}
+                </button>
+              }
+            >
+              <OwnerDevices name={user.name} href={ownerBoardHref(user)} devices={devicesForOwner(devices, user.id)} pending={devicesPending} error={devicesError} />
+            </Section>
+          )}
         </div>
       )}
     </Drawer>

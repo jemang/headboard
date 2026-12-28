@@ -177,7 +177,7 @@ func init() {
 			if duplicateUserName(snap.Users, in.Body.Name) {
 				return nil, huma.Error409Conflict(
 					"There is already a user named " + in.Body.Name + ". Pick another name, " +
-						"or link the existing user to a sign-in under Headboard accounts on this page.")
+						"or open the existing user on this page and link it to an account.")
 			}
 
 			user, err := deps.Mutator.CreateUser(ctx, in.Body.Name, in.Body.DisplayName, in.Body.Email)

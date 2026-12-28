@@ -36,8 +36,11 @@ describe('counters while their data is loading', () => {
 
   it('People shows skeletons, not empty-list counts', () => {
     const html = render(<People me={me} />, '/people')
-    expect(html).toContain('Loading accounts')
+    expect(html).toContain('Loading people')
+    expect(html).toContain('Loading users')
     expect(html).not.toContain('No accounts yet')
-    expect(html).not.toMatch(/\b0 (accounts|users|devices)\b/)
+    // While the lists are loading nothing is counted, and nobody is told that no user is left over.
+    expect(html).not.toMatch(/\b0 (people|accounts|users|devices)\b/)
+    expect(html).not.toContain('Every Headscale user belongs to a person above.')
   })
 })

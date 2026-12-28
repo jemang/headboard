@@ -73,3 +73,14 @@ export function headscaleOidcYaml(p: { issuer: string; clientId: string }): stri
     enabled: true
 `
 }
+
+export type RoleTone = 'owner' | 'admin' | 'network' | 'neutral'
+
+/**
+ * How a role's badge is toned. Each role that can change things has a tone of
+ * its own; an auditor and a member, who cannot, stay plain.
+ */
+export function roleTone(role: string): RoleTone {
+  return role === 'owner' ? 'owner' : role === 'admin' ? 'admin' : role === 'network-admin' ? 'network' : 'neutral'
+}
+

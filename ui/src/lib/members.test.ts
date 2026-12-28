@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { headscaleOidcYaml, linkableUsers, linkedUserName, memberEmailProblem, memberUsernameProblem, profileReady, suggestUsername } from './members'
+import { headscaleOidcYaml, linkableUsers, linkedUserName, memberEmailProblem, memberUsernameProblem, profileReady, roleTone, suggestUsername } from './members'
 
 describe('suggestUsername', () => {
   it('takes the part before the @, lowercased', () => {
@@ -122,5 +122,16 @@ describe('headscaleOidcYaml', () => {
 
   it('never holds a secret, only where to find it', () => {
     expect(yaml).toContain('client_secret: <the value of HEADBOARD_OIDC_PROVIDER_SECRET>')
+  })
+})
+
+describe('roleTone', () => {
+  it('gives each role that can change things its own tone, and leaves the others plain', () => {
+    expect(roleTone('owner')).toBe('owner')
+    expect(roleTone('admin')).toBe('admin')
+    expect(roleTone('network-admin')).toBe('network')
+    expect(roleTone('auditor')).toBe('neutral')
+    expect(roleTone('member')).toBe('neutral')
+    expect(new Set(['owner', 'admin', 'network-admin'].map(roleTone)).size).toBe(3)
   })
 })

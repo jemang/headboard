@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { api, type Me } from '../lib/api'
-import { Badge, Button, ErrorNote, Section, Status } from '../components/ui'
+import { Button, ErrorNote, Section, Status } from '../components/ui'
+import { RoleBadge } from '../components/RoleBadge'
 import { Tip } from '../components/Tip'
 import { Tabs } from '../components/Tabs'
 import { ChipRadios } from '../components/ChipRadios'
@@ -86,7 +87,7 @@ function ProfileHeader({ me }: { me: Me }) {
         </p>
         {name && name !== me.user.email && <p className="truncate text-sm text-muted-foreground">{me.user.email}</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <Badge tone="accent">{me.user.role}</Badge>
+          <RoleBadge role={me.user.role} />
           <span className="text-xs text-muted-foreground">{me.local ? 'Local account' : 'Signs in with your identity provider'}</span>
         </div>
       </div>
