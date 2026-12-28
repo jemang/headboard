@@ -14,8 +14,23 @@ services:
     command: serve
     environment:
       TS_DEBUG_KEY_PATH: /etc/headscale/debug.key
+      # Sign-in through Headboard, for testing the built-in sign-in for
+      # Headscale. ./dev/app.sh fills these in when
+      # HEADBOARD_OIDC_PROVIDER_SECRET is set. Headscale ignores an empty
+      # variable, so without it this is the plain dev Headscale.
+      # Where a browser reaches this Headscale. Sign-in returns there, so it
+      # follows the published port.
+      HEADSCALE_SERVER_URL: ${HEADSCALE_SERVER_URL:-}
+      HEADSCALE_OIDC_ISSUER: ${HEADSCALE_OIDC_ISSUER:-}
+      HEADSCALE_OIDC_CLIENT_ID: ${HEADSCALE_OIDC_CLIENT_ID:-}
+      HEADSCALE_OIDC_CLIENT_SECRET: ${HEADBOARD_OIDC_PROVIDER_SECRET:-}
+      HEADSCALE_OIDC_PKCE_ENABLED: ${HEADSCALE_OIDC_PKCE_ENABLED:-}
+      HEADSCALE_OIDC_ONLY_START_IF_OIDC_IS_AVAILABLE: ${HEADSCALE_OIDC_ONLY_START_IF_OIDC_IS_AVAILABLE:-}
+      HEADSCALE_OIDC_EMAIL_VERIFIED_REQUIRED: ${HEADSCALE_OIDC_EMAIL_VERIFIED_REQUIRED:-}
     ports:
-      - '127.0.0.1:8080:8080'
+      # HEADSCALE_DEV_PORT moves it when something else on this machine
+      # already listens on 8080.
+      - '127.0.0.1:${HEADSCALE_DEV_PORT:-8080}:8080'
     volumes:
       - ./dev/headscale/config.yaml:/etc/headscale/config.yaml:ro
       - ./dev/headscale/derp.yaml:/etc/headscale/derp.yaml:ro
@@ -62,7 +77,7 @@ services:
       HEADSCALE_DEBUG_KEY: dev-debug-key-not-secret
       # Devices cannot resolve the compose service name; this is the address a
       # tailscale client on the host actually reaches.
-      HEADSCALE_PUBLIC_URL: http://${HOST_IP:-127.0.0.1}:8080
+      HEADSCALE_PUBLIC_URL: ${HEADSCALE_PUBLIC_URL:-http://${HOST_IP:-127.0.0.1}:8080}
       HEADSCALE_API_KEY: ${HEADSCALE_API_KEY:-}
       DATABASE_URL: /data/headboard.db
       HEADBOARD_DEV: "true"
@@ -78,6 +93,16 @@ services:
       OIDC_ISSUER: http://${HOST_IP:-127.0.0.1}:9998/oidc
       OIDC_CLIENT_ID: headboard-dev
       OIDC_CLIENT_SECRET: headboard-dev-secret
+      # The built-in sign-in for Headscale: off unless a secret of at least 32
+      # characters is given (openssl rand -hex 32).
+      HEADBOARD_OIDC_PROVIDER_SECRET: ${HEADBOARD_OIDC_PROVIDER_SECRET:-}
+      # Mail, for testing notification e-mail and "Forgot password?". Off
+      # unless HEADBOARD_SMTP_HOST is given, for example a local mail catcher
+      # on this compose network with HEADBOARD_SMTP_TLS=none.
+      HEADBOARD_SMTP_HOST: ${HEADBOARD_SMTP_HOST:-}
+      HEADBOARD_SMTP_PORT: ${HEADBOARD_SMTP_PORT:-}
+      HEADBOARD_SMTP_FROM: ${HEADBOARD_SMTP_FROM:-}
+      HEADBOARD_SMTP_TLS: ${HEADBOARD_SMTP_TLS:-}
       HEADBOARD_POLL_INTERVAL: 5s
     volumes:
       - headboard-dev-data:/data

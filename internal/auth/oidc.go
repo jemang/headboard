@@ -255,6 +255,11 @@ func providerIdentifier(iss, sub string) string {
 	return c.Identifier()
 }
 
+// ProviderIdentifier is the value Headscale stores for a user who signed in
+// with this issuer and subject. Headboard uses it for its own issuer too, to
+// find the Headscale user of an account that signed in through Headboard.
+func ProviderIdentifier(iss, sub string) string { return providerIdentifier(iss, sub) }
+
 func displayName(c claims) string {
 	switch {
 	case c.Name != "":

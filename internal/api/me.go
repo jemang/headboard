@@ -60,6 +60,10 @@ type AuthStatusBody struct {
 
 	// PasskeysEnabled shows the passkey button and the Passkeys section.
 	PasskeysEnabled bool `json:"passkeysEnabled"`
+
+	// PasswordResetEnabled shows "Forgot password?" on the sign-in page. It
+	// is on when a mail server is configured: the link goes out by e-mail.
+	PasswordResetEnabled bool `json:"passwordResetEnabled"`
 }
 
 type authStatusOutput struct {
@@ -93,7 +97,7 @@ func init() {
 			Summary:     "Whether login is configured and whether this browser is signed in",
 			Tags:        []string{"auth"},
 		}, func(ctx context.Context, _ *struct{}) (*authStatusOutput, error) {
-			body := AuthStatusBody{LocalEnabled: true, OIDCEnabled: deps.OIDCEnabled, PasskeysEnabled: passkeysOn(deps)}
+			body := AuthStatusBody{LocalEnabled: true, OIDCEnabled: deps.OIDCEnabled, PasskeysEnabled: passkeysOn(deps), PasswordResetEnabled: deps.PasswordReset}
 
 			if body.OIDCEnabled {
 				body.Issuer = deps.OIDCIssuer

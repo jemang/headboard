@@ -72,6 +72,24 @@ fi
 
 export HEADSCALE_API_KEY
 
+# Built-in sign-in for Headscale. With a secret given, the dev Headscale is
+# pointed at Headboard as its identity provider. The issuer is Headboard's
+# public address, which Headscale's container and the browser both reach.
+# HEADSCALE_PUBLIC_URL has to be Headscale's own server_url, because that is
+# where sign-in returns to, and the browser has to reach it. Set
+# HEADSCALE_DEV_PORT when port 8080 on this machine is taken.
+if [[ -n "${HEADBOARD_OIDC_PROVIDER_SECRET:-}" ]]; then
+  export HEADBOARD_OIDC_PROVIDER_SECRET
+  export HEADBOARD_PUBLIC_URL="${HEADBOARD_PUBLIC_URL:-http://${HOST_IP}:3000}"
+  export HEADSCALE_PUBLIC_URL="${HEADSCALE_PUBLIC_URL:-http://127.0.0.1:${HEADSCALE_DEV_PORT:-8080}}"
+  export HEADSCALE_SERVER_URL="${HEADSCALE_PUBLIC_URL}"
+  export HEADSCALE_OIDC_ISSUER="${HEADBOARD_PUBLIC_URL}/oidc"
+  export HEADSCALE_OIDC_CLIENT_ID=headscale
+  export HEADSCALE_OIDC_PKCE_ENABLED=true
+  export HEADSCALE_OIDC_ONLY_START_IF_OIDC_IS_AVAILABLE=false
+  export HEADSCALE_OIDC_EMAIL_VERIFIED_REQUIRED=false
+fi
+
 "${COMPOSE[@]}" up --build -d
 
 # An account is keyed on (issuer, subject), so the same person arriving under a

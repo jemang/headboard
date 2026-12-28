@@ -72,6 +72,26 @@ type Deps struct {
 	// provider a person is about to be sent to.
 	OIDCIssuer string
 
+	// PublicURL is where browsers reach Headboard, without a trailing slash.
+	// Links handed to a person outside the app (a setup link) start with it.
+	PublicURL string
+
+	// OIDCProvider describes the built-in sign-in for Headscale: whether it is
+	// on and what Headscale must be configured with. Never the client secret.
+	OIDCProvider OIDCProviderInfo
+
+	// SetupMailer mails a setup link to the account it is for. Nil when no
+	// mail server is configured.
+	SetupMailer SetupMailer
+
+	// PasswordReset is whether a person can ask for a password reset link on
+	// the sign-in page.
+	PasswordReset bool
+
+	// HeadscaleSignIn reports whether Headscale answers its sign-in callback:
+	// "active", "callback-missing" or "unknown". Nil reads as unknown.
+	HeadscaleSignIn func(context.Context) string
+
 	// BasePath is the path Headboard is served under, empty at a site root.
 	// Handlers see stripped paths, so any URL handed to the *browser* has to
 	// put it back — the login URL below being the only one.

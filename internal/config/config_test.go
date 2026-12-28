@@ -262,3 +262,71 @@ func TestBadServerOfflineSettingDoesNotStopStart(t *testing.T) {
 		t.Errorf("got %+v", c.ServerOffline)
 	}
 }
+
+func TestOIDCProvider(t *testing.T) {
+	secret := strings.Repeat("s", 32)
+
+	tests := []struct {
+		label                       string
+		secret, clientID, headscale string
+		enabled                     bool
+		problem                     string
+	}{
+		{label: "no secret", headscale: "https://h.example.com"},
+		{label: "short secret", secret: strings.Repeat("s", 31), headscale: "https://h.example.com", problem: "at least 32 characters"},
+		{label: "no headscale address", secret: secret, problem: "HEADSCALE_PUBLIC_URL"},
+		{label: "not an address", secret: secret, headscale: "h.example.com", problem: "HEADSCALE_PUBLIC_URL"},
+		{label: "on", secret: secret, headscale: "https://h.example.com/", enabled: true},
+		{label: "own client id", secret: secret, clientID: "hs", headscale: "https://h.example.com", enabled: true},
+	}
+
+	for _, tt := range tests {
+		got := loadOIDCProvider(tt.secret, tt.clientID, "https://h.example.com/manage", tt.headscale)
+
+		if got.Enabled != tt.enabled || !strings.Contains(got.Problem, tt.problem) || (tt.problem == "") != (got.Problem == "") {
+			t.Errorf("%s: enabled=%v problem=%q, want enabled=%v problem containing %q", tt.label, got.Enabled, got.Problem, tt.enabled, tt.problem)
+		}
+		if !got.Enabled {
+			if got.Secret != "" || got.Issuer != "" {
+				t.Errorf("%s: an off provider carries settings: %+v", tt.label, got)
+			}
+
+			continue
+		}
+
+		wantID := tt.clientID
+		if wantID == "" {
+			wantID = "headscale"
+		}
+		if got.Issuer != "https://h.example.com/manage/oidc" || got.RedirectURI != "https://h.example.com/oidc/callback" || got.ClientID != wantID {
+			t.Errorf("%s: %+v", tt.label, got)
+		}
+	}
+}
+
+// The fallback for HEADSCALE_PUBLIC_URL is the address Headboard itself uses,
+// which a browser often cannot reach. The provider must not be built on it.
+func TestOIDCProviderNeedsTheHeadscaleAddressSetExplicitly(t *testing.T) {
+	t.Setenv("HEADSCALE_URL", "http://headscale:8080")
+	t.Setenv("HEADSCALE_API_KEY", "test-key")
+	t.Setenv("HEADBOARD_PUBLIC_URL", "https://headboard.example")
+	t.Setenv("HEADBOARD_OIDC_PROVIDER_SECRET", strings.Repeat("s", 32))
+	t.Setenv("HEADSCALE_PUBLIC_URL", "")
+
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.OIDCProvider.Enabled || !strings.Contains(c.OIDCProvider.Problem, "HEADSCALE_PUBLIC_URL") {
+		t.Errorf("provider = %+v, want off and naming HEADSCALE_PUBLIC_URL", c.OIDCProvider)
+	}
+
+	t.Setenv("HEADSCALE_PUBLIC_URL", "https://hs.example")
+	c, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.OIDCProvider.Enabled || c.OIDCProvider.RedirectURI != "https://hs.example/oidc/callback" || c.OIDCProvider.Issuer != "https://headboard.example/oidc" {
+		t.Errorf("provider = %+v, want on", c.OIDCProvider)
+	}
+}

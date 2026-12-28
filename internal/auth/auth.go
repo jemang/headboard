@@ -45,6 +45,9 @@ const (
 	// sessionKeyCredVersion is the account's credential version at sign-in;
 	// a reset from the command line bumps it and ends this session.
 	sessionKeyCredVersion = "cred_version"
+	// sessionKeyAuthAt is when this session signed in, in unix seconds. The
+	// built-in sign-in for Headscale reports it as auth_time.
+	sessionKeyAuthAt = "auth_at"
 )
 
 // Config is what auth needs from the environment.
@@ -105,6 +108,13 @@ type Auth struct {
 	passkeys *passkeys
 	// passkeysOff is the passkeys setting turned off.
 	passkeysOff atomic.Bool
+
+	// Set by EnablePasswordReset. Nil when there is no mail sender.
+	resetMailer ResetMailer
+	resetURL    string
+	resets      *limiter
+	// resetRun runs the work of a reset request apart from its answer.
+	resetRun func(func())
 }
 
 // ErrDisabled is returned when a request needs OIDC but it is not configured.
@@ -133,6 +143,8 @@ func New(cfg Config, st *store.Store) *Auth {
 		store:    st,
 		sessions: sessions,
 		logins:   newLimiter(5, 15*time.Minute),
+		resets:   newWindowLimiter(resetRequestsPerWindow, resetWindow),
+		resetRun: func(f func()) { go f() },
 	}
 }
 
@@ -233,6 +245,7 @@ func (a *Auth) login(ctx context.Context, u store.User) error {
 
 	a.sessions.Put(ctx, sessionKeyUserID, u.ID)
 	a.sessions.Put(ctx, sessionKeyCredVersion, u.CredVersion)
+	a.sessions.Put(ctx, sessionKeyAuthAt, time.Now().Unix())
 	a.sessions.Remove(ctx, sessionKeyReauthAt)
 
 	return nil
@@ -293,6 +306,12 @@ func (a *Auth) sessionTime(ctx context.Context, key string) time.Time {
 	}
 
 	return time.Unix(v, 0)
+}
+
+// SignedInSince is when this session signed in. Zero for a session that began
+// before the time was recorded, which then simply reports none.
+func (a *Auth) SignedInSince(ctx context.Context) time.Time {
+	return a.sessionTime(ctx, sessionKeyAuthAt)
 }
 
 // Logout ends the session.

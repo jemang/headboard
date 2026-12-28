@@ -151,6 +151,8 @@ func (a *Auth) Routes(mux *http.ServeMux, users UserLister, log *slog.Logger) {
 	})
 
 	a.passkeyRoutes(mux, log)
+	a.setupRoutes(mux, log)
+	a.resetRoutes(mux, log)
 
 	mux.HandleFunc("POST /auth/logout", func(w http.ResponseWriter, r *http.Request) {
 		if u, ok := a.CurrentUser(r.Context()); ok {

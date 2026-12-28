@@ -27,6 +27,7 @@ import (
 	"github.com/jemang/headboard/internal/hs"
 	"github.com/jemang/headboard/internal/keyreminder"
 	"github.com/jemang/headboard/internal/notify"
+	"github.com/jemang/headboard/internal/oidcop"
 	"github.com/jemang/headboard/internal/realip"
 	"github.com/jemang/headboard/internal/settings"
 	"github.com/jemang/headboard/internal/store"
@@ -99,6 +100,9 @@ func main() {
 	if len(os.Args) > 1 {
 		if _, ok := resetCommands[os.Args[1]]; ok {
 			os.Exit(runReset(os.Args[1], os.Args[2:], os.Stdout, os.Stderr))
+		}
+		if _, ok := oidcCommands[os.Args[1]]; ok {
+			os.Exit(runOIDC(os.Args[1], os.Stdout, os.Stderr))
 		}
 	}
 
@@ -259,6 +263,40 @@ func run() error {
 	authn.Routes(authMux, headscale, log)
 	router.Mount("/auth/", authMux)
 
+	// Built-in sign-in for Headscale: Headboard as its OpenID Connect
+	// provider. Mounted after the session middleware, because the
+	// authorization endpoint asks who is signed in.
+	switch op := cfg.OIDCProvider; {
+	case op.Enabled:
+		provider, err := oidcop.New(oidcop.Config{
+			Issuer:       op.Issuer,
+			ClientID:     op.ClientID,
+			ClientSecret: op.Secret,
+			RedirectURI:  op.RedirectURI,
+			LoginURL:     cfg.BasePath() + "/login",
+			LogoutURL:    cfg.BasePath() + "/auth/logout",
+		}, providerAccounts{store: st}, providerSession{auth: authn}, st, log)
+		if err != nil {
+			return fmt.Errorf("configuring the sign-in for headscale: %w", err)
+		}
+
+		oidcMux := http.NewServeMux()
+		provider.Routes(oidcMux)
+		router.Mount("/oidc/", oidcMux)
+
+		log.Info("built-in sign-in for headscale enabled",
+			"issuer", op.Issuer, "clientID", op.ClientID, "redirect", op.RedirectURI)
+	case op.Problem != "":
+		log.Warn("built-in sign-in for headscale is off", "problem", op.Problem)
+	}
+
+	if !cfg.OIDCProvider.Enabled {
+		// Without this the app's page answers /oidc/… with a 200, and a
+		// Headscale pointed here by mistake fails on HTML it cannot read
+		// where a plain "not found" says what is wrong.
+		router.Mount("/oidc/", http.NotFoundHandler())
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -267,6 +305,34 @@ func run() error {
 
 	go watcher.Run(ctx)
 	go st.Sessions().Cleanup(ctx, time.Hour)
+
+	if cfg.OIDCProvider.Enabled {
+		// Headscale creates a person's user at their first device sign-in.
+		// Each new view of the tailnet is checked for users that belong to
+		// an account, so the account is linked without anyone doing it.
+		linker := &autoLinker{store: st, issuer: cfg.OIDCProvider.Issuer, log: log}
+		snapshots, unsubscribe := watcher.Subscribe()
+
+		go func() {
+			defer unsubscribe()
+
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case snap, ok := <-snapshots:
+					if !ok {
+						return
+					}
+					linker.link(ctx, snap.Users)
+				}
+			}
+		}()
+	}
+
+	// setupMailer stays nil without a mail server, so the People page offers
+	// only the link to copy.
+	var setupMailer api.SetupMailer
 
 	// Notifications: always in-app; by e-mail too once SMTP is set.
 	notes := &notify.Service{Store: st, Log: log, PublicURL: cfg.PublicURL}
@@ -277,6 +343,11 @@ func run() error {
 			From: rc.SMTPFrom, TLS: rc.SMTPTLS,
 		}
 		log.Info("notification e-mail enabled", "smtp", rc.SMTPHost, "port", rc.SMTPPort, "tls", rc.SMTPTLS)
+
+		// With a mail server a person can ask for a password reset link on
+		// the sign-in page. Without one an administrator issues a setup link.
+		authn.EnablePasswordReset(notes.Mailer, cfg.PublicURL)
+		setupMailer = notes.Mailer
 	} else if rc.Problem != "" {
 		log.Warn("notification e-mail is off: the SMTP settings are not usable; notifications stay in-app", "problem", rc.Problem)
 	} else {
@@ -362,14 +433,25 @@ func run() error {
 		OIDCEnabled:           authn.OIDCEnabled(),
 		OIDCIssuer:            cfg.OIDCIssuer,
 		BasePath:              cfg.BasePath(),
-		AgentDir:              cfg.AgentDir,
-		Sessions:              authn,
-		Passkeys:              authn,
-		Settings:              sets,
-		PasskeysUnavailable:   passkeysUnavailable(authn, passkeysProblem),
-		KeyReminder:           reminder,
-		Notify:                notes,
-		Log:                   log,
+		PublicURL:             cfg.PublicURL,
+		OIDCProvider: api.OIDCProviderInfo{
+			Enabled:     cfg.OIDCProvider.Enabled,
+			Problem:     cfg.OIDCProvider.Problem,
+			Issuer:      cfg.OIDCProvider.Issuer,
+			ClientID:    cfg.OIDCProvider.ClientID,
+			RedirectURI: cfg.OIDCProvider.RedirectURI,
+		},
+		PasswordReset:       authn.PasswordResetEnabled(),
+		SetupMailer:         setupMailer,
+		HeadscaleSignIn:     headscaleSignIn(cfg.HeadscaleURL),
+		AgentDir:            cfg.AgentDir,
+		Sessions:            authn,
+		Passkeys:            authn,
+		Settings:            sets,
+		PasskeysUnavailable: passkeysUnavailable(authn, passkeysProblem),
+		KeyReminder:         reminder,
+		Notify:              notes,
+		Log:                 log,
 	})
 
 	// The SPA is mounted last so it only sees paths the API did not claim.

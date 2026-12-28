@@ -100,6 +100,10 @@ type Config struct {
 	// unless HEADBOARD_SMTP_HOST is set) and the API key expiry check.
 	KeyReminder KeyReminder
 
+	// OIDCProvider is the built-in sign-in for Headscale: Headboard acting
+	// as Headscale's OpenID Connect provider. Off unless a secret is set.
+	OIDCProvider OIDCProvider
+
 	// Passkeys is passkey (WebAuthn) sign-in, derived from PublicURL.
 	Passkeys Passkeys
 
@@ -291,8 +295,70 @@ func Load() (Config, error) {
 	// whether they are used.
 	c.Passkeys = loadPasskeys(c.PublicURL, "on")
 	c.ServerOffline = loadServerOffline(os.Getenv("HEADBOARD_SERVER_OFFLINE_AFTER"), os.Getenv("HEADBOARD_SERVER_OFFLINE_MAIL_COOLDOWN"))
+	c.OIDCProvider = loadOIDCProvider(os.Getenv("HEADBOARD_OIDC_PROVIDER_SECRET"), os.Getenv("HEADBOARD_OIDC_PROVIDER_CLIENT_ID"),
+		c.PublicURL, os.Getenv("HEADSCALE_PUBLIC_URL"))
 
 	return c, c.validate()
+}
+
+// OIDCProvider is the built-in sign-in for Headscale.
+type OIDCProvider struct {
+	Enabled bool
+	// ClientID and Secret are what Headscale presents. The secret exists only
+	// in the environment and is never stored or shown.
+	ClientID string
+	Secret   string
+	// Issuer is PublicURL + /oidc: what Headscale's oidc.issuer must be.
+	Issuer string
+	// RedirectURI is Headscale's callback, the only address a sign-in may
+	// return to.
+	RedirectURI string
+	// Problem says why it is off although a secret was given.
+	Problem string
+}
+
+// minProviderSecret is the shortest client secret accepted. Headboard cannot
+// tell a random secret from a typed one, so the documents say to generate it.
+const minProviderSecret = 32
+
+// loadOIDCProvider decides whether the built-in sign-in for Headscale is on.
+//
+// Setting the secret turns it on. A setup that could not work turns it off
+// with a reason and never stops Headboard from starting, like passkeys on a
+// URL that cannot carry them.
+//
+// headscalePublicURL is HEADSCALE_PUBLIC_URL as given, not the value Load
+// falls back to: that fallback is the address Headboard itself uses, often an
+// internal one, and a browser must be sent to the public one.
+func loadOIDCProvider(secret, clientID, publicURL, headscalePublicURL string) OIDCProvider {
+	if secret == "" {
+		return OIDCProvider{}
+	}
+
+	if len(secret) < minProviderSecret {
+		return OIDCProvider{Problem: fmt.Sprintf(
+			"HEADBOARD_OIDC_PROVIDER_SECRET must be at least %d characters; generate one with: openssl rand -hex 32", minProviderSecret)}
+	}
+
+	headscalePublicURL = strings.TrimRight(strings.TrimSpace(headscalePublicURL), "/")
+
+	u, err := url.Parse(headscalePublicURL)
+	if headscalePublicURL == "" || err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return OIDCProvider{Problem: "HEADSCALE_PUBLIC_URL must be set to the address devices use for Headscale (its server_url); " +
+			"sign-in returns the browser to that address"}
+	}
+
+	if clientID = strings.TrimSpace(clientID); clientID == "" {
+		clientID = "headscale"
+	}
+
+	return OIDCProvider{
+		Enabled:     true,
+		ClientID:    clientID,
+		Secret:      secret,
+		Issuer:      publicURL + "/oidc",
+		RedirectURI: headscalePublicURL + "/oidc/callback",
+	}
 }
 
 // loadPasskeys decides whether passkey sign-in is on.

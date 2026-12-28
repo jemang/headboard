@@ -88,6 +88,10 @@ type User struct {
 	DisplayName string `json:"displayName"`
 	AvatarURL   string `json:"avatarUrl,omitempty"`
 
+	// Username is the name Headscale gives this person's user when they sign
+	// in to it through Headboard. Empty until an administrator sets it.
+	Username string `json:"username,omitempty"`
+
 	// HeadscaleUserID is nil until the identity is linked to a Headscale
 	// user. An unlinked member can log in but has no devices to show, which
 	// is why the admin link screen exists.
@@ -108,6 +112,12 @@ type User struct {
 	// PasswordHash is never serialised. Empty for accounts that sign in
 	// through an identity provider.
 	PasswordHash string `json:"-"`
+
+	// PasswordAccount and PasswordSet say how the account signs in, for the
+	// People page: a password account, and whether its owner has chosen the
+	// password yet. They are filled in when the row is read.
+	PasswordAccount bool `json:"local,omitempty"`
+	PasswordSet     bool `json:"passwordSet,omitempty"`
 
 	// PinHash is the sudo PIN, argon2id like the password; empty until set.
 	PinHash        string     `json:"-"`
@@ -132,7 +142,7 @@ const userColumns = `
 	id, oidc_iss, oidc_sub, email, display_name, avatar_url,
 	headscale_user_id, role, admission, created_at, last_login_at, password_hash,
 	pin_hash, pin_failures, pin_locked_until, cred_version,
-	notify_email, email_critical, email_important, email_info`
+	notify_email, email_critical, email_important, email_info, username`
 
 // scanner is the shared shape of *sql.Row and *sql.Rows.
 type scanner interface{ Scan(dest ...any) error }
@@ -146,11 +156,14 @@ func scanUser(row scanner) (User, error) {
 		&u.Admission,
 		intoTime(&u.CreatedAt), intoNullTime(&u.LastLoginAt), &u.PasswordHash,
 		&u.PinHash, &u.PinFailures, intoNullTime(&u.PinLockedUntil), &u.CredVersion,
-		&u.NotifyEmail, &u.EmailCritical, &u.EmailImportant, &u.EmailInfo,
+		&u.NotifyEmail, &u.EmailCritical, &u.EmailImportant, &u.EmailInfo, &u.Username,
 	)
 	if err != nil {
 		return User{}, err
 	}
+
+	u.PasswordAccount = u.Local()
+	u.PasswordSet = u.PasswordHash != ""
 
 	return u, nil
 }

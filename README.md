@@ -17,6 +17,7 @@ Runs as one container beside your existing Headscale. No database server needed.
 - Devices, tags, routes, device approval, API keys, roles and an audit log
 - SSH key sync to servers and Proxmox containers
 - Sign-in with password, OIDC or passkeys
+- Built-in sign-in for Headscale: add a member, they connect their own devices, no separate identity provider
 
 ## Requirements
 

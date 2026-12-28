@@ -146,6 +146,13 @@ func TestDangerousActionsNeedSudo(t *testing.T) {
 		{http.MethodPost, "/api/users/1/merge", map[string]any{"into": 2}},
 		{http.MethodPost, "/api/key-reminders/test", nil},
 		{http.MethodPut, "/api/me/notifications", map[string]any{"email": "", "critical": false, "important": true, "info": false}},
+		{http.MethodPost, "/api/accounts", map[string]any{"email": "alice@example.com", "displayName": "Alice", "username": "alice"}},
+		{http.MethodPost, "/api/accounts/1/setup-link", nil},
+		{http.MethodPut, "/api/accounts/1/username", map[string]any{"username": "alice"}},
+		{http.MethodPut, "/api/accounts/1/profile", map[string]any{"email": "alice@example.com", "displayName": "Alice"}},
+		{http.MethodPost, "/api/accounts/1/convert", nil},
+		{http.MethodPost, "/api/accounts/1/setup-link/email", map[string]any{"token": "x"}},
+		{http.MethodDelete, "/api/accounts/1", nil},
 	}
 
 	for _, c := range calls {

@@ -130,3 +130,27 @@ HOST_IP=<addr> docker compose -f compose.dev.yaml --profile app start headboard
 ```
 
 Such an edit bypasses `audit_log`, so it is a dev-loop shortcut only.
+
+## Sign-in for Headscale through Headboard
+
+To test Headboard as Headscale's identity provider, start the stack with a secret:
+
+```sh
+HEADBOARD_OIDC_PROVIDER_SECRET=$(openssl rand -hex 32) ./dev/app.sh up
+docker restart headboard-headscale-dev-1   # once Headboard is up
+```
+
+`app.sh` then points the dev Headscale at Headboard (`HEADSCALE_OIDC_*`) and sets Headscale's
+`server_url` to the published address, because sign-in returns the browser there. Headscale decides
+how it signs people in once, at start, and it starts before Headboard: the restart is what makes it
+find the provider. Until then Settings shows that Headscale is not answering its sign-in callback.
+
+If another program on this machine already listens on port 8080, add `HEADSCALE_DEV_PORT=18080`.
+
+A real client for the flow:
+
+```sh
+docker run -d --name ts-test --network headboard_default tailscale/tailscale:v1.106.4 \
+  tailscaled --tun=userspace-networking --statedir=/var/lib/tailscale
+docker exec ts-test tailscale up --login-server http://headscale-dev:8080   # prints the link to open
+```
