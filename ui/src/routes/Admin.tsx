@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { registrationDoneMessage, registrationIdHint } from '../lib/formHints'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, ApiError, ensureSudo, sudoActive, type Account, type Device, type Me, type Role, type TailnetUser } from '../lib/api'
-import { Badge, Button, Confirm, Drawer, EnvText, Empty, ErrorNote, FormField, Input, Modal, Mono, Section, Select, Status } from '../components/ui'
+import { api, ApiError, ensureSudo, sudoActive, type Account, type Device, type Me, type Role, type SetupLink, type TailnetUser } from '../lib/api'
+import { Badge, Button, Confirm, DetailRow, Drawer, EnvText, Empty, ErrorNote, FormField, Input, Menu, Modal, Mono, Section, Select, Status, type MenuItem } from '../components/ui'
 import { Tip } from '../components/Tip'
 import { Cell, Row, SpanRow, Table } from '../components/Table'
 import { Loading, SkeletonRows } from '../components/Skeleton'
@@ -17,6 +17,7 @@ import { reminderStatusLine } from '../lib/notifyPrefs'
 import { cn } from '../lib/cn'
 import { expiresIn } from '../lib/dashboard'
 import { linkSuggestion } from '../lib/linkSuggestion'
+import { linkedUserName } from '../lib/members'
 import { preAuthHardening, preAuthKeyState, preAuthSummary } from '../lib/preAuthHardening'
 import { linkNeedsAttention, userLink } from '../lib/userLink'
 import { serverRegistrationCommand, type ServerRegistrationKind } from '../lib/serverRegistrationCommand'
@@ -31,6 +32,7 @@ import { CardList, ListRow } from '../components/ListRow'
 import { devicesForOwner, ownerBoardHref } from '../lib/ownerDevices'
 import { duplicateAdvice, duplicateUserNames, mergePairs, userOptionLabel, type MergePair } from '../lib/duplicateUserNames'
 import { MergeUserDialog } from '../components/MergeUserDialog'
+import { AddMemberDialog, ProfileDialog, SetupLinkDialog, UsernameDialog, type NewMember } from '../components/MemberDialogs'
 import { TagSelector } from '../components/TagSelector'
 import { USER_NAME_MAX, USER_NAME_RULE, userNameProblem } from '../lib/userName'
 import { preAuthRevokeMessage, testEmailMessage } from '../lib/keyMessages'
@@ -181,6 +183,72 @@ export function People({ me }: { me: Me }) {
     },
   })
 
+  // Members: people added by hand, who choose their own password through a
+  // one-time link. The counter remounts the form so it opens empty each time.
+  const [addMember, setAddMember] = useState<number | null>(null)
+  const [setupLink, setSetupLink] = useState<SetupLink | null>(null)
+  const [usernameFor, setUsernameFor] = useState<Account | null>(null)
+  const add = useMutation({
+    mutationFn: (m: NewMember) => api.addMember(m),
+    onSuccess: (r) => {
+      setAddMember(null)
+      setSetupLink(r)
+      invalidate()
+    },
+    // The refusal stays in the dialog, beside the field that caused it.
+  })
+  const newLink = useMutation({
+    mutationFn: (id: number) => api.newSetupLink(id),
+    onSuccess: setSetupLink,
+    onError: toast.error,
+  })
+  const saveUsername = useMutation({
+    mutationFn: ({ id, username }: { id: number; username: string }) => api.setUsername(id, username),
+    onSuccess: (a) => {
+      setUsernameFor(null)
+      invalidate()
+      toast.ok(`${a.email} is ${a.username} in the tailnet`)
+    },
+  })
+
+  const [profileFor, setProfileFor] = useState<Account | null>(null)
+  const saveProfile = useMutation({
+    mutationFn: ({ id, profile }: { id: number; profile: { email: string; displayName: string } }) => api.setProfile(id, profile),
+    onSuccess: (a) => {
+      setProfileFor(null)
+      invalidate()
+      toast.ok(`Saved ${a.email}`)
+    },
+    // The refusal stays in the dialog, beside the fields.
+  })
+  const [converting, setConverting] = useState<Account | null>(null)
+  const convert = useMutation({
+    mutationFn: (a: Account) => api.convertAccount(a.id),
+    onSuccess: (link) => {
+      setConverting(null)
+      invalidate()
+      setSetupLink(link)
+    },
+    onError: (err) => {
+      setConverting(null)
+      toast.error(err)
+    },
+  })
+  const [deleting, setDeleting] = useState<Account | null>(null)
+  const deleteAccount = useMutation({
+    mutationFn: (a: Account) => api.deleteAccount(a.id),
+    onSuccess: (_, a) => {
+      setDeleting(null)
+      navigate('/people', { replace: true })
+      invalidate()
+      toast.ok(`Deleted the account ${a.email}`)
+    },
+    onError: (err) => {
+      setDeleting(null)
+      toast.error(err)
+    },
+  })
+
   if (users.error && !users.data) return <ErrorNote error={users.error} />
 
   const duplicateNames = duplicateUserNames(users.data?.users ?? [])
@@ -207,7 +275,6 @@ export function People({ me }: { me: Me }) {
             content="An account signs in to Headboard and has a role. A Headscale user owns devices. Link each account to its user so policy and SSH access apply to the right person. Sign-ins through the identity provider link themselves; users made with the headscale CLI are linked by hand."
           />
         </h1>
-        <p className="text-sm text-muted-foreground">Accounts sign in to Headboard; Headscale users own devices.</p>
       </header>
 
       {accounts.error && <ErrorNote error={accounts.error} />}
@@ -240,7 +307,12 @@ export function People({ me }: { me: Me }) {
 
       <Section
         title="Headboard accounts"
-        actions={<span className="text-xs text-muted-foreground">who can sign in</span>}
+        actions={
+          <span className="flex items-center gap-3">
+            <span className="text-xs text-muted-foreground">who can sign in</span>
+            <Button variant="primary" icon={UserPlus} onClick={() => { add.reset(); setAddMember((n) => (n ?? 0) + 1) }}>Add member</Button>
+          </span>
+        }
       >
         {!wide ? (
           accounts.isPending ? (
@@ -269,9 +341,9 @@ export function People({ me }: { me: Me }) {
             </SpanRow>
           ) : settled.length ? (
             settled.map((a) => (
-                  <Row key={a.id}>
+                  <Row key={a.id} onClick={() => openAccount(a.id)} label={`Open ${a.email}`}>
                     <Cell>
-                      <button type="button" onClick={() => openAccount(a.id)} className="inline-flex min-h-6 items-center text-left font-medium underline-offset-4 hover:underline">
+                      <button type="button" data-row-open aria-label={`Open ${a.email}`} className="text-left font-medium">
                         {a.displayName || a.email}
                       </button>
                       <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -282,12 +354,9 @@ export function People({ me }: { me: Me }) {
                     <Cell>
                       <AdmissionStatus admission={a.admission} />
                     </Cell>
+                    <Cell>{a.role}</Cell>
                     <Cell>
-                      <RoleSelect account={a} me={me} onChange={(r) => proposeRole(a.id, r)} />
-                    </Cell>
-                    <Cell>
-                      <LinkSelect account={a} users={users.data?.users ?? []} onChange={(hsID) => link.mutate({ id: a.id, hsID })} />
-                      <LinkHint account={a} users={users.data?.users ?? []} busy={link.isPending} onLink={(hsID) => link.mutate({ id: a.id, hsID })} />
+                      <LinkedUser account={a} users={users.data?.users ?? []} />
                     </Cell>
                   </Row>
             ))
@@ -309,7 +378,7 @@ export function People({ me }: { me: Me }) {
         actions={
           <span className="flex items-center gap-3">
             <span className="text-xs text-muted-foreground">who own devices</span>
-            <Button icon={UserPlus} onClick={() => { create.reset(); setNewUser('') }}>New user</Button>
+            <Button variant="ghost" icon={Plus} onClick={() => { create.reset(); setNewUser('') }}>New Headscale user</Button>
           </span>
         }
       >
@@ -432,7 +501,73 @@ export function People({ me }: { me: Me }) {
         onLink={(id, hsID) => link.mutate({ id, hsID })}
         onDecide={decide}
         onRemovePasskeys={(a) => (canRemovePasskeys(a, me, passkeysEnabled) ? () => setUnpasskey(a) : undefined)}
+        onUsername={(a) => { saveUsername.reset(); setUsernameFor(a) }}
+        onSetupLink={(a) => newLink.mutate(a.id)}
+        linkBusy={newLink.isPending}
+        onProfile={(a) => { saveProfile.reset(); setProfileFor(a) }}
+        onDelete={setDeleting}
+        onConvert={setConverting}
         onClose={() => navigate('/people', { replace: true })}
+      />
+
+      <AddMemberDialog
+        key={addMember ?? 0}
+        open={addMember !== null}
+        users={users.data?.users ?? []}
+        accounts={allAccounts}
+        busy={add.isPending}
+        error={add.error}
+        onAdd={(m) => add.mutate(m)}
+        onClose={() => setAddMember(null)}
+      />
+
+      <SetupLinkDialog key={setupLink?.setupUrl ?? 'none'} link={setupLink} onClose={() => setSetupLink(null)} />
+
+      <UsernameDialog
+        key={usernameFor?.id ?? 0}
+        account={usernameFor}
+        busy={saveUsername.isPending}
+        error={saveUsername.error}
+        onSave={(username) => usernameFor && saveUsername.mutate({ id: usernameFor.id, username })}
+        onClose={() => setUsernameFor(null)}
+      />
+
+      <ProfileDialog
+        key={`profile-${profileFor?.id ?? 0}`}
+        account={profileFor}
+        busy={saveProfile.isPending}
+        error={saveProfile.error}
+        onSave={(profile) => profileFor && saveProfile.mutate({ id: profileFor.id, profile })}
+        onClose={() => setProfileFor(null)}
+      />
+
+      <Confirm
+        open={converting !== null}
+        title={`Convert ${converting?.email ?? 'this account'} to a password account?`}
+        body={
+          'They sign in with this e-mail and a password from now on, not through the identity provider. Their role, sudo PIN, passkeys and Headscale user stay. ' +
+          (converting?.id === me.user.id
+            ? 'You get a one-time link: open it to choose your password.'
+            : 'You get a one-time link to send them, to choose the password.')
+        }
+        confirmLabel="Convert account"
+        onConfirm={() => converting && convert.mutate(converting)}
+        onCancel={() => setConverting(null)}
+        busy={convert.isPending}
+      />
+
+      <Confirm
+        open={deleting !== null}
+        title={`Delete the account ${deleting?.email ?? ''}?`}
+        body={
+          deleting?.local
+            ? 'They can no longer sign in to Headboard or connect new devices through it. Their Headscale user and its devices stay; remove those under Headscale users. This cannot be undone.'
+            : 'They are signed out and the account is removed. Their Headscale user and its devices stay. If they sign in through the identity provider again, a new account is made and waits for approval.'
+        }
+        confirmLabel="Delete account"
+        onConfirm={() => deleting && deleteAccount.mutate(deleting)}
+        onCancel={() => setDeleting(null)}
+        busy={deleteAccount.isPending}
       />
 
       <Confirm
@@ -527,6 +662,13 @@ function LinkHint({ account, users, busy, onLink }: { account: Account; users: T
   )
 }
 
+/** The linked Headscale user as plain text; it is changed in the account's details. */
+function LinkedUser({ account, users }: { account: Account; users: TailnetUser[] }) {
+  const name = linkedUserName(account, users)
+
+  return name === null ? <span className="text-muted-foreground">Not linked</span> : <span className="font-mono">{name}</span>
+}
+
 function RoleSelect({ account, me, onChange }: { account: Account; me: Me; onChange: (r: Role) => void }) {
   return (
     <Select
@@ -534,7 +676,7 @@ function RoleSelect({ account, me, onChange }: { account: Account; me: Me; onCha
       value={account.role}
       disabled={account.id === me.user.id}
       onChange={(v) => onChange(v as Role)}
-      className="w-full md:w-44"
+      className="w-full"
     >
       {roles.map((r) => (
         <option key={r} value={r}>
@@ -551,7 +693,7 @@ function LinkSelect({ account, users, onChange }: { account: Account; users: Tai
       aria-label={`Headscale user for ${account.email}`}
       value={account.headscaleUserId ?? ''}
       onChange={(v) => onChange(v === '' ? null : Number(v))}
-      className="w-full md:w-52"
+      className="w-full"
     >
       <option value="">— not linked —</option>
       {users.map((u) => (
@@ -575,6 +717,12 @@ function AccountDrawer({
   onLink,
   onDecide,
   onRemovePasskeys,
+  onUsername,
+  onSetupLink,
+  linkBusy,
+  onProfile,
+  onDelete,
+  onConvert,
   onClose,
 }: {
   id: number | null
@@ -588,11 +736,30 @@ function AccountDrawer({
   onDecide: (id: number, state: 'active' | 'rejected') => void
   /** The remove action for an account, undefined where it is not offered. */
   onRemovePasskeys: (a: Account) => (() => void) | undefined
+  onUsername: (a: Account) => void
+  onSetupLink: (a: Account) => void
+  linkBusy: boolean
+  onProfile: (a: Account) => void
+  onDelete: (a: Account) => void
+  onConvert: (a: Account) => void
   onClose: () => void
 }) {
   const a = id === null ? undefined : accounts.find((x) => x.id === id)
+  // An owner's sign-in is an owner's business; the server refuses anyone else.
+  const mayChange = a !== undefined && (a.role !== 'owner' || me.capabilities.includes('manage:owners'))
   const gone = id !== null && loaded && !a
   const removePasskeys = a ? onRemovePasskeys(a) : undefined
+  // An owner's admission is an owner's decision; the server refuses anyone else.
+  const mayDecide = mayChange && a.id !== me.user.id
+  // Rare and destructive, so they sit behind More and are never the biggest target.
+  const more: MenuItem[] = []
+  if (a) {
+    // Your own account too: an owner who signs in through the provider moves themself.
+    if (!a.local && mayChange) more.push({ label: 'Convert to password account', icon: KeyRound, hint: 'Keeps role, PIN and devices', onSelect: () => onConvert(a) })
+    if (removePasskeys) more.push({ label: 'Remove passkeys', icon: Fingerprint, hint: 'Signs them out everywhere', onSelect: removePasskeys })
+    if (mayDecide) more.push({ label: 'Delete account', icon: Trash2, danger: true, separated: more.length > 0, onSelect: () => onDelete(a) })
+  }
+  const frame = 'divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-1 text-sm shadow-card'
 
   return (
     <Drawer
@@ -601,42 +768,72 @@ function AccountDrawer({
       title={a ? a.displayName || a.email : 'Account'}
       icon={UserRound}
       subtitle={a && <span className="text-xs">{a.email}</span>}
-      // An owner's admission is an owner's decision; the server refuses anyone else.
-      actions={a && a.id !== me.user.id && (a.role !== 'owner' || me.capabilities.includes('manage:owners')) && (
-        // Admission can always be changed: a rejected account can be let back
-        // in, and an active one shut out.
-        <>
-          {a.admission !== 'active' && (
+      actions={a && (mayDecide || more.length > 0) && (
+        <div className="flex w-full flex-wrap items-center gap-2">
+          {/* Admission can always be changed: a rejected account can be let
+              back in, and an active one shut out. */}
+          {mayDecide && a.admission !== 'active' && (
             <Button variant="primary" icon={Check} disabled={busy} onClick={() => onDecide(a.id, 'active')}>{a.admission === 'rejected' ? 'Let back in' : 'Approve'}</Button>
           )}
-          {a.admission !== 'rejected' && (
-            <Button variant="danger" icon={X} disabled={busy} onClick={() => onDecide(a.id, 'rejected')} className="ml-auto">Reject</Button>
+          {mayDecide && a.admission !== 'rejected' && (
+            <Button variant="danger" icon={X} disabled={busy} onClick={() => onDecide(a.id, 'rejected')}>Reject</Button>
           )}
-        </>
+          {more.length > 0 && <Menu label={`More actions for ${a.email}`} text="More" className="ml-auto" items={more} />}
+        </div>
       )}
     >
       {gone && <p className="text-sm text-muted-foreground">That account no longer exists.</p>}
       {a && (
-        <dl className="grid gap-4 text-sm">
-          <Field label="Admission">
-            <AdmissionStatus admission={a.admission} />
-          </Field>
-          <Field label="Signed up">{new Date(a.createdAt).toLocaleString()}</Field>
-          <Field label="Role">
-            <RoleSelect account={a} me={me} onChange={(r) => onRole(a.id, r)} />
-            {a.id === me.user.id && <p className="mt-1 text-xs text-muted-foreground">You cannot change your own role.</p>}
-          </Field>
-          <Field label="Linked Headscale user">
-            <LinkSelect account={a} users={users} onChange={(hsID) => onLink(a.id, hsID)} />
-            <LinkHint account={a} users={users} busy={busy} onLink={(hsID) => onLink(a.id, hsID)} />
-          </Field>
-          {removePasskeys && (
-            <Field label="Passkeys">
-              <Button variant="danger" icon={Fingerprint} onClick={removePasskeys}>Remove passkeys</Button>
-              <p className="mt-1 text-xs text-muted-foreground">Signs them out everywhere. Their password or identity provider still works.</p>
-            </Field>
-          )}
-        </dl>
+        <div className="space-y-6">
+          {/* One row per fact, label left and value right, as on a device's page. */}
+          <dl className={frame}>
+            <DetailRow term="Name" action={a.local && mayChange && <Button icon={Pencil} onClick={() => onProfile(a)}>Edit</Button>}>
+              <span className="break-words">{a.displayName || a.email}</span>
+            </DetailRow>
+            <DetailRow term="E-mail">
+              <span className="break-all">{a.email}</span>
+              {!a.local && <p className="mt-1 text-xs text-muted-foreground">Name and e-mail come from the identity provider at each sign-in. Change them there.</p>}
+            </DetailRow>
+            <DetailRow term="Admission">
+              <AdmissionStatus admission={a.admission} />
+            </DetailRow>
+            <DetailRow term="Signed up">{new Date(a.createdAt).toLocaleString()}</DetailRow>
+          </dl>
+
+          <Section title="Access">
+            <dl className={frame}>
+              <DetailRow term="Role">
+                <RoleSelect account={a} me={me} onChange={(r) => onRole(a.id, r)} />
+                {a.id === me.user.id && <p className="mt-1 text-xs text-muted-foreground">You cannot change your own role.</p>}
+              </DetailRow>
+              <DetailRow term="Headscale user">
+                <LinkSelect account={a} users={users} onChange={(hsID) => onLink(a.id, hsID)} />
+                <LinkHint account={a} users={users} busy={busy} onLink={(hsID) => onLink(a.id, hsID)} />
+              </DetailRow>
+            </dl>
+          </Section>
+
+          <Section title="Sign-in">
+            <dl className={frame}>
+              <DetailRow term="Username" action={mayChange && <Button icon={Pencil} onClick={() => onUsername(a)}>{a.username ? 'Change' : 'Set username'}</Button>}>
+                {a.username ? <span className="break-all font-mono">{a.username}</span> : <span className="text-muted-foreground">Not set</span>}
+              </DetailRow>
+              {a.local && (
+                <DetailRow
+                  term="Password"
+                  action={mayDecide && (
+                    <Button icon={KeyRound} disabled={linkBusy} onClick={() => onSetupLink(a)}>
+                      {linkBusy ? 'Making a link…' : 'New setup link'}
+                    </Button>
+                  )}
+                >
+                  <Status ok={a.passwordSet === true} warn={!a.passwordSet} label={a.passwordSet ? 'Set' : 'Not set yet'} />
+                  {a.id === me.user.id && <p className="mt-1 text-xs text-muted-foreground">Change your own password from your account page.</p>}
+                </DetailRow>
+              )}
+            </dl>
+          </Section>
+        </div>
       )}
     </Drawer>
   )
@@ -661,13 +858,7 @@ function DuplicateNamesNotice({
 
   return (
     <div role="region" aria-label="Duplicate user names" className="mb-4 space-y-3 rounded-xl border border-danger/40 bg-danger/5 p-4 text-sm">
-      <p>
-        <span className="font-medium">Policy rules naming these users fail.</span>{' '}
-        <span className="text-muted-foreground">
-          Two Headscale users share a name, so <span className="font-mono">name@</span> is ambiguous and Headscale
-          will not compile the policy until one name is left.
-        </span>
-      </p>
+      <p className="font-medium">Policy rules naming these users fail.</p>
       <ul className="space-y-2">
         {pairs.map((p) => (
           <li key={p.keep.id} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -774,11 +965,11 @@ function UserDrawer({
             <Field label="Devices">{user.devices}</Field>
             <Field label="OIDC identity">
               {user.providerId ? (
-                <Status ok label="yes — links to its account on first sign-in" />
+                <Status ok label="yes" />
               ) : linkedAccount ? (
                 <span className="text-sm text-muted-foreground">none (created with the CLI); linked by hand below</span>
               ) : (
-                <Status ok={false} warn label="none (created with the CLI) — link an account below" />
+                <Status ok={false} warn label="none (created with the CLI); link an account below" />
               )}
             </Field>
             <Field label="Linked Headboard account" wide>
@@ -871,7 +1062,7 @@ function NewUserDialog({
       open={value !== null}
       onClose={() => onChange(null)}
       title="New Headscale user"
-      description="A user owns devices. People who sign in through the identity provider get theirs on first sign-in; make one here for a CLI-style user."
+      description="For a user nobody signs in as, such as a service. To add a person, use Add member."
       icon={UserPlus}
       onSubmit={() => {
         if (name !== '' && !problem && !busy) onCreate(name)
@@ -1408,7 +1599,7 @@ function ServerCommandDialog({ open, onClose, capabilities, onApprove }: { open:
       onClose={onClose}
       size="lg"
       title="Enrol a server"
-      description="Run the command on the server. It creates a pending request that joins only after you approve its hskey-authreq-… ID."
+      description="Run the command on the server; it joins once approved."
       icon={Server}
       footer={
         <>
@@ -1515,7 +1706,7 @@ function ApproveRegistrationDialog({ open, onClose, users }: { open: boolean; on
       open={open}
       onClose={close}
       title="Approve a registration"
-      description="Paste the ID the device printed after tailscale up. Nothing joins the tailnet until you approve it."
+      description="Paste the ID the device printed after tailscale up."
       icon={ShieldCheck}
       onSubmit={() => {
         if (!ready || busy) return

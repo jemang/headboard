@@ -35,6 +35,20 @@ describe('swBypass', () => {
     }
   })
 
+  // The built-in sign-in for Headscale answers with redirects to another
+  // site and with fresh keys. The worker must never stand in for it.
+  it('never touches the sign-in for Headscale', () => {
+    expect(swBypass('https://hb.example.com/oidc/authorize?client_id=headscale', 'GET', root)).toBe(true)
+    expect(swBypass('https://hb.example.com/manage/oidc/authorize?client_id=headscale', 'GET', manage)).toBe(true)
+    expect(swBypass('https://hb.example.com/manage/oidc/jwks', 'GET', manage)).toBe(true)
+    expect(swBypass('https://hb.example.com/manage/oidc/.well-known/openid-configuration', 'GET', manage)).toBe(true)
+    expect(swBypass('https://hb.example.com/manage/oidc', 'GET', manage)).toBe(true)
+  })
+
+  it('does not mistake a page for it', () => {
+    expect(swBypass('https://hb.example.com/manage/oidcx', 'GET', manage)).toBe(false)
+  })
+
   it('handles app pages and assets', () => {
     expect(swBypass('https://hb.example.com/manage/devices?device=3', 'GET', manage)).toBe(false)
     expect(swBypass('https://hb.example.com/manage/assets/index-abc.js', 'GET', manage)).toBe(false)

@@ -230,6 +230,12 @@ export interface Account {
   email: string
   displayName: string
   avatarUrl?: string
+  /** The name Headscale gives this person's user when they sign in to it through Headboard. */
+  username?: string
+  /** A password account, as opposed to one that signs in through an identity provider. */
+  local?: boolean
+  /** For a password account: whether its owner has chosen the password yet. */
+  passwordSet?: boolean
   headscaleUserId?: number
   createdAt: string
   lastLoginAt?: string
@@ -239,6 +245,27 @@ export interface Account {
   emailCritical?: boolean
   emailImportant?: boolean
   emailInfo?: boolean
+}
+
+/** A one-time link with which a person chooses their own password. Shown once. */
+export interface SetupLink {
+  account: Account
+  setupUrl: string
+  expiresAt: string
+  /** The server can mail this link to the account's own address. */
+  canEmail?: boolean
+}
+
+/** The built-in sign-in for Headscale, and what Headscale must be configured with. */
+export interface OidcProvider {
+  enabled: boolean
+  /** Why it is off although a secret was given. */
+  problem?: string
+  issuer?: string
+  clientId?: string
+  redirectUri?: string
+  /** Whether Headscale answers its sign-in callback. */
+  headscale: 'active' | 'callback-missing' | 'unknown'
 }
 
 export type Severity = 'critical' | 'important' | 'info'
@@ -329,6 +356,8 @@ export interface AuthStatus {
   loginUrl?: string
   /** Passkey sign-in is on: the public URL is https or localhost. */
   passkeysEnabled?: boolean
+  /** "Forgot password?" is offered: the server can mail a reset link. */
+  passwordResetEnabled?: boolean
 }
 
 /** One of your passkeys. The key itself never leaves the server. */
@@ -707,6 +736,9 @@ export const api = {
   me: () => request<Me>('/api/me'),
   login: (email: string, password: string) =>
     send<void>('POST', '/auth/login', { email, password }),
+  setupInfo: (token: string) => send<{ email: string; displayName: string }>('POST', '/auth/setup/lookup', { token }),
+  completeSetup: (token: string, password: string) => send<void>('POST', '/auth/setup/complete', { token, password }),
+  forgotPassword: (email: string) => send<void>('POST', '/auth/password/forgot', { email }),
   setPin: (pin: string, password?: string) => send<{ sudoUntil: string }>('POST', '/api/me/pin', { pin, password }),
   startSudo: (pin: string) => send<{ sudoUntil: string }>('POST', '/api/me/sudo', { pin }),
   endSudo: () => send<void>('DELETE', '/api/me/sudo'),
@@ -751,6 +783,15 @@ export const api = {
     send<MergeResult>('POST', `/api/users/${id}/merge`, { into, acceptNoRefresh }),
 
   accounts: () => request<{ accounts: Account[] }>('/api/accounts'),
+  addMember: (body: { email: string; displayName: string; username: string; headscaleUserId?: number }) =>
+    send<SetupLink>('POST', '/api/accounts', body),
+  newSetupLink: (id: number) => send<SetupLink>('POST', `/api/accounts/${id}/setup-link`),
+  mailSetupLink: (id: number, token: string) => send<void>('POST', `/api/accounts/${id}/setup-link/email`, { token }),
+  setUsername: (id: number, username: string) => send<Account>('PUT', `/api/accounts/${id}/username`, { username }),
+  setProfile: (id: number, profile: { email: string; displayName: string }) => send<Account>('PUT', `/api/accounts/${id}/profile`, profile),
+  deleteAccount: (id: number) => send<void>('DELETE', `/api/accounts/${id}`),
+  convertAccount: (id: number) => send<SetupLink>('POST', `/api/accounts/${id}/convert`),
+  oidcProvider: () => request<OidcProvider>('/api/oidc-provider'),
   linkAccount: (id: number, headscaleUserId: number | null) =>
     send<Account>('PUT', `/api/accounts/${id}/headscale-user`, { headscaleUserId }),
   setAccountRole: (id: number, role: Role) =>

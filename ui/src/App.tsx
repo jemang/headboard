@@ -11,6 +11,9 @@ import { useRouter } from './lib/routerContext'
 import { navItems, resolveRoute } from './lib/routes'
 import { useNeeds } from './lib/useNeeds'
 import { useOffline } from './lib/connectivity'
+import { alreadyFollowed, deviceReturn, markFollowed } from './lib/deviceSignIn'
+import { ForgotPassword } from './components/ForgotPassword'
+import { Setup } from './routes/Setup'
 import { registerServiceWorker } from './lib/pwa'
 import { UpdateBar } from './components/UpdateBar'
 import { Offline } from './components/Offline'
@@ -55,10 +58,17 @@ export function App() {
     <Router>
       <ToastHost>
         {applyUpdate && <UpdateBar onReload={applyUpdate} />}
-        <Shell />
+        <Root />
       </ToastHost>
     </Router>
   )
+}
+
+/** A setup link is for someone who cannot sign in yet, so it bypasses the signed-in shell. */
+function Root() {
+  const { path } = useRouter()
+
+  return path === '/setup' ? <Setup /> : <Shell />
 }
 
 function Shell() {
@@ -105,9 +115,20 @@ function Shell() {
     if (signedIn) markSignedIn()
   }, [signedIn])
 
+  // A device sign-in that passed through the sign-in page: once signed in, go
+  // back to the request Headscale made. Read once, when the page opened.
+  const [device] = useState(() => deviceReturn(window.location.search))
+  // The request comes back marked when the server did not see the sign-in the
+  // first time. Following it again would never end, so the page says so.
+  const deviceStuck = device !== null && alreadyFollowed(device)
+  const admitted = me.data?.user.admission === 'active'
   useEffect(() => {
-    if (redirect && me.data?.user.admission === 'active') navigate(redirect, { replace: true })
-  }, [redirect, navigate, me.data?.user.admission])
+    if (device && admitted && !deviceStuck) window.location.assign(withBase(markFollowed(device)))
+  }, [device, admitted, deviceStuck])
+
+  useEffect(() => {
+    if (redirect && admitted && !device) navigate(redirect, { replace: true })
+  }, [redirect, navigate, admitted, device])
 
   // Retry asks again; the offline latch clears only when a request actually
   // reaches the server.
@@ -124,6 +145,7 @@ function Shell() {
   const admission = admissionPresentation(user.user.admission)
 
   if (!admission.canUseApp) return <AdmissionScreen email={user.user.email} title={admission.title} detail={admission.detail} />
+  if (device) return <DeviceReturnScreen stuck={deviceStuck} />
   if (user.needsPin) return <PinSetupScreen me={user} />
 
   const active = route
@@ -208,6 +230,29 @@ function Shell() {
         </>
       )}
     </div>
+  )
+}
+
+/**
+ * Shown between sign-in and the hop back to Headscale's request. stuck means
+ * the server sent the browser here a second time for the same request, so it
+ * does not see the sign-in; going round again would never end.
+ */
+function DeviceReturnScreen({ stuck }: { stuck: boolean }) {
+  if (!stuck) return <Centered>Connecting your device…</Centered>
+
+  return (
+    <main className="grid min-h-dvh place-items-center bg-surface-0 p-6">
+      <section className="w-full max-w-md rounded-xl border border-border bg-surface-1 p-6">
+        <h1 className="text-display font-semibold">Device sign-in did not continue</h1>
+        <p role="alert" className="mt-3 text-sm text-muted-foreground">
+          You are signed in to Headboard, but the device sign-in did not pick that up. Start it again from your device. If it keeps happening, tell your administrator.
+        </p>
+        <a href={withBase('/')} className="mt-5 inline-flex h-11 items-center rounded-lg border border-border px-4 text-sm font-medium hover:bg-surface-2">
+          Open Headboard
+        </a>
+      </section>
+    </main>
   )
 }
 
@@ -334,6 +379,11 @@ function Login({ error }: { error: unknown }) {
   const unauthenticated = error instanceof ApiError && error.status === 401
   // Read once: the notice stays while the person types, not only until a re-render.
   const [ended] = useState(() => sessionEnded(unauthenticated))
+  // Reached from a device sign-in: say so, and carry the request through the
+  // identity-provider button too.
+  const [device] = useState(() => deviceReturn(window.location.search))
+  // "Forgot password?" swaps the sign-in form for the one that asks for a link.
+  const [forgot, setForgot] = useState(false)
 
   return (
     <Centered>
@@ -356,10 +406,19 @@ function Login({ error }: { error: unknown }) {
             </div>
           </div>
           <div className="hidden md:block">
-            <h2 className="text-display font-semibold">Sign in to Headboard</h2>
+            <h2 className="text-display font-semibold">{forgot ? 'Reset your password' : 'Sign in to Headboard'}</h2>
           </div>
 
-        {ended && (
+        {forgot && <ForgotPassword email={email} onBack={() => setForgot(false)} />}
+
+        {!forgot && (
+          <>
+        {device && (
+          <p role="status" className="rounded-lg border border-accent-500/40 bg-accent-500/10 px-3 py-2 text-sm">
+            Sign in to connect your device.
+          </p>
+        )}
+        {ended && !device && (
           <p role="status" className="rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
             Your session ended. Sign in again to continue.
           </p>
@@ -403,6 +462,18 @@ function Login({ error }: { error: unknown }) {
             />
           </label>
 
+          {status.data?.passwordResetEnabled && (
+            <div className="-mt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setForgot(true)}
+                className="inline-flex min-h-11 items-center text-sm font-medium text-accent-700 underline-offset-4 hover:underline md:min-h-0 dark:text-accent-400"
+              >
+                Forgot password?
+              </button>
+            </div>
+          )}
+
           <button
             type="submit"
             disabled={signIn.isPending || email === '' || password === ''}
@@ -423,17 +494,13 @@ function Login({ error }: { error: unknown }) {
         <PasskeySignInButton shown={passkeysShown} busy={passkey.isPending} onClick={() => passkey.mutate()} />
 
         {status.data?.oidcEnabled && (
-          <>
-
-            <a
-              href={status.data.loginUrl ?? withBase('/auth/oidc')}
-              className="flex h-11 items-center justify-center rounded-lg border border-border px-3 text-center text-sm font-medium transition-colors hover:border-accent-500/40 hover:bg-surface-2"
-            >
-              Sign in with your identity provider
-            </a>
-            <p className="text-xs text-muted-foreground">
-              via <code>{status.data.issuer}</code>
-            </p>
+          <a
+            href={(status.data.loginUrl ?? withBase('/auth/oidc')) + (device ? `?return_to=${encodeURIComponent(device)}` : '')}
+            className="flex h-11 items-center justify-center rounded-lg border border-border px-3 text-center text-sm font-medium transition-colors hover:border-accent-500/40 hover:bg-surface-2"
+          >
+            Sign in with your identity provider
+          </a>
+        )}
           </>
         )}
         </div>

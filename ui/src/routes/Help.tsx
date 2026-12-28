@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { useHashScroll } from '../lib/useHashScroll'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { ErrorNote, Input, Mono, Section } from '../components/ui'
@@ -30,6 +31,7 @@ export function Help({ capabilities }: { capabilities: string[] }) {
   const registrationInfo = useQuery({ queryKey: ['registration-info'], queryFn: api.registrationInfo })
   const policy = useQuery(policyQuery(capabilities))
   const url = registrationInfo.data?.headscalePublicUrl
+  useHashScroll(registrationInfo.status)
 
   return (
     <div className="space-y-6">
@@ -56,23 +58,17 @@ export function Help({ capabilities }: { capabilities: string[] }) {
         <div className="grid gap-3">
           <CommandCard
             title="Install the Tailscale client"
-            description="Install the client on a device that does not have it yet, before enrolling it below."
             command="curl -fsSL https://tailscale.com/install.sh | sh"
             note="Installing the client does not connect the device to anything. Windows, iOS, and Android install from their own app store instead."
           />
         </div>
       </Section>
 
-      <Section title="Enrol and assign" actions={<span className="text-xs text-muted-foreground">manual approval required</span>}>
+      <Section title="Enrol and assign">
         {(registrationInfo.error || policy.error) && <ErrorNote error={registrationInfo.error ?? policy.error} />}
         <div className="grid gap-3 xl:grid-cols-2">
           <article className="min-w-0 space-y-3 rounded-lg border border-border bg-surface-0 p-3">
-            <div>
-              <h2 className="text-sm font-semibold">Enrol a device</h2>
-              <p className="mt-0.5 text-sm text-muted-foreground">
-                The enrolment command and the registration approval live together on the Keys page.
-              </p>
-            </div>
+            <h2 className="text-sm font-semibold">Enrol a device</h2>
             <Link to="/keys#enrol" className="inline-flex h-11 items-center rounded-lg border border-border bg-surface-1 px-3 text-sm font-medium hover:border-accent-500/40 md:h-9">
               Open enrolment
             </Link>
@@ -94,7 +90,7 @@ export function Help({ capabilities }: { capabilities: string[] }) {
         </div>
       </Section>
 
-      <Section title="Route traffic" actions={<span className="text-xs text-muted-foreground">review before approving</span>}>
+      <Section title="Route traffic">
         <div className="grid gap-3 xl:grid-cols-2">
           <CommandCard
             title="Advertise subnet routes"
@@ -107,7 +103,7 @@ export function Help({ capabilities }: { capabilities: string[] }) {
           </CommandCard>
           <CommandCard
             title="Accept approved routes"
-            description="Let this device use subnet routes that another device has already advertised and Headboard has approved."
+            description="Let this device use approved subnet routes."
             command={operatorCommand('accept-routes')}
             note="This does not advertise a route or grant access. The tailnet policy still determines which traffic is permitted."
           />
@@ -155,12 +151,66 @@ export function Help({ capabilities }: { capabilities: string[] }) {
         </div>
       </Section>
 
+      {capabilities.includes('manage:users') && <SignInForHeadscale loginServer={url} />}
       {capabilities.includes('manage:ssh') && <SshKeyAgent />}
     </div>
   )
 }
 
 const LINK = 'text-accent-700 underline underline-offset-2 dark:text-accent-400'
+
+/** Headboard as Headscale's identity provider: turning it on, adding people, and moving users that already exist. */
+function SignInForHeadscale({ loginServer }: { loginServer?: string }) {
+  const people = <Link to="/people" className={LINK}>People</Link>
+  const settings = <Link to="/settings" className={LINK}>Settings</Link>
+
+  return (
+    <Section id="sign-in-for-headscale" title="Sign-in for Headscale">
+      <div className="grid gap-3 xl:grid-cols-3">
+        <StepsCard
+          title="Turn it on"
+          description="Headscale then signs people in against Headboard."
+          note="The secret is shared by Headboard and Headscale and is never stored or shown by Headboard. The signing key is kept encrypted with it; if the database may have been copied, replace the key with the last command."
+          steps={[
+            { text: 'Generate a secret.', command: 'openssl rand -hex 32', label: 'secret command' },
+            {
+              text: <>Add it to Headboard’s <code>.env</code>, make sure <code>HEADSCALE_PUBLIC_URL</code> is set there too, and restart Headboard.</>,
+              command: 'HEADBOARD_OIDC_PROVIDER_SECRET=<the secret>',
+              label: 'environment line',
+            },
+            { text: <>On {settings}, copy the <code>oidc</code> block into Headscale’s <code>config.yaml</code>, put the same secret in it, and restart Headscale.</> },
+            { text: 'Later, to replace the key that signs sign-ins:', command: 'docker exec <container> headboard oidc-rotate-key', label: 'key rotation command' },
+          ]}
+        />
+        <StepsCard
+          title="Add a member"
+          description="One account in Headboard; they connect their own devices."
+          note="The setup link works once and for 72 hours. A member sees only their own devices in Headboard. Rejecting their account on People stops new sign-ins at once."
+          steps={[
+            { text: <>On {people}, choose Add member. Send them the setup link it shows.</> },
+            { text: 'They open the link and choose their own password.' },
+            {
+              text: 'On their device they run this, sign in with their e-mail and password, and confirm.',
+              command: loginServer ? `tailscale up --login-server ${loginServer}` : '',
+              label: 'device sign-in command',
+              hint: 'The Headscale address is not known yet.',
+            },
+          ]}
+        />
+        <StepsCard
+          title="Move existing users"
+          description="For people who already signed in through another provider."
+          note="Each statement gives a Headscale user the identifier Headscale looks for at the next sign-in through Headboard, so the person keeps their user, devices and addresses. Without it Headscale would make a second user with the same name, and the policy would stop compiling. Headboard only prints the statements; it never opens Headscale’s database."
+          steps={[
+            { text: <>On {people}, open each person’s account and choose More, Convert to password account. Send them the link it shows.</> },
+            { text: 'Print the statements.', command: 'docker exec <container> headboard oidc-identifiers', label: 'identifier command' },
+            { text: 'Stop Headscale, back up its database, run the statements against it, change its oidc block, and start it.' },
+          ]}
+        />
+      </div>
+    </Section>
+  )
+}
 
 /** The agent that writes SSH keys runs on other machines: how it gets there and stays current. */
 function SshKeyAgent() {
@@ -170,7 +220,7 @@ function SshKeyAgent() {
   const sshAccess = <Link to="/ssh" className={LINK}>SSH access</Link>
 
   return (
-    <Section title="SSH key agent" actions={<span className="text-xs text-muted-foreground">runs on your servers</span>}>
+    <Section title="SSH key agent">
       <div className="grid gap-3 xl:grid-cols-2">
         <StepsCard
           title="Install the agent"
@@ -225,7 +275,7 @@ export function CommandCard({
   pending = false,
 }: {
   title: string
-  description: string
+  description?: string
   command: string
   note: ReactNode
   children?: ReactNode
@@ -239,7 +289,7 @@ export function CommandCard({
           {title}
           <Tip label={`About ${title.toLowerCase()}`} content={note} />
         </h2>
-        <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>
+        {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
       </div>
       {children}
       {command

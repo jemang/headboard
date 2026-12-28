@@ -18,6 +18,15 @@ describe('sudoActionLabel', () => {
     expect(sudoActionLabel('POST', '/api/ssh/agents/2/rotate')).toBe("Rotating an agent's token")
   })
 
+  it('tells deleting an account from removing its passkeys', () => {
+    expect(sudoActionLabel('DELETE', '/api/accounts/3')).toBe('Deleting an account')
+    expect(sudoActionLabel('DELETE', '/api/accounts/3/passkeys')).not.toBe('Deleting an account')
+    expect(sudoActionLabel('PUT', '/api/accounts/3/profile')).toBe("Changing someone's name or e-mail")
+    expect(sudoActionLabel('POST', '/api/accounts/3/convert')).toBe('Converting an account to a password account')
+    expect(sudoActionLabel('POST', '/api/accounts/3/setup-link/email')).toBe('E-mailing a setup link')
+    expect(sudoActionLabel('POST', '/api/accounts/3/setup-link')).toBe('Making a setup link')
+  })
+
   it('ignores a query string and returns null for a request it does not know', () => {
     expect(sudoActionLabel('DELETE', '/api/ssh/agents/2?force=true')).toBe('Revoking an agent')
     expect(sudoActionLabel('GET', '/api/devices')).toBeNull()

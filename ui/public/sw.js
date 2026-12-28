@@ -1,6 +1,6 @@
 // Headboard service worker: the app shell and content-hashed assets only.
-// /api and /auth are never intercepted, so tailnet data and sign-in always
-// go to the network. The bypass rule mirrors src/lib/swBoundary.ts, whose
+// /api, /auth and /oidc are never intercepted, so tailnet data, sign-in and
+// the sign-in for Headscale always go to the network. The bypass rule mirrors src/lib/swBoundary.ts, whose
 // test is the contract. BUILD and PRECACHE are stamped by the Vite build
 // (vite.config.ts), so every deploy installs a new worker.
 const BUILD = '__HB_BUILD__'
@@ -15,7 +15,7 @@ function bypass(request) {
   const url = new URL(request.url)
   if (request.method !== 'GET' || url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return true
 
-  return /^(api|auth)(\/|$)/.test(url.pathname.slice(scope.pathname.length))
+  return /^(api|auth|oidc)(\/|$)/.test(url.pathname.slice(scope.pathname.length))
 }
 
 // The Go server answers an unknown path with index.html and a 200, so a
@@ -33,6 +33,7 @@ self.addEventListener('install', (event) => {
     event.addRoutes([
       { condition: { urlPattern: at('api{/*}?') }, source: 'network' },
       { condition: { urlPattern: at('auth{/*}?') }, source: 'network' },
+      { condition: { urlPattern: at('oidc{/*}?') }, source: 'network' },
     ]).catch(() => {})
   }
 

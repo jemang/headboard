@@ -880,6 +880,26 @@ export function Section({ title, children, actions, id, tip }: { title: string; 
   )
 }
 
+/**
+ * One fact in a details list: the term on the left, the value on the right,
+ * and the control that changes it, when there is one, at the trailing edge.
+ */
+export function DetailRow({ term, action, children }: { term: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[6.5rem_1fr] items-center gap-3 px-3 py-2.5">
+      <dt className="text-xs text-muted-foreground">{term}</dt>
+      {action ? (
+        <dd className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <div className="min-w-0">{children}</div>
+          {action}
+        </dd>
+      ) : (
+        <dd className="min-w-0">{children}</dd>
+      )}
+    </div>
+  )
+}
+
 /** Text that names environment variables: each HEADBOARD_… or HEADSCALE_… name is set in mono (Mono Means Technical). */
 export function EnvText({ text }: { text: string }) {
   return (

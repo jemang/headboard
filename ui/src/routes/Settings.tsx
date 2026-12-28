@@ -4,7 +4,9 @@ import { Lock, RotateCcw, TriangleAlert } from 'lucide-react'
 import { api, isCancelledSudo, type Setting } from '../lib/api'
 import { SETTING_GROUPS, SETTING_META, type SettingMeta } from '../lib/settings'
 import { cn } from '../lib/cn'
-import { Button, Confirm, ErrorNote, Input, Section } from '../components/ui'
+import { Button, Confirm, ErrorNote, Input, Mono, Section, Status } from '../components/ui'
+import { Link } from '../lib/router'
+import { headscaleOidcYaml } from '../lib/members'
 import { Loading, SkeletonRows } from '../components/Skeleton'
 import { Tip } from '../components/Tip'
 import { useToast } from '../components/toastContext'
@@ -53,7 +55,75 @@ export function Settings() {
         </Section>
       ))}
 
+      <HeadscaleSignIn />
     </div>
+  )
+}
+
+/**
+ * The built-in sign-in for Headscale: whether it is on, and what Headscale's
+ * own config must say. Read-only: it is switched on in the environment,
+ * because its secret must never be stored or shown here.
+ */
+function HeadscaleSignIn() {
+  const provider = useQuery({ queryKey: ['oidc-provider'], queryFn: api.oidcProvider })
+  const p = provider.data
+
+  return (
+    <Section title="Sign-in for Headscale" tip={<Tip label="About sign-in for Headscale" content="With this on, Headscale signs people in against Headboard: add a member on People and they connect their own devices, with no separate identity provider. It is switched on with HEADBOARD_OIDC_PROVIDER_SECRET in the environment." />}>
+      {provider.error ? (
+        <ErrorNote error={provider.error} />
+      ) : !p ? (
+        <Loading label="Loading sign-in for Headscale">
+          <SkeletonRows rows={2} cols={2} />
+        </Loading>
+      ) : (
+        <div className="space-y-4 rounded-xl border border-border bg-surface-1 p-4 shadow-card sm:p-5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Status ok={p.enabled} bad={!p.enabled && !!p.problem} label={p.enabled ? 'On' : 'Off'} />
+            {!p.enabled && p.problem && <span className="text-sm text-muted-foreground">A secret is set, but it cannot be used yet.</span>}
+          </div>
+
+          {!p.enabled && p.problem && <Note tone="warn">{p.problem}</Note>}
+
+          {!p.enabled && (
+            <p className="text-sm text-muted-foreground">
+              To turn it on, follow <Link to="/help#sign-in-for-headscale" className="text-accent-700 underline underline-offset-2 dark:text-accent-400">Sign-in for Headscale</Link> on the Help page.
+            </p>
+          )}
+
+          {p.enabled && (
+            <>
+              {p.headscale === 'callback-missing' && (
+                <Note tone="warn">Headscale is not answering its sign-in callback (404). It may have started without sign-in: check its log, then restart it.</Note>
+              )}
+              {p.headscale === 'unknown' && <Note tone="warn">Headscale could not be asked whether it uses this sign-in.</Note>}
+              {p.headscale === 'active' && (
+                <p className="text-sm text-muted-foreground">Headscale answers its sign-in callback.</p>
+              )}
+
+              <dl className="grid gap-3 text-sm sm:grid-cols-[9rem_1fr] sm:gap-x-4">
+                <dt className="text-muted-foreground">Issuer</dt>
+                <dd className="min-w-0"><Mono value={p.issuer ?? ''} label="the issuer" className="max-w-full break-all text-left" /></dd>
+                <dt className="text-muted-foreground">Client ID</dt>
+                <dd className="min-w-0"><Mono value={p.clientId ?? ''} label="the client ID" /></dd>
+                <dt className="text-muted-foreground">Redirect address</dt>
+                <dd className="min-w-0"><Mono value={p.redirectUri ?? ''} label="the redirect address" className="max-w-full break-all text-left" /></dd>
+              </dl>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-medium">For Headscale's config.yaml</h3>
+                  <Mono compact value={headscaleOidcYaml({ issuer: p.issuer ?? '', clientId: p.clientId ?? '' })} label="the oidc block" />
+                </div>
+                <pre className="overflow-x-auto rounded-lg border border-border bg-surface-0 p-3 font-mono text-xs leading-5">{headscaleOidcYaml({ issuer: p.issuer ?? '', clientId: p.clientId ?? '' })}</pre>
+                <p className="text-xs text-muted-foreground">The redirect address must be Headscale's server_url followed by /oidc/callback. Restart Headscale after changing its config.</p>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </Section>
   )
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ChipRadios } from '../components/ChipRadios'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type Device, type DeviceRules, type EffectiveRule, type Me } from '../lib/api'
-import { Badge, Button, Confirm, Drawer, Empty, ErrorNote, FormField, Input, Menu, Modal, Mono, Section, Select, Status } from '../components/ui'
+import { Badge, Button, Confirm, DetailRow, Drawer, Empty, ErrorNote, FormField, Input, Menu, Modal, Mono, Section, Select, Status } from '../components/ui'
 import { Cell, GroupBody, Row, SpanRow, Table } from '../components/Table'
 import { CardList, ListRow } from '../components/ListRow'
 import { HealthBand } from '../components/HealthBand'
@@ -127,11 +127,6 @@ export function Devices({ me, needs }: { me: Me; needs: NeedItem[] }) {
     <div className="space-y-5">
       <header>
         <h1 className="text-display font-semibold lg:text-page">Devices</h1>
-        <p className="text-sm text-muted-foreground">
-          {admin
-            ? 'Every machine in the tailnet.'
-            : 'The machines you own and the tailnet devices they can reach.'}
-        </p>
       </header>
 
       {!me.linked && !admin && (
@@ -167,7 +162,7 @@ export function Devices({ me, needs }: { me: Me; needs: NeedItem[] }) {
         <DeviceBoard rows={rows} sort={sort} flips={flips} wide={wide} pending={devices.isPending} filtered={filtered} onSelect={open} versions={versions} server={server} />
       ) : (
         <>
-          <Section title="My devices" actions={<span className="text-xs text-muted-foreground">machines owned by you</span>}>
+          <Section title="My devices">
             <DeviceBoard
               rows={rows.filter((device) => device.mine)}
               sort={sort}
@@ -182,7 +177,7 @@ export function Devices({ me, needs }: { me: Me; needs: NeedItem[] }) {
               emptyHint={me.linked ? undefined : UNLINKED_HINT}
             />
           </Section>
-          <Section title="Devices I can access" actions={<span className="text-xs text-muted-foreground">based on active Grants</span>}>
+          <Section title="Devices I can access">
             {policyError ? (
               <div className="space-y-2">
                 <p className="text-sm text-muted-foreground">The live access view is unavailable because policy evaluation failed.</p>
@@ -737,7 +732,7 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
     mutationFn: () => api.expireDevice(id as number),
     onSuccess: () => {
       invalidate()
-      toast.ok('Key expired — the device must sign in again')
+      toast.ok('Key expired; the device must sign in again')
     },
     onError: toast.error,
   })
@@ -882,10 +877,8 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h3 className="text-sm font-medium">Exit node</h3>
-                        {routing.exit.state === 'incomplete' ? (
+                        {routing.exit.state === 'incomplete' && (
                           <p className="mt-1 text-xs text-warn">This device must advertise both IPv4 and IPv6 default routes before it can be approved as an exit node.</p>
-                        ) : (
-                          <p className="mt-1 text-xs text-muted-foreground">Lets tailnet users send general internet traffic through this device.</p>
                         )}
                       </div>
                       {routing.exit.state !== 'incomplete' && (
@@ -913,7 +906,6 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
                 {routing.subnets.length > 0 && (
                   <div>
                     <h3 className="text-sm font-medium">Subnet routes</h3>
-                    <p className="mt-1 text-xs text-muted-foreground">Allow tailnet devices to reach these private networks through this device.</p>
                     <ul className="mt-2 space-y-1">
                       {routing.subnets.map(({ route, approved }) => (
                         <li key={route} className="flex items-center justify-between gap-3 rounded-md border border-border bg-surface-1 px-3 py-2">
@@ -998,7 +990,7 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
         open={d !== undefined && renaming !== null}
         onClose={() => setRenaming(null)}
         title={`Rename ${d?.name ?? 'device'}`}
-        description="The name other devices reach it by. Its addresses stay the same."
+        description="The name other devices reach it by."
         icon={Pencil}
         onSubmit={() => {
           if (renaming && renaming.trim() !== '' && !rename.isPending) rename.mutate(renaming.trim())
@@ -1021,7 +1013,6 @@ function DeviceDrawer({ id, section, me, onClose }: { id: number | null; section
         open={d !== undefined && canManage && editingTags !== null}
         onClose={() => setEditingTags(null)}
         title={`Tags for ${d?.name ?? 'device'}`}
-        description="Tags replace the owner, for good: Headscale will not let a tagged device go back to having one."
         icon={Tag}
         footer={
           <>
@@ -1277,7 +1268,6 @@ function ReassignDialog({
         onClose={onCancel}
         size="lg"
         title={`Reassign ${device.name}`}
-        description="Headscale cannot change a device's owner, so the device signs in again and you approve that sign-in for the new owner."
         icon={ArrowRightLeft}
         footer={
           <>
@@ -1331,7 +1321,7 @@ function ReassignDialog({
 
         <p className="text-xs text-muted-foreground">
           The device gets a new address; anything pinned to{' '}
-          <span className="font-mono">{device.ips.join(', ')}</span> needs updating. An id from a different machine is refused and changes nothing.
+          <span className="font-mono">{device.ips.join(', ')}</span> needs updating.
         </p>
       </Modal>
 
@@ -1385,15 +1375,6 @@ function RuleList({ rules, empty }: { rules: EffectiveRule[]; empty: string }) {
         </li>
       ))}
     </ul>
-  )
-}
-
-function DetailRow({ term, children }: { term: string; children: React.ReactNode }) {
-  return (
-    <div className="grid grid-cols-[6.5rem_1fr] items-center gap-3 px-3 py-2.5">
-      <dt className="text-xs text-muted-foreground">{term}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </div>
   )
 }
 
