@@ -21,10 +21,27 @@ const keepalive = 25 * time.Second
 // actually has open, so a member never receives the whole tailnet over a
 // channel that was opened for their own two devices.
 type eventPayload struct {
-	Revision  uint64    `json:"revision"`
-	Nodes     int       `json:"nodes"`
-	Users     int       `json:"users"`
+	Revision uint64 `json:"revision"`
+	// Nodes and Users are how big the tailnet is. They are left out for
+	// someone who may not see all of it.
+	Nodes     int       `json:"nodes,omitempty"`
+	Users     int       `json:"users,omitempty"`
 	FetchedAt time.Time `json:"fetchedAt"`
+}
+
+// mayStream reports whether an account gets the stream at all: one that is
+// signed in but waiting for approval, or was rejected, has nothing to follow.
+func mayStream(p auth.Principal) bool { return p.User.Active() }
+
+// eventPayloadFor is what one person is told about a change.
+func eventPayloadFor(snap tailnet.Snapshot, p auth.Principal) eventPayload {
+	out := eventPayload{Revision: snap.Revision, FetchedAt: snap.FetchedAt}
+
+	if p.Can(auth.CapViewAll) {
+		out.Nodes, out.Users = len(snap.Nodes), len(snap.Users)
+	}
+
+	return out
 }
 
 // EventsHandler streams tailnet changes over server-sent events.
@@ -37,8 +54,14 @@ type eventPayload struct {
 // nobody receives another admin's read state.
 func EventsHandler(watcher *tailnet.Watcher, notes *notify.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := auth.PrincipalFrom(r.Context()); !ok {
+		p, ok := auth.PrincipalFrom(r.Context())
+		if !ok {
 			http.Error(w, "not signed in", http.StatusUnauthorized)
+
+			return
+		}
+		if !mayStream(p) {
+			http.Error(w, "this account is not approved", http.StatusForbidden)
 
 			return
 		}
@@ -66,7 +89,7 @@ func EventsHandler(watcher *tailnet.Watcher, notes *notify.Service) http.Handler
 
 		// Only admins get notifications; a nil channel never fires.
 		var noteEvents <-chan struct{}
-		if p, _ := auth.PrincipalFrom(r.Context()); notes != nil && auth.Can(p.User.Role, auth.CapManageKeys) {
+		if notes != nil && p.Can(auth.CapManageKeys) {
 			ch, stop := notes.Subscribe()
 			defer stop()
 			noteEvents = ch
@@ -76,7 +99,7 @@ func EventsHandler(watcher *tailnet.Watcher, notes *notify.Service) http.Handler
 		// between changes is not left with an empty view until something
 		// happens.
 		if snap, err := watcher.Current(); err == nil && snap != nil {
-			writeEvent(w, flusher, *snap)
+			writeEvent(w, flusher, eventPayloadFor(*snap, p))
 		}
 
 		ticker := time.NewTicker(keepalive)
@@ -92,7 +115,7 @@ func EventsHandler(watcher *tailnet.Watcher, notes *notify.Service) http.Handler
 					return
 				}
 
-				writeEvent(w, flusher, snap)
+				writeEvent(w, flusher, eventPayloadFor(snap, p))
 
 			case _, open := <-noteEvents:
 				if !open {
@@ -112,18 +135,13 @@ func EventsHandler(watcher *tailnet.Watcher, notes *notify.Service) http.Handler
 	}
 }
 
-func writeEvent(w http.ResponseWriter, flusher http.Flusher, snap tailnet.Snapshot) {
-	body, err := json.Marshal(eventPayload{
-		Revision:  snap.Revision,
-		Nodes:     len(snap.Nodes),
-		Users:     len(snap.Users),
-		FetchedAt: snap.FetchedAt,
-	})
+func writeEvent(w http.ResponseWriter, flusher http.Flusher, payload eventPayload) {
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return
 	}
 
 	// The id lets a reconnecting browser tell whether it missed anything.
-	fmt.Fprintf(w, "id: %d\nevent: tailnet\ndata: %s\n\n", snap.Revision, body)
+	fmt.Fprintf(w, "id: %d\nevent: tailnet\ndata: %s\n\n", payload.Revision, body)
 	flusher.Flush()
 }
