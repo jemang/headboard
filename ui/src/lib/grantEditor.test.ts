@@ -87,10 +87,10 @@ describe('testDestinationIssue', () => {
 
   it('blocks a destination covering more than one machine', () => {
     expect(testDestinationIssue('backend-lan:22', hosts)).toBe(
-      'backend-lan is 198.51.100.0/24 — a test needs one machine, e.g. 198.51.100.5:22',
+      'backend-lan is 198.51.100.0/24. A test needs one machine, e.g. 198.51.100.5:22',
     )
     expect(testDestinationIssue('198.51.100.0/24:22', hosts)).toBe(
-      '198.51.100.0/24 covers a range of addresses — a test needs one machine, e.g. 198.51.100.5:22',
+      '198.51.100.0/24 covers a range of addresses. A test needs one machine, e.g. 198.51.100.5:22',
     )
   })
 
@@ -105,7 +105,7 @@ describe('testDestinationIssue', () => {
 
   it('rejects a literal prefix even at /32, matching the engine', () => {
     expect(testDestinationIssue('198.51.100.9/32:22', hosts)).toBe(
-      '198.51.100.9/32 is written as a prefix — a test destination is a plain address, e.g. 198.51.100.9:22',
+      '198.51.100.9/32 is written as a prefix. A test destination is a plain address, e.g. 198.51.100.9:22',
     )
   })
 })

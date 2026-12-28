@@ -75,7 +75,7 @@ export function NotifySection({ me }: { me: Me }) {
         }}
       >
         <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          Which notifications you also get by e-mail. They always appear under the bell.
+          Every notification also appears under the bell.
           <Tip
             label="How e-mail choices work"
             content="Choose by severity, and for any single kind. A choice for a kind wins over its severity switch; default means the severity switch decides."
@@ -105,7 +105,6 @@ export function NotifySection({ me }: { me: Me }) {
                   <span className={cn('inline-flex items-center gap-1.5 font-medium', sev.text)}>
                     <span aria-hidden className={cn('size-2 rounded-full', sev.dot)} />
                     {sev.label}
-                    {id === 'critical' && prefs.critical && <span className="font-normal text-muted-foreground">· on unless you turn it off</span>}
                   </span>
                   {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
                 </span>
@@ -169,7 +168,7 @@ export function NotifySection({ me }: { me: Me }) {
           </Button>
           {/* A reset or a toggle only changes the form; the old choices apply until Save. */}
           <span role="status" className="text-sm text-warn" data-testid="unsaved">
-            {changed && !save.isPending ? 'Unsaved changes: e-mails follow your saved settings until you save.' : ''}
+            {changed && !save.isPending ? 'Unsaved changes.' : ''}
           </span>
         </div>
       </form>

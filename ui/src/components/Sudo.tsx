@@ -172,7 +172,7 @@ export function SudoPromptHost() {
         <div>
           <h3 className="text-display font-semibold">Enter your PIN to continue</h3>
           <p className="mt-1.5 text-sm text-muted-foreground">
-            <span className="font-medium text-foreground">{action ?? 'This change'}</span> needs your sudo PIN. It then stays on for 5 minutes.
+            <span className="font-medium text-foreground">{action ?? 'This change'}</span> needs your sudo PIN.
           </p>
         </div>
         <PinField label="Sudo PIN" value={pin} onChange={setPin} autoFocus center onComplete={(typed) => void submit(undefined, typed)} />
@@ -278,7 +278,7 @@ export function PinSetupScreen({ me }: { me: Me }) {
           </span>
           <h1 className="text-display font-semibold">Set your sudo PIN</h1>
           <p className="mx-auto mt-2 max-w-sm text-sm text-muted-foreground">
-            A 6-digit PIN for dangerous actions: removing devices, changing roles, policy, keys and SSH access. It stays on for 5 minutes.
+            A 6-digit PIN for dangerous actions: removing devices, changing roles, policy, keys and SSH access.
           </p>
         </div>
 

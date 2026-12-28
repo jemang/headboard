@@ -115,14 +115,14 @@ export function testDestinationIssue(
 
   if (base.includes('/')) {
     return isPrefix(base)
-      ? `${base} covers a range of addresses — a test needs one machine, e.g. ${exampleHost(base)}:22`
-      : `${base} is written as a prefix — a test destination is a plain address, e.g. ${exampleHost(base)}:22`
+      ? `${base} covers a range of addresses. A test needs one machine, e.g. ${exampleHost(base)}:22`
+      : `${base} is written as a prefix. A test destination is a plain address, e.g. ${exampleHost(base)}:22`
   }
 
   const host = hosts?.[base]
 
   if (host !== undefined && isPrefix(host)) {
-    return `${base} is ${host} — a test needs one machine, e.g. ${exampleHost(host)}:22`
+    return `${base} is ${host}. A test needs one machine, e.g. ${exampleHost(host)}:22`
   }
 
   return undefined

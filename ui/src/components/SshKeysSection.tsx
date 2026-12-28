@@ -107,7 +107,7 @@ export function SshKeysSection({ userId, userName }: { userId: number; userName:
             className="block w-full rounded-lg border border-border bg-surface-1 px-3 py-2 font-mono text-xs placeholder:text-muted-foreground focus:border-accent-500 focus:outline-none"
           />
         </FormField>
-        <FormField label="Label" hint="Optional. Names the key in this list, e.g. laptop." error={labelProblem ? `Label not accepted: ${labelProblem}.` : null}>
+        <FormField label="Label" hint="Optional, e.g. laptop." error={labelProblem ? `Label not accepted: ${labelProblem}.` : null}>
           <Input
             invalid={labelProblem !== null}
             value={label}

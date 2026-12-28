@@ -46,7 +46,7 @@ export function Notifications() {
             <Tip label="About notifications" content="Security events and things that need maintenance, raised for every owner and admin. Your read state is your own." />
           </h1>
           <p className="text-sm text-muted-foreground">
-            Choose which ones you also get by e-mail on your <Link to="/account#notifications" className="py-1 underline">Account</Link> page.
+            <Link to="/account#notifications" className="py-1 underline">E-mail settings</Link>
           </p>
         </div>
         <Button icon={CheckCheck} disabled={readAll.isPending || items.every((n) => !needsAttention(n))} onClick={() => readAll.mutate()}>

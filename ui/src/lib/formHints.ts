@@ -11,7 +11,7 @@ export const REGISTRATION_ID_LENGTH = 38
 export function registrationIdHint(id: string): string | null {
   const v = id.trim()
   if (v === '') return null
-  if (!v.startsWith(PREFIX)) return `Registration ids start with ${PREFIX} — copy the whole id the device printed.`
+  if (!v.startsWith(PREFIX)) return `Registration ids start with ${PREFIX}. Copy the whole id the device printed.`
   if (v.length < REGISTRATION_ID_LENGTH) return `That id looks incomplete: a registration id is ${REGISTRATION_ID_LENGTH} characters, this one has ${v.length}. Copy the whole id the device printed.`
   if (v.length > REGISTRATION_ID_LENGTH) return `That id is too long: a registration id is ${REGISTRATION_ID_LENGTH} characters, this one has ${v.length}. Copy only the id, not the text around it.`
 

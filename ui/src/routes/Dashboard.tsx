@@ -85,9 +85,8 @@ export function Dashboard({ me, needs, health, healthUnavailable }: { me: Me; ne
     // A column so the phone can put what needs acting on (offline servers,
     // expiring keys) above the status tiles; the desktop keeps the tiles first.
     <div className="flex flex-col gap-8">
-      <header className="space-y-1">
+      <header>
         <h1 className="text-display font-semibold lg:text-page">Dashboard</h1>
-        <p className="text-sm text-muted-foreground">What needs you, and how the tailnet is doing.</p>
       </header>
 
       <NeedsList items={connection} title="Headscale" id="dash-headscale" label="Headscale status" />
@@ -201,12 +200,12 @@ export function Dashboard({ me, needs, health, healthUnavailable }: { me: Me; ne
               </ChartCard>
             )}
             {cards.devices && (
-              <ChartCard title="Tailscale versions" note="devices per client version" to="/devices?sort=version" query={devices}>
+              <ChartCard title="Tailscale versions" to="/devices?sort=version" query={devices}>
                 {devices.data && <VersionsChart devices={devices.data.devices} server={health?.headscaleServerVersion} />}
               </ChartCard>
             )}
             {cards.devices && (
-              <ChartCard title="Last seen" note="how long since each device answered" to="/devices?sort=lastSeen" query={devices}>
+              <ChartCard title="Last seen" to="/devices?sort=lastSeen" query={devices}>
                 {devices.data && <BarList label="Devices by when they were last seen" rows={lastSeenBuckets(devices.data.devices, now)} />}
               </ChartCard>
             )}

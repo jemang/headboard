@@ -65,7 +65,6 @@ export function Activity() {
           Activity
           <Tip label="About Activity" content="Headscale keeps no history of its own, so changes made with the headscale command line do not appear here." />
         </h1>
-        <p className="text-sm text-muted-foreground">Every change made through Headboard, and every sign-in, newest first.</p>
       </header>
 
       <div className="relative md:w-80">

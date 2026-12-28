@@ -29,7 +29,6 @@ export function Acl() {
   const { search, navigate } = useRouter()
   const tab = tabFromParam(search.get('tab'))
   const setTab = (t: PolicyTab) => navigate(policyTabHref(t), { replace: true })
-  const wide = useMediaQuery(MD)
   const [pending, setPending] = useState<PatchOp[]>([])
   const [rawDraft, setRawDraft] = useState<string | null>(null)
   const [highlight, setHighlight] = useState<string | null>(null)
@@ -196,9 +195,6 @@ export function Acl() {
         {tab === 'tests' && (
           <TestsTab policy={p} draft={change} queue={queue} onJump={jump} />
         )}
-        {tab === 'raw' && !wide && (
-          <p className="text-sm text-muted-foreground">Long HuJSON edits are easier on a desktop.</p>
-        )}
         {tab === 'raw' && (
           <RawTab
             text={rawDraft ?? p.hujson}
@@ -218,11 +214,8 @@ export function Acl() {
       {change && (
         // Sits above the phone's bottom bar; on desktop it keeps to the page bottom.
         <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-10 flex flex-wrap items-center gap-2 rounded-xl border border-accent-500/35 bg-surface-1/95 p-3 shadow-raised backdrop-blur sm:p-4 lg:bottom-4">
-          <span className="mr-auto">
-            <span className="block text-sm font-semibold">
-              {rawDraft !== null ? 'Raw edit staged' : `${pending.length} change${pending.length === 1 ? '' : 's'} staged`}
-            </span>
-            <span className="block text-xs text-muted-foreground">Not saved yet. Keep editing, or review and save.</span>
+          <span className="mr-auto text-sm font-semibold">
+            {rawDraft !== null ? 'Raw edit staged' : `${pending.length} change${pending.length === 1 ? '' : 's'} staged`}
           </span>
 
           <Button icon={Undo2} onClick={() => setDiscarding(true)}>Discard</Button>
@@ -244,7 +237,7 @@ export function Acl() {
         onClose={() => setReviewing(false)}
         size="lg"
         title="Review changes"
-        description="This is exactly what will change in the policy. Closing keeps your staged changes."
+        description="Closing keeps your staged changes."
         icon={Eye}
         footer={
           <>
@@ -509,7 +502,7 @@ function GrantRow({
   const rawNote = (
     <div className="space-y-1">
       <Badge tone="warn">Raw HuJSON only</Badge>
-      <p className="text-sm text-muted-foreground">This grant contains application capabilities. It stays in place and can only be edited in Raw HuJSON.</p>
+      <p className="text-sm text-muted-foreground">Contains application capabilities.</p>
     </div>
   )
   const actions = !raw && (
@@ -602,7 +595,7 @@ function TokenIssues({ issues, className }: { issues: ReturnType<typeof validate
     <ul className={cn('space-y-0.5 text-xs text-danger', className)}>
       {issues.map((issue) => (
         <li key={issue.token} className={issue.severity === 'warning' ? 'text-warn' : ''}>
-          <span className="font-mono">{issue.token}</span> — {issue.reason}
+          <span className="font-mono">{issue.token}</span>: {issue.reason}
         </li>
       ))}
     </ul>
@@ -656,7 +649,6 @@ function GrantDialog({
       onClose={onClose}
       size="lg"
       title={index === 'new' ? 'Add a grant' : `Edit grant #${index}`}
-      description="Who may reach what. Staged with your other changes; nothing reaches Headscale until you save the policy."
       icon={ShieldCheck}
       footer={
         <>
@@ -676,7 +668,7 @@ function GrantDialog({
         <FormField group label="From" hint="Users, groups, tags or hosts.">
           <TokenPicker values={src} onChange={setSrc} tokens={policy.tokens} slot="src" label="Grant source" placeholder="alice@, group:eng, tag:prod…" />
         </FormField>
-        <FormField group label="To" hint="Where they may connect.">
+        <FormField group label="To">
           <TokenPicker values={dst} onChange={setDst} tokens={policy.tokens} slot="grant-dst" label="Grant destination" placeholder="tag:prod, 198.51.100.0/24…" />
         </FormField>
         <FormField group label="Ports" hint="* for every port, or tcp:443, udp:53.">
@@ -717,9 +709,7 @@ function MapListTab({
     <Section
       title={section === 'tagOwners' ? 'Tag owners' : 'Groups'}
       actions={section === 'tagOwners' ? (
-        <span className="text-xs text-muted-foreground">
-          who may claim a tag — devices get tagged from Devices, not here
-        </span>
+        <span className="text-xs text-muted-foreground">who may claim a tag</span>
       ) : undefined}
     >
       {entries.length === 0 && <Empty title={`No ${section} defined`} />}
@@ -827,7 +817,7 @@ function MapListRow({
       </div>
       {issues.length > 0 && (
         <ul className="w-full space-y-0.5 text-xs text-danger">
-          {issues.map((issue) => <li key={issue.token}><span className="font-mono">{issue.token}</span> — {issue.reason}</li>)}
+          {issues.map((issue) => <li key={issue.token}><span className="font-mono">{issue.token}</span>: {issue.reason}</li>)}
         </ul>
       )}
     </li>
@@ -1034,7 +1024,6 @@ function SshRuleDialog({
       onClose={onClose}
       size="lg"
       title={index === 'new' ? 'Add an SSH rule' : `Edit SSH rule #${index}`}
-      description="Who may use Tailscale SSH into what, as which unix user. Staged with your other changes until you save the policy."
       icon={Terminal}
       footer={
         <>
@@ -1054,7 +1043,7 @@ function SshRuleDialog({
         <FormField group label="From" hint="Users, groups or tags.">
           <TokenPicker values={src} onChange={setSrc} tokens={policy.tokens} slot="src" label="SSH sources" placeholder="group:eng…" />
         </FormField>
-        <FormField group label="To" hint="The servers they may log in to.">
+        <FormField group label="To">
           <TokenPicker values={dst} onChange={setDst} tokens={policy.tokens} slot="src" label="SSH destinations" placeholder="tag:prod…" />
         </FormField>
         <FormField label="Unix users" hint="Comma-separated, e.g. root, autogroup:nonroot.">
@@ -1188,7 +1177,7 @@ function ExitNodeApprovers({
       </div>
       {issues.length > 0 && (
         <ul className="mt-2 space-y-0.5 text-xs text-danger">
-          {issues.map((issue) => <li key={issue.token}><span className="font-mono">{issue.token}</span> — {issue.reason}</li>)}
+          {issues.map((issue) => <li key={issue.token}><span className="font-mono">{issue.token}</span>: {issue.reason}</li>)}
         </ul>
       )}
     </Section>
@@ -1223,7 +1212,7 @@ function RawTab({
     <div className="space-y-2">
       <div className="flex items-center justify-between">
         <p className="text-sm text-muted-foreground">
-          The document as stored. Editing here replaces the whole file.
+          Editing here replaces the whole file.
         </p>
         {dirty && (
           <Button variant="ghost" onClick={onReset}>

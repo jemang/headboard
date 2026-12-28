@@ -70,7 +70,7 @@ export function MergeUserDialog({
               </p>
             ) : (
               <p>
-                Policy rules naming {plan.data.name}@ then point at one user again. This is written to the audit log.
+                Policy rules naming {plan.data.name}@ then point at one user again.
                 {needsPin && ' Headboard asks for your sudo PIN next.'}
               </p>
             )}

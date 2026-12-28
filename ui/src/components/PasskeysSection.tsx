@@ -86,8 +86,7 @@ export function PasskeysSection({ me, enabled, env = browserEnv() }: { me: Me; e
     <Section title="Passkeys" id="passkeys">
       <div className="max-w-2xl space-y-3">
         <p className="text-sm text-muted-foreground">
-          Sign in with your fingerprint, face or device PIN instead of {me.local ? 'your password' : 'your identity provider'}.{' '}
-          {me.local ? 'Your password' : 'Your identity provider'} still works if you lose a passkey.
+          Sign in with your fingerprint, face or device PIN instead of {me.local ? 'your password' : 'your identity provider'}.
         </p>
 
         {keys.isPending && (
@@ -140,7 +139,7 @@ export function PasskeysSection({ me, enabled, env = browserEnv() }: { me: Me; e
         ) : stepUp === 'reauth' ? (
           <div className="space-y-2 rounded-xl border border-border bg-surface-1 p-3 text-sm">
             <ReauthMismatchNote />
-            <p>To add or remove a passkey, confirm who you are at your identity provider first. You come back here afterwards.</p>
+            <p>To add or remove a passkey, confirm who you are at your identity provider first.</p>
             <Button variant="primary" onClick={() => window.location.assign(reauthHref())}>
               Confirm with your identity provider
             </Button>

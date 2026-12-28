@@ -113,12 +113,9 @@ function InstallSection() {
   return (
     <Section title="App" id="install">
       {install.canInstall ? (
-        <div className="max-w-2xl space-y-2">
-          <p className="text-sm text-muted-foreground">Install Headboard to open it from your dock or home screen, in its own window.</p>
-          <Button variant="primary" icon={Download} onClick={() => void install.promptInstall()}>
-            Install app
-          </Button>
-        </div>
+        <Button variant="primary" icon={Download} onClick={() => void install.promptInstall()}>
+          Install app
+        </Button>
       ) : (
         <div role="note" className="flex max-w-2xl items-start gap-3 rounded-xl border border-border bg-surface-1 px-3 py-2.5 text-sm">
           <p className="flex-1">To install Headboard, tap Share, then Add to Home Screen.</p>
@@ -151,7 +148,7 @@ function ProfileTab({ me }: { me: Me }) {
             <Status
               ok={me.linked}
               warn={!me.linked}
-              label={me.linked ? 'linked to a Headscale user' : me.capabilities.includes('manage:users') ? 'not linked to a Headscale user' : 'not linked to a Headscale user — an admin has to link it'}
+              label={me.linked ? 'linked to a Headscale user' : me.capabilities.includes('manage:users') ? 'not linked to a Headscale user' : 'not linked to a Headscale user. An admin has to link it.'}
             />
             {/* Whoever can link accounts is pointed at the page that does it, not told to ask an admin. */}
             {!me.linked && me.capabilities.includes('manage:users') && (
@@ -235,8 +232,6 @@ function SecurityTab({ me }: { me: Me }) {
               change.mutate()
             }}
           >
-            <p className="text-sm text-muted-foreground">The password this local account signs in with. Changing it asks for the current one.</p>
-
             {change.error && <ErrorNote error={change.error} />}
 
             {done && (
@@ -257,7 +252,7 @@ function SecurityTab({ me }: { me: Me }) {
               onChange={setNext}
               autoComplete="new-password"
               hint="At least 12 characters."
-              problem={tooShort ? 'Too short — at least 12 characters.' : undefined}
+              problem={tooShort ? 'Too short, at least 12 characters.' : undefined}
             />
             <Field
               label="Confirm new password"
@@ -308,7 +303,16 @@ function PinSection() {
   const { problem, hint } = pinSetupStatus(pin, confirm)
 
   return (
-    <Section title="Sudo PIN" id="pin">
+    <Section
+      title="Sudo PIN"
+      id="pin"
+      tip={
+        <Tip
+          label="About the sudo PIN"
+          content="Dangerous actions ask for this PIN, then stay unlocked for 5 minutes. Changing it needs sudo: if sudo is not already open, you are asked for the current PIN when you save."
+        />
+      }
+    >
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -316,13 +320,6 @@ function PinSection() {
         }}
         className="max-w-md space-y-4"
       >
-        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          Dangerous actions ask for this PIN.
-          <Tip
-            label="About the sudo PIN"
-            content="After the PIN, dangerous actions stay unlocked for 5 minutes. Changing it needs sudo: if sudo is not already open, you are asked for the current PIN when you save."
-          />
-        </p>
         <PinField label="New PIN" value={pin} onChange={setPin} />
         <PinField label="Same PIN again" value={confirm} onChange={setConfirm} />
         {problem && <p role="alert" className="text-sm text-danger">{problem}</p>}

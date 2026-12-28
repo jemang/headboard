@@ -119,7 +119,7 @@ describe('Account page', () => {
     expect(html).toContain('Change password')
     expect(html).toContain('Change PIN')
     // retest (a): there is no current-PIN field, so the help says what really happens
-    expect(html).toContain('Dangerous actions ask for this PIN')
+    expect(html).toContain('About the sudo PIN')
     expect(html).not.toContain('asks for the current one first')
     expect(html).toContain('id="notifications"')
     // identity-provider accounts keep the note instead of the form

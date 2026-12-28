@@ -144,7 +144,6 @@ export function SshAccess() {
           SSH access
           <Tip label="How SSH access works" content="Servers come from the Hosts tab in Access control; an agent on the Proxmox host or server writes the keys. Changes reach servers within about 30 seconds. Who may connect over the tailnet is the SSH tab in Access control." />
         </h1>
-        <p className="text-sm text-muted-foreground">Who may log in as which unix user on each server.</p>
       </header>
 
       {access.error ? <ErrorNote error={access.error} /> : null}
@@ -672,7 +671,7 @@ export function AgentsSection() {
         open={name !== null}
         onClose={() => setName(null)}
         title="Add an agent"
-        description="One agent per Proxmox host or plain server. You get its token and install commands next."
+        description="One agent per Proxmox host or plain server."
         icon={Server}
         onSubmit={() => {
           if (typed.trim() !== '' && !nameProblem && !create.isPending) create.mutate()
@@ -698,7 +697,7 @@ export function AgentsSection() {
         dismissible={false}
         size="lg"
         title={`Token for ${token?.agent ?? 'the agent'}`}
-        description="Shown once. The installer asks for it; it is not part of the last command."
+        description="Shown once."
         icon={KeyRound}
         footer={<Button variant="primary" icon={Check} onClick={() => setToken(null)}>I saved the token</Button>}
       >
@@ -717,7 +716,6 @@ export function AgentsSection() {
             )}
             <CommandCard
               title="Install on the Proxmox host or server"
-              description="One command, token included. Run it where the agent should live."
               command={sshAgentOneLiner(url, token.token)}
               note="Run as root in bash. It turns off history for that shell so the token is not saved to .bash_history; rotate the token if it was saved anyway."
             />
@@ -731,7 +729,6 @@ export function AgentsSection() {
             )}
             <CommandCard
               title="Without the token in the command"
-              description="Installs the agent and asks for the token on the terminal."
               command={sshAgentInstallCommand(url)}
               note="Run as root. Headboard must be reached over https."
             />

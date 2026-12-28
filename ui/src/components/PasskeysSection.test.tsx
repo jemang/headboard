@@ -53,7 +53,7 @@ describe('PasskeysSection', () => {
     expect(markup).toContain('not used yet')
     expect(markup).toContain('Rename Work laptop')
     expect(markup).toContain('Remove Security key')
-    expect(markup).toContain('Your password still works if you lose a passkey')
+    expect(markup).toContain('instead of your password')
     expect(markup).toContain('Add a passkey')
   })
 
@@ -68,7 +68,7 @@ describe('PasskeysSection', () => {
   it('sends an identity-provider member to confirm there first', () => {
     const markup = render(me({ capabilities: ['view:self'], local: false }), true, supported, [])
     expect(markup).toContain('Confirm with your identity provider')
-    expect(markup).toContain('Your identity provider still works')
+    expect(markup).toContain('instead of your identity provider')
     expect(markup).not.toContain('Add a passkey')
   })
 

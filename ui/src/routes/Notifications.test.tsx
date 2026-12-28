@@ -101,7 +101,7 @@ describe('NotifySection', () => {
     const boxes = html.match(/<input type="checkbox"[^>]*>/g) ?? []
     expect(boxes.length).toBe(3)
     expect(boxes.map((b) => b.includes('checked'))).toEqual([true, true, false])
-    expect(html).toContain('They always appear under the bell')
+    expect(html).toContain('Every notification also appears under the bell')
     expect(html).toContain('E-mail goes to <span class="font-medium">ops@example.com</span>')
     expect(html).not.toContain('role="alert"')
   })
@@ -138,7 +138,7 @@ describe('Notifications intro', () => {
   it('pads the inline Account link vertically', async () => {
     const { Notifications } = await import('./Notifications')
     const html = render(<Notifications />)
-    expect(html).toMatch(/<a[^>]*href="[^"]*\/account#notifications"[^>]*class="py-1 underline"[^>]*>Account<\/a>/)
+    expect(html).toMatch(/<a[^>]*href="[^"]*\/account#notifications"[^>]*class="py-1 underline"[^>]*>E-mail settings<\/a>/)
   })
 })
 

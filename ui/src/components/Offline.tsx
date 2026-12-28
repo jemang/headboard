@@ -36,8 +36,7 @@ export function Offline({ onRetry, overlay = false }: { onRetry: () => void; ove
             You're offline
           </h1>
           <p className="mt-3 text-sm text-muted-foreground">
-            Headboard needs a connection to manage the tailnet. Nothing is shown while offline, so you never act on
-            old data. Anything you were editing is kept.
+            Headboard needs a connection to manage the tailnet. Anything you were editing is kept.
           </p>
           <Button variant="primary" onClick={onRetry} className="mt-5">Retry</Button>
         </section>

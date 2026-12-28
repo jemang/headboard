@@ -174,7 +174,7 @@ function TestsRunner({
         <Empty
           icon={FlaskConical}
           title="No tests yet"
-          hint="A test pins down something the policy must keep true — that ops can still SSH to production, or that contractors still cannot."
+          hint="A test pins down something the policy must keep true, for example that ops can still SSH to production, or that contractors still cannot."
         />
       ) : (
         <ul className="space-y-2">
@@ -297,7 +297,7 @@ function AddTest({ policy, queue }: { policy: Policy; queue: (op: PatchOp) => vo
         <ul className="space-y-0.5 text-xs text-danger">
           {issues.map((issue) => (
             <li key={issue.token}>
-              <span className="font-mono">{issue.token}</span> — {issue.reason}
+              <span className="font-mono">{issue.token}</span>: {issue.reason}
             </li>
           ))}
         </ul>
@@ -342,11 +342,10 @@ function Simulator({
   const ready = !('error' in request)
 
   return (
-    <Section title="Reachability simulator">
-      <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-        Can one device reach another?
-        <Tip label="How the simulator checks" content="A device destination uses its own Headscale filter, including autogroup:self. An IP destination checks policy permission only." />
-      </p>
+    <Section
+      title="Reachability simulator"
+      tip={<Tip label="How the simulator checks" content="A device destination uses its own Headscale filter, including autogroup:self. An IP destination checks policy permission only." />}
+    >
 
       <div className="flex flex-wrap items-end gap-2">
         <DevicePicker label="from" value={src} onChange={setSrc} devices={list} />
@@ -454,10 +453,7 @@ function SimulationResult({ sim, onJump }: { sim: Simulation; onJump: (pointer: 
         </Button>
       ) : (
         !sim.allowed && (
-          <p className="text-sm text-muted-foreground">
-            No rule permits this. Nothing to point at — a denial is the absence of a rule, not a
-            rule of its own.
-          </p>
+          <p className="text-sm text-muted-foreground">No rule permits this.</p>
         )
       )}
     </div>
