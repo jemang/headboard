@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/mail"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -23,6 +24,13 @@ const (
 	// resetRequestsPerWindow bounds what one address may ask for.
 	resetRequestsPerWindow = 5
 	resetWindow            = 15 * time.Minute
+	// resetMailsPerAccountPerDay bounds the mail one account can be sent by
+	// someone who waits out the pause, from however many addresses.
+	resetMailsPerAccountPerDay = 5
+	// resetMailsPerHour bounds reset mail as a whole. The mail server is the
+	// one that carries the alerts too, and it must not be worn out or get a
+	// bad name because of this form.
+	resetMailsPerHour = 30
 )
 
 // resetAnswer is the one answer to every request. It says nothing about
@@ -56,7 +64,7 @@ func (a *Auth) resetRoutes(mux *http.ServeMux, log *slog.Logger) {
 
 		// Every request counts, whatever it asks for: the answer never says
 		// whether an address exists, so the count cannot either.
-		key := clientKey(r) + "|forgot"
+		key := clientNetwork(r) + "|forgot"
 		if wait, blocked := a.resets.blocked(key); blocked {
 			writeError(w, http.StatusTooManyRequests,
 				sentence(fmt.Sprintf("%s: try again in %s", ErrTooManyAttempts, wait.Round(time.Second))))
@@ -101,6 +109,16 @@ func (a *Auth) sendReset(ctx context.Context, email, ip, agent string, log *slog
 		return
 	}
 
+	account := fmt.Sprintf("account|%d", u.ID)
+	if _, capped := a.resetAccounts.blocked(account); capped {
+		return
+	}
+	if _, capped := a.resetAll.blocked("all"); capped {
+		log.Warn("password reset mail held back: the hourly limit for the whole server is reached", "limit", resetMailsPerHour)
+
+		return
+	}
+
 	token, hash, err := NewSetupToken()
 	if err != nil {
 		log.Error("making a password reset link", "err", err)
@@ -108,7 +126,7 @@ func (a *Auth) sendReset(ctx context.Context, email, ip, agent string, log *slog
 		return
 	}
 
-	now := time.Now()
+	now := a.resetNow()
 
 	issued, err := a.store.IssueResetToken(ctx, u.ID, hash, now.Add(ResetLinkTTL), resetWait, now)
 	if err != nil {
@@ -119,6 +137,11 @@ func (a *Auth) sendReset(ctx context.Context, email, ip, agent string, log *slog
 	if !issued {
 		return
 	}
+
+	// Counted once a link exists, whether or not the mail then goes out: a
+	// relay that refuses must not be asked again without end.
+	a.resetAccounts.fail(account)
+	a.resetAll.fail("all")
 
 	// The token goes after "#", like a setup link: a browser keeps that part
 	// to itself, so it reaches no proxy or access log.
@@ -142,4 +165,28 @@ func (a *Auth) sendReset(ctx context.Context, email, ip, agent string, log *slog
 	}); err != nil {
 		log.Error("audit write failed", "action", "auth.password_reset_requested", "err", err)
 	}
+}
+
+// clientNetwork is the address a limit counts for a request. For IPv4 it is
+// the address. For IPv6 it is the /64 network: one subscriber holds all of
+// it, so counting single addresses there would count nothing.
+func clientNetwork(r *http.Request) string {
+	host := clientKey(r)
+
+	addr, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	if err != nil {
+		return host
+	}
+
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+
+	network, err := addr.Prefix(64)
+	if err != nil {
+		return host
+	}
+
+	return network.String()
 }

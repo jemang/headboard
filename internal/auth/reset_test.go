@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -206,3 +207,71 @@ func TestForgotPasswordLimitsOneAddress(t *testing.T) {
 		t.Errorf("from another address: %d, want 202", code)
 	}
 }
+
+// One address at a time is not the only way to ask: the same account must not
+// be mailed all day by someone who waits out the pause between links.
+func TestForgotPasswordCapsOneAccountPerDay(t *testing.T) {
+	r, m := newResetRig(t)
+
+	// Each request comes six minutes after the last, past the pause.
+	base := time.Now()
+	step := 0
+	r.a.resetNow = func() time.Time { return base.Add(time.Duration(step) * 6 * time.Minute) }
+
+	for i := range resetMailsPerAccountPerDay + 3 {
+		step = i
+		if code := forgot(r, "alice@example.com", "192.0.2."+itoa(10+i)); code != http.StatusAccepted {
+			t.Fatalf("request %d: %d, want 202", i+1, code)
+		}
+	}
+
+	if n := len(m.all()); n != resetMailsPerAccountPerDay {
+		t.Errorf("%d mails to one account in a day, want %d", n, resetMailsPerAccountPerDay)
+	}
+}
+
+// The mail server is shared with everything else Headboard sends, so reset
+// mail as a whole has a ceiling too.
+func TestForgotPasswordCapsAllResetMailPerHour(t *testing.T) {
+	r, m := newResetRig(t)
+
+	for i := range resetMailsPerHour + 5 {
+		email := "member" + itoa(i) + "@example.com"
+		u, err := r.st.CreateLocalMember(t.Context(), store.NewMember{Email: email})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.st.SetPassword(t.Context(), u.ID, "a-hash"); err != nil {
+			t.Fatal(err)
+		}
+
+		if code := forgot(r, email, "198.51.100."+itoa(i)); code != http.StatusAccepted {
+			t.Fatalf("request %d: %d, want 202", i+1, code)
+		}
+	}
+
+	if n := len(m.all()); n != resetMailsPerHour {
+		t.Errorf("%d reset mails in an hour, want %d", n, resetMailsPerHour)
+	}
+}
+
+// One IPv6 network holds more addresses than anyone could count, all of them
+// one subscriber's: the limit is on the network, not the single address.
+func TestForgotPasswordCountsAnIPv6NetworkAsOneAddress(t *testing.T) {
+	r, _ := newResetRig(t)
+
+	for i := range resetRequestsPerWindow {
+		if code := forgot(r, "nobody@example.com", "[2001:db8:1:2::"+itoa(i+1)+"]"); code != http.StatusAccepted {
+			t.Fatalf("request %d: %d, want 202", i+1, code)
+		}
+	}
+
+	if code := forgot(r, "nobody@example.com", "[2001:db8:1:2:ffff:ffff:ffff:9]"); code != http.StatusTooManyRequests {
+		t.Errorf("another address in the same network: %d, want 429", code)
+	}
+	if code := forgot(r, "nobody@example.com", "[2001:db8:1:3::1]"); code != http.StatusAccepted {
+		t.Errorf("an address in another network: %d, want 202", code)
+	}
+}
+
+func itoa(i int) string { return strconv.Itoa(i) }

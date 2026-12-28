@@ -113,8 +113,14 @@ type Auth struct {
 	resetMailer ResetMailer
 	resetURL    string
 	resets      *limiter
+	// resetAccounts and resetAll count the reset mail one account and the
+	// whole server were sent.
+	resetAccounts *limiter
+	resetAll      *limiter
 	// resetRun runs the work of a reset request apart from its answer.
 	resetRun func(func())
+	// resetNow is the clock a reset link is dated with.
+	resetNow func() time.Time
 }
 
 // ErrDisabled is returned when a request needs OIDC but it is not configured.
@@ -139,12 +145,15 @@ func New(cfg Config, st *store.Store) *Auth {
 	sessions.Cookie.Secure = cfg.SecureCookies
 
 	return &Auth{
-		cfg:      cfg,
-		store:    st,
-		sessions: sessions,
-		logins:   newLimiter(5, 15*time.Minute),
-		resets:   newWindowLimiter(resetRequestsPerWindow, resetWindow),
-		resetRun: func(f func()) { go f() },
+		cfg:           cfg,
+		store:         st,
+		sessions:      sessions,
+		logins:        newLimiter(5, 15*time.Minute),
+		resets:        newWindowLimiter(resetRequestsPerWindow, resetWindow),
+		resetAccounts: newWindowLimiter(resetMailsPerAccountPerDay, 24*time.Hour),
+		resetAll:      newWindowLimiter(resetMailsPerHour, time.Hour),
+		resetRun:      func(f func()) { go f() },
+		resetNow:      time.Now,
 	}
 }
 
