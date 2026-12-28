@@ -59,6 +59,7 @@ func (downMutator) CreatePreAuthKey(context.Context, uint, bool, bool, time.Time
 	return hs.PreAuthKey{}, dialErr
 }
 func (downMutator) ExpirePreAuthKey(context.Context, string) error          { return dialErr }
+func (downMutator) DeletePreAuthKey(context.Context, string) error          { return dialErr }
 func (downMutator) ListAPIKeys(context.Context) ([]hs.APIKey, error)        { return nil, dialErr }
 func (downMutator) CreateAPIKey(context.Context, time.Time) (string, error) { return "", dialErr }
 func (downMutator) ExpireAPIKey(context.Context, string) error              { return dialErr }

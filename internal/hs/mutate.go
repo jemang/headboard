@@ -224,6 +224,12 @@ func (h *HTTP) ExpirePreAuthKey(ctx context.Context, id string) error {
 		map[string]any{"id": id}, nil)
 }
 
+// DeletePreAuthKey removes a pre-auth key by its id. Headscale clears the key
+// from the devices that joined with it and keeps those devices.
+func (h *HTTP) DeletePreAuthKey(ctx context.Context, id string) error {
+	return h.do(ctx, http.MethodDelete, "/api/v1/preauthkey?id="+url.QueryEscape(id), nil, nil)
+}
+
 // APIKey is a Headscale admin credential. The secret is never returned by a
 // list — only the prefix, which is what identifies it for revocation.
 type APIKey struct {

@@ -162,6 +162,55 @@ func init() {
 			return nil, nil
 		})
 
+		huma.Register(api, huma.Operation{
+			OperationID: "deletePreAuthKey",
+			Method:      http.MethodDelete,
+			Path:        "/api/preauth-keys/{id}",
+			Summary:     "Delete a pre-auth key that can no longer enrol a device",
+			Description: "For an expired key, or a single-use key that was used. A key that can still enrol " +
+				"a device is revoked first. Devices that joined with the key stay.",
+			Tags:          []string{"keys"},
+			DefaultStatus: http.StatusNoContent,
+		}, func(ctx context.Context, in *struct {
+			ID string `path:"id" maxLength:"32"`
+		},
+		) (*struct{}, error) {
+			p, err := requireSudo(ctx, auth.CapManageKeys)
+			if err != nil {
+				return nil, err
+			}
+
+			keys, err := deps.Mutator.ListPreAuthKeys(ctx, 0)
+			if err != nil {
+				return nil, upstream(err, "could not list pre-auth keys")
+			}
+
+			known := false
+			for _, k := range keys {
+				known = known || k.ID == in.ID
+			}
+			if !known {
+				return nil, huma.Error404NotFound("no such pre-auth key")
+			}
+
+			// Deleting is tidying up. Taking away a key that still works is
+			// a decision of its own, with its own button and audit entry.
+			for _, k := range activePreAuthKeys(keys, time.Now()) {
+				if k.ID == in.ID {
+					return nil, huma.Error409Conflict("this key can still enrol a device; revoke it first")
+				}
+			}
+
+			if err := deps.Mutator.DeletePreAuthKey(ctx, in.ID); err != nil {
+				return nil, upstream(err, "could not delete the key")
+			}
+
+			finish(ctx, deps, p, "preauthkey.delete", "preauthkey", 0, "key "+in.ID, nil,
+				map[string]string{"id": in.ID})
+
+			return nil, nil
+		})
+
 		// Headscale API keys are all-access admin credentials with no
 		// read-only scope on v0.29.x, so this is owner/admin territory
 		// and every action is loud in the audit log.

@@ -65,6 +65,9 @@ type Mutator interface {
 	ListPreAuthKeys(ctx context.Context, userID uint) ([]PreAuthKey, error)
 	CreatePreAuthKey(ctx context.Context, userID uint, reusable, ephemeral bool, expiry time.Time, tags []string) (PreAuthKey, error)
 	ExpirePreAuthKey(ctx context.Context, id string) error
+	// DeletePreAuthKey removes a pre-auth key for good. Devices that joined
+	// with it stay.
+	DeletePreAuthKey(ctx context.Context, id string) error
 
 	ListAPIKeys(ctx context.Context) ([]APIKey, error)
 	CreateAPIKey(ctx context.Context, expiry time.Time) (string, error)

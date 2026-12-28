@@ -152,6 +152,7 @@ func TestDangerousActionsNeedSudo(t *testing.T) {
 		{http.MethodPut, "/api/accounts/1/profile", map[string]any{"email": "alice@example.com", "displayName": "Alice"}},
 		{http.MethodPost, "/api/accounts/1/convert", nil},
 		{http.MethodPost, "/api/accounts/1/setup-link/email", map[string]any{"token": "x"}},
+		{http.MethodDelete, "/api/preauth-keys/1", nil},
 		{http.MethodDelete, "/api/accounts/1", nil},
 	}
 
