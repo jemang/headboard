@@ -38,7 +38,7 @@ Runs as one container beside your existing Headscale. No database server needed.
    HEADSCALE_URL=https://headscale.example.com
    HEADSCALE_API_KEY=hskey-api-...
    HEADBOARD_PUBLIC_URL=https://headboard.example.com
-   HEADBOARD_VERSION=0.4.0
+   HEADBOARD_VERSION=0.5.0
    ```
 
    `HEADBOARD_PUBLIC_URL` is the address browsers use and must be `https://`. Behind a reverse
